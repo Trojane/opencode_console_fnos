@@ -79,13 +79,6 @@ func newAdminMux(renv *RuntimeEnv, opencode *OpencodeManager, auth *Auth, upd *U
 }
 
 // writeJSON writes an indented JSON response.
-// legacyAPIPrefix / legacyEnvAPIPrefix 是早期版本的接口前缀，只用于把浏览器里残留的
-// 旧页面发来的请求改写到当前路径（见 buildHandler 的兼容分支），与内部命名无关。
-const (
-	legacyAPIPrefix    = "/api/dsh"
-	legacyEnvAPIPrefix = "/api/dsh-env"
-)
-
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(200)
@@ -1409,18 +1402,6 @@ func (m *AdminMux) buildHandler() http.Handler {
 			}
 		}
 		r.URL.Path = p
-		// 兼容历史 API 前缀：早期版本的界面把服务接口挂在 /api/dsh 与 /api/dsh-env 下，
-		// 现在统一到 /api/opencode。升级后浏览器里残留的旧页面（缓存住的旧 bundle）仍会打
-		// 老路径，这里在进路由表前统一改写，避免它们掉进 SPA fallback 变成 404
-		// （前端表现为「点了没反应」）。这两条只认字面量，与内部命名无关。
-		switch {
-		case p == legacyEnvAPIPrefix || strings.HasPrefix(p, legacyEnvAPIPrefix+"/"):
-			p = "/api/opencode-env" + strings.TrimPrefix(p, legacyEnvAPIPrefix)
-			r.URL.Path = p
-		case p == legacyAPIPrefix || strings.HasPrefix(p, legacyAPIPrefix+"/"):
-			p = "/api/opencode" + strings.TrimPrefix(p, legacyAPIPrefix)
-			r.URL.Path = p
-		}
 
 		// 终端相关入口（/terminal WebSocket、会话管理、快捷指令）单独分发：
 		// 它们可以在编译期整体剔除（-tags noterminal），见 terminal_routes.go。
@@ -1504,6 +1485,16 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleConsolePluginInstallPath(w, r)
 		case p == "/api/console-plugins/uninstall" && r.Method == http.MethodPost:
 			m.handleConsolePluginUninstall(w, r)
+		// 模型供应商（控制台插件 opencode-fnos-provider 的后端，见 providers.go）：
+		// 直接读写 opencode 的 opencode.json，改完需要重启 opencode 才生效。
+		case p == "/api/providers" && r.Method == http.MethodGet:
+			m.handleProviders(w, r)
+		case p == "/api/providers/save" && r.Method == http.MethodPost:
+			m.handleProviderSave(w, r)
+		case p == "/api/providers/delete" && r.Method == http.MethodPost:
+			m.handleProviderDelete(w, r)
+		case p == "/api/providers/models" && r.Method == http.MethodPost:
+			m.handleProviderModels(w, r)
 		case p == "/api/plugins" && r.Method == http.MethodGet:
 			m.handleListPlugins(w, r)
 		case p == "/api/plugins/detail" && r.Method == http.MethodGet:

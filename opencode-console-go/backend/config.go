@@ -224,7 +224,7 @@ func loadRuntimeEnv() RuntimeEnv {
 }
 
 func defaultConfig() AppConfig {
-	opencodePort := atoi(envOr("opencode_port", envOr("TARGET_PORT", "13080")))
+	opencodePort := atoi(envOr("opencode_port", envOr("TARGET_PORT", "14567")))
 	// 反代端口：优先平台注入的服务端口（FPK manifest service_port → TRIM_SERVICE_PORT），
 	// 没有平台注入时用默认 3079；保存后随 config.json 持久化。
 	proxyPort := atoi(envOr("TRIM_SERVICE_PORT", strconv.Itoa(defaultProxyPort)))
@@ -408,25 +408,6 @@ func loadJSONFile(path string, def *AppConfig) *AppConfig {
 		// 来自环境变量、可能为空），用户看到的是「设置全没了」。至少让日志里有现场。
 		logError("[config] failed to parse %s, falling back to defaults: %v", path, err)
 		return def
-	}
-	// 兼容 2.0 之前的配置键：那时字段名是 dshPort / dshMemLimit / dshMemAuto /
-	// dshEnvEnabled / dshVersion（见 legacyConfigKeys）。不迁移的话，升级后端口、内存上限、
-	// 已选版本全会掉回默认值，用户会以为「设置丢了」。
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(data, &raw) == nil {
-		migrate := func(newKey, oldKey string, dst interface{}) {
-			if _, ok := raw[newKey]; ok {
-				return
-			}
-			if b, ok := raw[oldKey]; ok {
-				_ = json.Unmarshal(b, dst)
-			}
-		}
-		migrate("opencodePort", "dshPort", &v.OpencodePort)
-		migrate("opencodeMemLimit", "dshMemLimit", &v.OpencodeMemLimit)
-		migrate("opencodeMemAuto", "dshMemAuto", &v.OpencodeMemAuto)
-		migrate("opencodeEnvEnabled", "dshEnvEnabled", &v.OpencodeEnvEnabled)
-		migrate("opencodeVersion", "dshVersion", &v.OpencodeVersion)
 	}
 	// 旧配置文件中可能没有这些字段，回退到默认值
 	if v.AuthTTLHours <= 0 {

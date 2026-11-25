@@ -44,9 +44,12 @@ export const useConsolePluginsStore = defineStore('consolePlugins', () => {
 
   const installed = computed(() => plugins.value.filter((p) => p.installed))
 
-  async function install(id: string) {
-    await api.installConsolePlugin(id)
+  // 安装类动作都把后端的 restart 要求（none / opencode / app）带回去，由页面决定
+  // 是「直接生效」还是「弹窗提醒重启」。features 仍然立刻刷新：不重启也能看到页签变化。
+  async function install(id: string): Promise<string> {
+    const r = await api.installConsolePlugin(id)
     await load(true)
+    return r.restart || 'none'
   }
 
   async function uninstall(id: string) {
@@ -54,14 +57,16 @@ export const useConsolePluginsStore = defineStore('consolePlugins', () => {
     await load(true)
   }
 
-  async function upload(file: File) {
-    await api.uploadConsolePlugin(file)
+  async function upload(file: File): Promise<string> {
+    const r = await api.uploadConsolePlugin(file)
     await load(true)
+    return r.restart || 'none'
   }
 
-  async function installFromPath(path: string) {
-    await api.installConsolePluginPath(path)
+  async function installFromPath(path: string): Promise<string> {
+    const r = await api.installConsolePluginPath(path)
     await load(true)
+    return r.restart || 'none'
   }
 
   return {

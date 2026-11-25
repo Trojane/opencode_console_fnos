@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.0.0
+version=2.2.1
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -12,5 +12,5 @@ checkport=true
 ctl_stop=true
 install_type=
 desktop_uidir=ui
-desktop_applaunchname=opencodeconsole.main
-changelog=2.0.0 正式版：①版本号规则改为 a.b.c（功能 b+1、修复 c+1、正式版 a+1）；②全量改名 dsh/Harness→opencode（配置键与旧 API 前缀保留兼容迁移）；③适配 opencode 2.2.x 网关子路径（服务地址与路由基址改写）；④概览去掉端口/监听地址与插件市场/增强插件版本；⑤桌面图标换成 opencode 官方图标；⑥日志页支持级别×分类筛选，离开页签不刷新、切回立即拉取
+desktop_applaunchname=opencodeconsole.gateway
+changelog=2.2.1：修复 opencode 2.0.x 在网关子路径下无法加载（停在「加载中」）——①修正 2.0.x 服务基址锚点正则（原先多写了一个反斜杠，从未命中）；②改写 API 客户端的 new URL(path,baseUrl)，绝对路径不再覆盖挂载前缀；③预加载助手写死的根路径补前缀；④版本自带 CSP 中登记网关注入脚本的哈希，注入不再被浏览器拦截；⑤路由 pathname 去前缀后首页正常渲染；实测 2.0.0 可完整显示项目与会话列表，SSE 稳定

@@ -267,8 +267,10 @@ async function onSwitchVersion(version: string) {
     // 不同 opencode 版本的插件可用性不同，插件页缓存一并作废（它会重新跑 opencode plugin list）。
     pluginsStore.clearPluginsCache()
     toast.show(t('opencode_ver_switched', { v: version }), 'success')
-    // 切换会停 opencode 并用新版本重启：稍等片刻再刷新，避免刷新出启动等待页。
-    setTimeout(() => window.location.reload(), 3000)
+    // 后端在切换后会自己停旧、起新（见 server.go 的 Switch）；这里只把弹窗关掉，
+    // 不再整页刷新 —— 整页重载会正好撞上 opencode 的启动窗口，反而停在等待页。
+    closeServerDialog()
+    setTimeout(() => void refreshServerVersions(false), 2500)
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   }

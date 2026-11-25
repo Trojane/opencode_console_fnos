@@ -37,6 +37,12 @@ type consolePluginManifest struct {
 	Description string   `json:"description,omitempty"`
 	Author      string   `json:"author,omitempty"`
 	Features    []string `json:"features,omitempty"`
+	// Restart 表示装完要不要重启才能生效：
+	//   ""/"none"  立即生效（features 只影响前端页签）
+	//   "opencode" 需要重启 opencode 服务
+	//   "app"      需要重启控制台应用本身
+	// 前端据此决定「直接生效」还是弹窗提醒。
+	Restart string `json:"restart,omitempty"`
 }
 
 // consolePlugin 是对外快照（列表页用）。Builtin 表示内置包里有、Installed 表示已装。
@@ -163,7 +169,23 @@ func (m *AdminMux) handleConsolePluginInstall(w http.ResponseWriter, r *http.Req
 		writeErrU(w, http.StatusInternalServerError, "err_bad_request", "安装失败: %s", "detail", err.Error())
 		return
 	}
-	writeJSON(w, map[string]interface{}{"ok": true, "id": req.ID})
+	restart := "none"
+	if mf := readConsolePlugin(filepath.Join(m.consolePluginsDir(), req.ID)); mf != nil {
+		restart = normalizeRestart(mf.Restart)
+	}
+	writeJSON(w, map[string]interface{}{"ok": true, "id": req.ID, "restart": restart})
+}
+
+// normalizeRestart 把 plugin.json 里的 restart 收敛成三个值之一。
+func normalizeRestart(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "app":
+		return "app"
+	case "opencode", "service":
+		return "opencode"
+	default:
+		return "none"
+	}
 }
 
 // handleConsolePluginUpload 从浏览器上传的 zip 安装。
@@ -200,7 +222,7 @@ func (m *AdminMux) handleConsolePluginUpload(w http.ResponseWriter, r *http.Requ
 		writeErrU(w, http.StatusBadRequest, "err_bad_request", "安装失败: %s", "detail", err.Error())
 		return
 	}
-	writeJSON(w, map[string]interface{}{"ok": true, "id": id})
+	writeJSON(w, map[string]interface{}{"ok": true, "id": id, "restart": m.installedRestart(id)})
 }
 
 // handleConsolePluginInstallPath 从 NAS 上的路径安装：可以是 zip，也可以是解压好的目录。
@@ -232,7 +254,7 @@ func (m *AdminMux) handleConsolePluginInstallPath(w http.ResponseWriter, r *http
 			writeErrU(w, http.StatusInternalServerError, "err_bad_request", "安装失败: %s", "detail", err.Error())
 			return
 		}
-		writeJSON(w, map[string]interface{}{"ok": true, "id": mf.ID})
+		writeJSON(w, map[string]interface{}{"ok": true, "id": mf.ID, "restart": normalizeRestart(mf.Restart)})
 		return
 	}
 	id, err := m.installConsolePluginZip(p)
@@ -240,7 +262,7 @@ func (m *AdminMux) handleConsolePluginInstallPath(w http.ResponseWriter, r *http
 		writeErrU(w, http.StatusBadRequest, "err_bad_request", "安装失败: %s", "detail", err.Error())
 		return
 	}
-	writeJSON(w, map[string]interface{}{"ok": true, "id": id})
+	writeJSON(w, map[string]interface{}{"ok": true, "id": id, "restart": m.installedRestart(id)})
 }
 
 // handleConsolePluginUninstall 卸载（删掉安装目录，内置包不受影响）。
@@ -267,6 +289,14 @@ func (m *AdminMux) handleConsolePluginUninstall(w http.ResponseWriter, r *http.R
 	}
 	logInfo("[console-plugin] uninstalled %s", req.ID)
 	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
+// installedRestart 读已安装插件的 restart 要求。
+func (m *AdminMux) installedRestart(id string) string {
+	if mf := readConsolePlugin(filepath.Join(m.consolePluginsDir(), id)); mf != nil {
+		return normalizeRestart(mf.Restart)
+	}
+	return "none"
 }
 
 // installConsolePluginDir 把 src 目录整体复制到 <plugins>/<id>（先写临时目录再替换）。

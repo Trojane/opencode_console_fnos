@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
-import { api, type PairResult, type WorkspaceInfo } from '@/serverapi'
+import ProviderManagerDialog from '@/components/providers/ProviderManagerDialog.vue'
+import { api, type PairResult, type ProvidersPayload, type WorkspaceInfo } from '@/serverapi'
 import { useSettingsStore } from '@/stores/settings'
+import { useConsolePluginsStore } from '@/stores/consolePlugins'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { copyText } from '@/utils/clipboard'
@@ -11,11 +13,15 @@ import { icons } from '@/utils/icons'
 
 // 「OpenCode 设置」页：只放 opencode 服务本身的东西（运行状态、绑定地址、工作目录、
 // 设备配对）。控制台自己的主题/语言/鉴权/镜像源仍在「设置」页，两类配置不混在一起。
+//
+// 「模型供应商」卡片由控制台插件 opencode-fnos-provider 点亮（features.providers）：
+// 没装插件就没有这张卡，装了才出现 —— 与「目录」页签同一套机制（见 stores/consolePlugins）。
 
 const { t } = useI18n()
 const toast = useToastStore()
 const router = useRouter()
 const settings = useSettingsStore()
+const consolePlugins = useConsolePluginsStore()
 
 const ws = ref<WorkspaceInfo | null>(null)
 const lanBusy = ref(false)
@@ -27,6 +33,41 @@ const pairing = ref(false)
 const fixing = ref(false)
 const remaining = ref(0)
 let ticker: number | undefined
+
+// ===== 模型供应商（插件 features.providers）=====
+// 卡片只放「有多少供应商 / 要不要重启」这种一眼信息，增删改在弹窗里做：
+// 供应商配置是一整份 JSON，编辑面比这张卡片大得多。
+const providersEnabled = computed(() => consolePlugins.hasFeature('providers'))
+const providersPayload = ref<ProvidersPayload | null>(null)
+const providersOpen = ref(false)
+const providerCount = computed(() => providersPayload.value?.providers.length ?? 0)
+const providerModelCount = computed(() =>
+  (providersPayload.value?.providers ?? []).reduce((n, p) => n + p.models.length, 0)
+)
+const providersRestart = computed(() => providersPayload.value?.restartRequired === true)
+
+// 拉取失败（老后端没有这个接口 / 没装插件）时保持空快照：卡片显示「尚未配置」而不是报错。
+async function loadProviders() {
+  if (!providersEnabled.value) return
+  try {
+    providersPayload.value = await api.providers()
+  } catch {
+    providersPayload.value = null
+  }
+}
+
+function onProvidersChanged(p: ProvidersPayload) {
+  providersPayload.value = p
+}
+
+// 页面被 KeepAlive 缓存：装完插件（features 变化）或从别的页签切回来时补拉一次，
+// 否则卡片会停在「尚未配置」或旧的供应商数量上。
+watch(providersEnabled, (on) => {
+  if (on && !providersPayload.value) void loadProviders()
+})
+onActivated(() => {
+  if (providersEnabled.value) void loadProviders()
+})
 
 const running = computed(() => settings.status?.running === true)
 const lanDirect = computed(() => settings.config.lanDirect === true)
@@ -79,7 +120,9 @@ function startTicker(seconds: number) {
 }
 
 async function refresh() {
-  await settings.load()
+  // 先确保插件列表已就绪：features.providers 决定要不要请求/显示供应商卡片。
+  await Promise.all([settings.load(), consolePlugins.load()])
+  await loadProviders()
   try {
     ws.value = await api.workspace()
   } catch {
@@ -111,6 +154,8 @@ async function restartOpencode() {
     await api.opencodeRestart()
     toast.show(t('oc_restarted'), 'success')
     await settings.load()
+    // 重启后「供应商待重启」标记会随进程启动时间一起消失，重新拉一次让卡片同步。
+    await loadProviders()
     // 隧道模式下地址是异步出现的：轮询几次让界面尽快从「建立中」变成实际地址。
     if (remoteTunnel.value) {
       for (let i = 0; i < 20; i++) {
@@ -369,7 +414,40 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- ④ 工作目录 -->
+      <!-- ④ 模型供应商：由控制台插件 opencode-fnos-provider 点亮（features.providers）。
+           卡片只给「有几个 / 要不要重启」，增删改都在弹窗里（一份 JSON 的编辑面比卡片大）。 -->
+      <section v-if="providersEnabled" class="g-card g-card-hover p-5 flex flex-col">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('prov_card_title') }}</h2>
+            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('prov_card_desc') }}</p>
+          </div>
+          <span
+            v-if="providersRestart"
+            class="shrink-0 rounded-full bg-warning/15 text-warning-ink px-2 py-0.5 text-[10px] font-medium"
+          >{{ t('prov_card_restart') }}</span>
+        </div>
+
+        <div class="mt-4 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
+          <p class="text-xs leading-relaxed" :class="providerCount ? 'text-ink-soft dark:text-[#A6A6AD]' : 'text-ink-faint dark:text-[#8A8A92]'">
+            {{ providerCount ? t('prov_card_count', { p: providerCount, m: providerModelCount }) : t('prov_card_empty') }}
+          </p>
+          <p
+            v-if="providersPayload?.path"
+            class="mt-1 text-[11px] font-mono text-ink-faint dark:text-[#8A8A92] truncate"
+            :title="providersPayload.path"
+          >{{ providersPayload.path }}</p>
+        </div>
+
+        <div class="mt-auto pt-4 flex flex-wrap items-center gap-2">
+          <button class="g-btn-secondary h-8 px-3 text-xs" @click="providersOpen = true">{{ t('prov_card_manage') }}</button>
+          <button v-if="providersRestart" class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartOpencode">
+            {{ t('oc_apply_restart') }}
+          </button>
+        </div>
+      </section>
+
+      <!-- ⑤ 工作目录 -->
       <section class="g-card g-card-hover p-5 flex flex-col">
         <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_workdir') }}</h2>
         <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_workdir_desc') }}</p>
@@ -384,7 +462,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- ⑤ 更多设置：与工作目录并排，凑满两列 -->
+      <!-- ⑥ 更多设置：与工作目录并排，凑满两列 -->
       <section class="g-card g-card-hover p-5 flex flex-col">
         <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_more') }}</h2>
         <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_more_desc') }}</p>
@@ -394,5 +472,13 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+
+    <!-- 供应商管理弹窗（列表 ↔ 编辑器）：用弹窗而不是新页签，见组件顶部说明 -->
+    <ProviderManagerDialog
+      v-if="providersEnabled"
+      :visible="providersOpen"
+      @close="providersOpen = false"
+      @changed="onProvidersChanged"
+    />
   </div>
 </template>

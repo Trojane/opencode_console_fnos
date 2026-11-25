@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -360,9 +362,16 @@ var (
 	jsServerURLRe = regexp.MustCompile(`currentServerUrl:([A-Za-z_$][A-Za-z0-9_$]*)\(\)`)
 	// 2.0.x 的写法：`…,defaultServerUrl:n??t}}function QP(){return location.origin}`
 	// （没有 currentServerUrl:FN() 那种形态，所以单独一条锚点）
-	jsServerFnRe = regexp.MustCompile(`,defaultServerUrl:([A-Za-z_$][A-Za-z0-9_$]*)\?\?([A-Za-z_$][A-Za-z0-9_$]*)\}\\}function ([A-Za-z_$][A-Za-z0-9_$]*)\(\)\{return location\.origin\}`)
+	// 注意是两个连续的 `}`：正则里写成 `\}\}`；早期误写成 `\\}\\}`（会要求先有一个
+	// 字面反斜杠），导致 2.0.x 的服务基址一直没命中、请求全打到站点根。
+	jsServerFnRe = regexp.MustCompile(`,defaultServerUrl:([A-Za-z_$][A-Za-z0-9_$]*)\?\?([A-Za-z_$][A-Za-z0-9_$]*)\}\}function ([A-Za-z_$][A-Za-z0-9_$]*)\(\)\{return location\.origin\}`)
 	// solid-router 的 location 读取：路由直接吃 window.location.pathname，不认识子路径
 	jsPathReadAnchor = []byte("window.location.pathname+window.location.search")
+	// 2.0.x 的 API 客户端用 `new URL(t.path, e.baseUrl)` 拼地址。t.path 是根绝对路径
+	// （"/api/health"），new URL 的绝对路径会**整段覆盖** baseUrl 里的路径部分 ——
+	// 即使把 baseUrl 改成 origin+前缀，请求仍然落回站点根。必须改成字符串拼接，
+	// 否则 2.0.x 在子路径下只会发出 /api/health（根），页面停在「加载中」。
+	jsSDKURLRe = regexp.MustCompile(`new URL\(([A-Za-z_$][A-Za-z0-9_$]*)\.path,([A-Za-z_$][A-Za-z0-9_$]*)\.baseUrl\)`)
 )
 
 // patchJSBase 把客户端的服务基址与资源基址从「根」改到挂载前缀。只在子路径部署时调用。
@@ -407,6 +416,16 @@ func patchJSBase(body []byte, prefix string) []byte {
 				")||\"/\";return p+window.location.search})()"
 			body = bytes.Replace(body, jsPathReadAnchor, []byte(repl), 1)
 		}
+		// 2.0.x / 2.2.x 的 API 客户端：new URL(path, baseUrl)。path 是根绝对路径，
+		// URL 构造会把 baseUrl 的路径整段丢掉，请求仍打到站点根。改成显式拼接。
+		body = jsSDKURLRe.ReplaceAllFunc(body, func(m []byte) []byte {
+			sub := jsSDKURLRe.FindSubmatch(m)
+			if len(sub) < 3 {
+				return m
+			}
+			pathVar, baseVar := string(sub[1]), string(sub[2])
+			return []byte("new URL(String(" + baseVar + ").replace(/\\/$/,\"\")+\"/\"+String(" + pathVar + ").replace(/^\\/+/,\"\"))")
+		})
 	}
 	return body
 }
@@ -429,18 +448,22 @@ function flush(){if(BUSY||!Q.length)return;BUSY=true;var lines=Q.splice(0,Q.leng
 try{fetch(A+"/api/logs/client",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lines:lines}),keepalive:true}).then(function(){BUSY=false},function(){BUSY=false});}catch(e){BUSY=false;}}
 setInterval(flush,4000);
 rep("opencode 页面 "+short(location.href)+" · UA "+String(navigator.userAgent).slice(0,110));
-function fix(u){if(typeof u!=="string")return u;try{var x=new URL(u,location.href);
+function fix(u){if(u&&typeof u==="object"&&typeof u.href==="string")u=u.href;if(typeof u!=="string")return u;try{var x=new URL(u,location.href);
 if(x.origin!==location.origin)return u;var p=x.pathname;
 if(p===P||p.indexOf(P+"/")===0)return u;if(p.indexOf("/app/")===0)return u;
 x.pathname=P+p;return x.href;}catch(e){return u}}
 var f=window.fetch;if(f){window.fetch=function(i,init){
-var src=typeof i==="string"?i:(i&&i.url)||"",p=fix(src),pr;
+// URL 对象也当字符串处理（老版本会 fetch(new URL("/health", location.origin))，
+// 只判断 typeof==="string" 会漏掉，请求就打到站点根去了）
+var src=(i&&typeof i==="object"&&typeof i.href==="string")?i.href:(typeof i==="string"?i:(i&&i.url)||""),p=fix(src),pr;
 try{
-if(typeof i==="string")pr=f.call(this,p,init);
+if(typeof i==="string"||(i&&typeof i==="object"&&typeof i.href==="string"&&!i.method))pr=f.call(this,p,init);
 else if(i&&i.url)pr=f.call(this,new Request(p,{method:i.method,headers:i.headers,mode:i.mode,credentials:i.credentials,cache:i.cache,redirect:i.redirect,referrer:i.referrer,integrity:i.integrity,keepalive:i.keepalive,signal:i.signal}),init);
 else pr=f.call(this,i,init);
 }catch(e){rep("fetch 抛出 "+((e&&e.message)||e)+" "+short(src));throw e;}
-return pr.then(function(r){if(r&&r.status>=400&&String(p).indexOf("/api/")>=0)rep("fetch "+r.status+" "+short(p));return r;},
+return pr.then(function(r){
+if(r&&r.status>=400&&String(p).indexOf("/api/")>=0)rep("fetch "+r.status+" "+short(p));
+return r;},
 function(e){rep("fetch 失败 "+((e&&e.message)||e)+" "+short(src));throw e;});};}
 var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){
 var a=Array.prototype.slice.call(arguments),np=fix(u);a[1]=np;
@@ -467,8 +490,61 @@ try{if(navigator.serviceWorker){var fs={scope:P+"/",active:null,installing:null,
 })();</script>`
 }
 
-// injectIntoHTML 把引导脚本注入 opencode 的 index 文档，并在子路径部署时改写绝对路径。
+// relaxCSPForInjectedScripts 把反代注入的两段内联脚本登记进 CSP 的 script-src。
 //
+// opencode 2.0.x / 2.2.x 的服务端给 index 文档带一段很严的 CSP：
+//
+//	script-src 'self' 'wasm-unsafe-eval' 'sha256-<它自己的内联主题脚本>'
+//
+// 我们往 <head> 里插的 bootstrapScript 与 prefixShim 都是内联脚本，浏览器按
+// CSP 直接拒绝执行（控制台可见 "Executing inline script violates ..."）。结果是
+// 页面骨架能出来、但所有运行时地址改写与 SW 屏蔽全部失效 —— 看起来像网关改写
+// 没生效，实际是被 CSP 拦掉了。
+//
+// 处理方式：只**追加**哈希，不改动原有策略（不放宽 unsafe-inline，也不删指令），
+// 安全性等价于「多信任两段我们自己注入的、内容固定的脚本」。
+func relaxCSPForInjectedScripts(csp, prefix string) string {
+	if csp == "" {
+		return csp
+	}
+	// 注入内容与 injectIntoHTML 必须逐字一致：CSP 哈希是对脚本**内容**做的。
+	shim := prefixShim(prefix)
+	inner := shim
+	if i := strings.Index(inner, ">"); i >= 0 {
+		inner = inner[i+1:]
+	}
+	inner = strings.TrimSuffix(inner, "</script>")
+	adds := []string{"'sha256-" + hashSHA256Base64([]byte(bootstrapScript)) + "'", "'sha256-" + hashSHA256Base64([]byte(inner)) + "'"}
+
+	out := csp
+	for _, h := range adds {
+		if strings.Contains(out, h) {
+			continue
+		}
+		idx := strings.Index(out, "script-src")
+		if idx < 0 {
+			// 没有 script-src 指令时补一条（放在最前面，其余指令原样保留）。
+			out = "script-src 'self' " + h + "; " + out
+			continue
+		}
+		// 找到该指令的结束位置（下一个分号或字符串末尾），在结束前插入。
+		end := strings.Index(out[idx:], ";")
+		if end < 0 {
+			out = out + " " + h
+		} else {
+			out = out[:idx+end] + " " + h + out[idx+end:]
+		}
+	}
+	return out
+}
+
+// hashSHA256Base64 是 CSP 内联脚本哈希的编码形式（sha256 原文的 base64）。
+func hashSHA256Base64(b []byte) string {
+	sum := sha256.Sum256(b)
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// injectIntoHTML 把引导脚本注入 opencode 的 index 文档，并在子路径部署时改写绝对路径。
 // prefix 为空（TCP 端口根挂载）时原样注入；非空（飞牛网关子路径）时：
 //   - src/href/action/poster 的根绝对路径补回前缀；
 //   - 内联样式里的 url(/...) 补回前缀；
@@ -769,6 +845,37 @@ func safeRefreshURI(uri string) bool {
 // serveWaitingPage 在 opencode 尚未就绪（或正在重启）时输出等待页。页面脚本会轮询
 // /_ready，并在就绪后立即跳转；Refresh 头是无 JS 客户端的兜底路径。
 // 传入的 r 已经剥掉挂载前缀（见 stripMount），因此两处对外地址都要用 mount 补回。
+// serveGatewayUnsupported 告诉用户：这个 opencode 版本装不进网关子路径。
+func serveGatewayUnsupported(w http.ResponseWriter, version string, mount proxyMount) {
+	page := strings.NewReplacer("__VERSION__", version, "__DIRECT__", fmt.Sprintf("%s/_open_unsupported", mount.prefix)).Replace(gatewayUnsupportedHTML)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	io.WriteString(w, page)
+}
+
+// gatewayUnsupportedHTML 是「版本与入口不匹配」的说明页。
+const gatewayUnsupportedHTML = `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>该 opencode 版本不支持网关入口</title>
+<style>
+ body{margin:0;padding:32px 20px;font:14px/1.7 -apple-system,system-ui,"PingFang SC",sans-serif;color:#111;background:#fafafa}
+ .card{max-width:520px;margin:0 auto;background:#fff;border:1px solid #e8e8ec;border-radius:12px;padding:22px}
+ h1{font-size:17px;margin:0 0 10px}
+ p{margin:0 0 10px;color:#444}
+ code{background:#f3f3f5;border-radius:4px;padding:1px 5px;font-family:ui-monospace,Menlo,Consolas,monospace}
+ .v{color:#c02626;font-weight:600}
+</style></head><body>
+<div class="card">
+  <h1>opencode <span class="v">__VERSION__</span> 无法在网关入口下运行</h1>
+  <p>这个版本的客户端会用<strong>站点根绝对路径</strong>去加载自己的前端资源（<code>/_assets/...</code>），
+     挂在 <code>/app/opencodeconsole/opencode/</code> 下必然 404。这不是配置问题，是客户端本身不支持子路径。</p>
+  <p>两个解决办法：</p>
+  <p>1. 在控制台「概览 → 服务版本」里切到 <strong>2.2.3 或更新</strong>的版本（推荐，切完会自动启动）；</p>
+  <p>2. 暂时用端口直连访问：<code class="v">http://&lt;NAS地址&gt;:8099/</code>（根挂载，不经过网关）。</p>
+</div>
+</body></html>`
+
 // serveDiagPage 输出「网关连通性自检」页：同源、同前缀、同鉴权，不缓存。
 func serveDiagPage(w http.ResponseWriter, mount proxyMount) {
 	page := strings.Replace(diagPageHTML, "__PREFIX__", mount.prefix, 1)
@@ -1166,6 +1273,19 @@ func (p *reverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		serveWaitingPage(w, r, st, p.mount)
 		return
 	}
+	// 2.0.x / 2.2.x 在子路径下也能跑通（实测 2.0.0 完整加载项目与会话列表）：
+	//   1. index 里的静态资源由 rewriteAbsPaths 补前缀；
+	//   2. 服务基址（location.origin）与路由 pathname 在 bundle 里改写；
+	//   3. 预加载助手写死的 "/" 与 SDK 的 new URL(path, baseUrl) 一并改写；
+	//   4. 版本自带的严格 CSP 里补登记我们注入的内联脚本哈希（见 relaxCSPForInjectedScripts）；
+	//   5. 根作用域的 Service Worker 直接 404 拦掉（见 forward 开头）。
+	// 因此不再按版本拦截；只有拿不到版本号时才走兜底说明页（配置异常）。
+	if p.mount.prefix != "" {
+		if v := p.opencode.selectedOpencodeVersion(); v == "" {
+			serveGatewayUnsupported(w, v, p.mount)
+			return
+		}
+	}
 	// 记录访问：端口访问按 opencode 会话令牌记（IP、最近访问时间、登录有效期），
 	// 网关访问按飞牛用户记（网关不签会话 cookie，列表里只标记「网关访问」）。
 	if viaGateway {
@@ -1417,6 +1537,17 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 	for k, vv := range resp.Header {
 		for _, v := range vv {
 			w.Header().Add(k, v)
+		}
+	}
+	// opencode 2.0.x / 2.2.x 的 index 响应带 Content-Security-Policy，script-src 只
+	// 放行它自己那段内联脚本的哈希。不把我们注入的两段内联脚本登记进去，浏览器会
+	// 直接拒绝执行它们 —— 前缀兜底（fetch/EventSource 改写、SW 屏蔽）全部失效，
+	// 表面上像是「网关改写没生效」，实际是 CSP 拦的。
+	if prefix != "" {
+		if csp := w.Header().Get("Content-Security-Policy"); csp != "" {
+			if relaxed := relaxCSPForInjectedScripts(csp, prefix); relaxed != csp {
+				w.Header().Set("Content-Security-Policy", relaxed)
+			}
 		}
 	}
 

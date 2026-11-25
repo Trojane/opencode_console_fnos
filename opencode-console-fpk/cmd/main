@@ -113,7 +113,7 @@ start() {
   export OPENCODE_ADMIN_BASEURL="/app/opencodeconsole"
   export OPENCODE_AUTOSTART="${OPENCODE_AUTOSTART:-1}"
   # opencode serve 内部端口（用户可在设置页改），与反代端口分离
-  export TARGET_PORT="${TARGET_PORT:-13080}"
+  export TARGET_PORT="${TARGET_PORT:-14567}"
   nohup "$BIN" >> "$LOG_FILE" 2>&1 &
   echo $! > "$PID_FILE"
   # 等待 /health 就绪（平台 checkport 会探测该端口）

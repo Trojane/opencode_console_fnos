@@ -31,13 +31,37 @@ const consoleFileInput = ref<HTMLInputElement | null>(null)
 const consoleNasPath = ref('')
 const consoleBusy = ref('')
 const consoleUploading = ref(false)
+// 装完如果需要重启才生效，就弹这个：opencode 可直接重启，应用本身只能提示去应用中心
+const restartDialog = ref<{ kind: '' | 'opencode' | 'app'; name: string }>({ kind: '', name: '' })
+const pluginRestarting = ref(false)
+
+function maybeAskRestart(restart: string, pluginName: string) {
+  if (restart === 'opencode' || restart === 'app') {
+    restartDialog.value = { kind: restart, name: pluginName }
+  }
+}
+
+async function doRestartOpencode() {
+  if (pluginRestarting.value) return
+  pluginRestarting.value = true
+  try {
+    await api.opencodeRestart()
+    restartDialog.value = { kind: '', name: '' }
+    toast.show(t('console_plugin_restart_done'), 'success')
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    pluginRestarting.value = false
+  }
+}
 
 async function installConsolePlugin(id: string) {
   if (consoleBusy.value) return
   consoleBusy.value = id
   try {
-    await consolePlugins.install(id)
+    const restart = await consolePlugins.install(id)
     toast.show(t('console_plugin_installed'), 'success')
+    maybeAskRestart(restart, consolePlugins.plugins.find((p) => p.id === id)?.name || id)
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
@@ -69,8 +93,9 @@ async function onConsoleFilePicked(ev: Event) {
   if (!file) return
   consoleUploading.value = true
   try {
-    await consolePlugins.upload(file)
+    const restart = await consolePlugins.upload(file)
     toast.show(t('console_plugin_installed'), 'success')
+    maybeAskRestart(restart, file.name)
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
@@ -83,9 +108,10 @@ async function installConsoleFromNas() {
   if (!p || consoleBusy.value) return
   consoleBusy.value = 'nas'
   try {
-    await consolePlugins.installFromPath(p)
+    const restart = await consolePlugins.installFromPath(p)
     consoleNasPath.value = ''
     toast.show(t('console_plugin_installed'), 'success')
+    maybeAskRestart(restart, p)
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
@@ -869,5 +895,30 @@ onBeforeUnmount(() => {
       danger
       @confirm="resetPlugins()"
     />
+
+    <!-- 需要重启才生效时的提醒：opencode 可以直接重启，控制台自身只能引导去应用中心 -->
+    <Teleport to="body">
+      <div
+        v-if="restartDialog.kind"
+        class="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 px-4"
+        @click.self="restartDialog = { kind: '', name: '' }"
+      >
+        <div class="g-card w-full max-w-sm p-5">
+          <h3 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('console_plugin_restart_title') }}</h3>
+          <p class="text-sm text-ink-soft dark:text-[#A6A6AD] mt-2 leading-relaxed">
+            {{ restartDialog.kind === 'app' ? t('console_plugin_restart_app') : t('console_plugin_restart_opencode') }}
+          </p>
+          <div class="flex justify-end gap-2 mt-5">
+            <button class="g-btn-secondary h-8 px-3 text-xs" @click="restartDialog = { kind: '', name: '' }">{{ t('confirm_cancel') }}</button>
+            <button
+              v-if="restartDialog.kind === 'opencode'"
+              class="g-btn-primary h-8 px-3 text-xs"
+              :disabled="pluginRestarting"
+              @click="doRestartOpencode"
+            >{{ pluginRestarting ? t('console_plugin_restarting') : t('console_plugin_restart_now') }}</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>

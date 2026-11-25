@@ -73,6 +73,69 @@ export interface ConsolePluginsPayload {
   builtinDir: string
 }
 
+// ===== 模型供应商（控制台插件 opencode-fnos-provider）=====
+//
+// 后端把 opencode.json 的两种供应商形态（老 provider / 新 providers）抹平成同一份结构，
+// 界面只认这一份。价格分两个口径：
+//   pricing   —— 用户输入的基础价（可人民币）+ 倍率；
+//   effective —— 折算成 USD / 每百万 token 后的生效价，就是写进 opencode.json 的 cost。
+export type ProviderCurrency = 'USD' | 'CNY'
+
+export interface ProviderPricing {
+  currency: ProviderCurrency | string
+  rate: number
+  multiplier: number
+  input: number
+  cacheRead: number
+  cacheWrite: number
+  output: number
+}
+
+// 推理档位：档位名 + 该档位发给 API 的参数值（写入 variants[].id / settings.reasoningEffort）
+export interface ProviderReasoningTier {
+  level: string
+  value: string
+}
+
+export interface ProviderModel {
+  id: string
+  name: string
+  context: number
+  maxOutput: number
+  // opencode 认识的输入模态：'text' / 'image'
+  inputs: string[]
+  reasoning: boolean
+  tiers: ProviderReasoningTier[]
+  pricing: ProviderPricing
+  effective: ProviderPricing
+}
+
+export interface ProviderEntry {
+  id: string
+  name: string
+  // openai-chat / openai-responses / anthropic / gemini / custom（手写配置里的其它适配器）
+  protocol: string
+  package: string
+  baseURL: string
+  // 读接口给的是掩码；保存时留空或原样回传表示「保持原密钥」
+  apiKey: string
+  apiKeySet: boolean
+  models: ProviderModel[]
+  // 来自老版 `provider` 配置块（opencode 2.4 起不再读取，只用于展示/迁移）
+  legacy?: boolean
+}
+
+export interface ProvidersPayload {
+  ok: boolean
+  path: string
+  format: 'provider' | 'providers'
+  // 后端实际采用的包名风格：native（@opencode/ai/providers/*，2.2+）或 aisdk（2.0/2.1）
+  style?: 'native' | 'aisdk'
+  providers: ProviderEntry[]
+  running: boolean
+  restartRequired: boolean
+}
+
 export interface AppConfig {
   opencodePort: number
   // 反向代理监听端口（外部端口访问），默认 3079，随配置持久化。
@@ -792,12 +855,12 @@ export const api = {
   // 控制台插件：列表 / 安装内置 / 从上传的 zip 安装 / 从 NAS 路径安装 / 卸载
   consolePlugins: () => request<ConsolePluginsPayload>('/api/console-plugins'),
   installConsolePlugin: (id: string) =>
-    request<{ ok: boolean; id: string }>('/api/console-plugins/install', {
+    request<{ ok: boolean; id: string; restart?: string }>('/api/console-plugins/install', {
       method: 'POST',
       body: JSON.stringify({ id })
     }),
   installConsolePluginPath: (path: string) =>
-    request<{ ok: boolean; id: string }>('/api/console-plugins/install-path', {
+    request<{ ok: boolean; id: string; restart?: string }>('/api/console-plugins/install-path', {
       method: 'POST',
       body: JSON.stringify({ path })
     }),
@@ -807,13 +870,13 @@ export const api = {
       body: JSON.stringify({ id })
     }),
   // 上传 zip：必须让浏览器自己带 multipart boundary，不能用 request() 的 JSON 头
-  uploadConsolePlugin: async (file: File): Promise<{ ok: boolean; id: string }> => {
+  uploadConsolePlugin: async (file: File): Promise<{ ok: boolean; id: string; restart?: string }> => {
     const fd = new FormData()
     fd.append('file', file)
     const res = await fetch(runtimeBase() + '/api/console-plugins/upload', { method: 'POST', body: fd })
     const data = await res.json().catch(() => null)
     if (!res.ok) throw apiErrorFrom(data, res.status)
-    return data as { ok: boolean; id: string }
+    return data as { ok: boolean; id: string; restart?: string }
   },
   // 把「网络自检」的结果按行写进控制台日志（日志页可见、可导出）。
   // 出问题的浏览器里跑一次检查，结果就落在同一个日志文件里，便于远程排查。
@@ -821,5 +884,29 @@ export const api = {
     request<{ ok: boolean; lines: number }>('/api/logs/client', {
       method: 'POST',
       body: JSON.stringify({ lines })
+    }),
+  // 模型供应商（控制台插件 opencode-fnos-provider，见后端 providers.go）：
+  // 直接读写 opencode 的 opencode.json，保存后需要重启 opencode 才生效。
+  providers: () => request<ProvidersPayload>('/api/providers'),
+  saveProvider: (provider: ProviderEntry, previousId: string) =>
+    request<ProvidersPayload>('/api/providers/save', {
+      method: 'POST',
+      body: JSON.stringify({ provider, previousId })
+    }),
+  deleteProvider: (id: string) =>
+    request<ProvidersPayload>('/api/providers/delete', {
+      method: 'POST',
+      body: JSON.stringify({ id })
+    }),
+  // 拉取渠道的可用模型（不落盘）：密钥没填时可只给 providerId，后端用已保存的那份。
+  fetchProviderModels: (payload: {
+    providerId?: string
+    baseURL: string
+    protocol: string
+    apiKey: string
+  }) =>
+    request<{ ok: boolean; models: Array<{ id: string; name: string }> }>('/api/providers/models', {
+      method: 'POST',
+      body: JSON.stringify(payload)
     })
 }
