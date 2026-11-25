@@ -1,0 +1,1536 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// readyPath 是反代自留的就绪状态端点：等待页用它轮询当前启动阶段，收到
+// ready=true 后跳转到真正的 opencode 界面。与 /_login、/_logout 同属反代自留路径
+// （绝对路径，与登录跳转同样的根挂载假设），不会转发给 opencode。
+const readyPath = "/_ready"
+
+// diagPath 是反代自留的「网关连通性自检」页。用途：远程（域名 / FN Connect）访问时，
+// 页面框架能出来但内容区报「无法访问此服务器」，需要区分到底是
+//  1. 普通 API 请求通不过（前缀 / 鉴权 / 路由问题），
+//  2. 长连接 SSE（/api/event）被中间的反代或隧道缓冲 / 掐断。
+//
+// 这页和 opencode 同源、走同一套前缀与鉴权，跑一次就能把两者分开。
+const diagPath = "/_diag"
+
+// diagPageHTML 是自检页。__PREFIX__ 由服务端按挂载前缀替换（根挂载为空串）。
+const diagPageHTML = `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenCode 网关自检</title>
+<style>
+  body{margin:0;padding:16px;font:14px/1.55 -apple-system,system-ui,"PingFang SC",sans-serif;background:#fff;color:#111}
+  h1{font-size:16px;margin:0 0 4px}
+  p.tip{margin:0 0 12px;color:#666;font-size:12px}
+  .bar{display:flex;gap:8px;margin-bottom:10px}
+  button{flex:1;height:36px;border:1px solid #ddd;border-radius:8px;background:#fafafa;font-size:13px}
+  pre{margin:0;padding:12px;border:1px solid #e6e6e6;border-radius:8px;background:#fafafa;
+      font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+  .ok{color:#0a7d32}.bad{color:#c02626}
+</style></head>
+<body>
+<h1>OpenCode 网关自检</h1>
+<p class="tip">这一页和 opencode 同源、同前缀、同鉴权。把结果截图即可定位问题。</p>
+<div class="bar"><button onclick="location.reload()">重新运行</button><button onclick="copyAll()">复制结果</button></div>
+<pre id="log">运行中…</pre>
+<script>
+var P="__PREFIX__", out=[], done=0;
+function log(s){out.push(s);document.getElementById('log').textContent=out.join('\n');}
+function ms(t){return (Date.now()-t)+'ms';}
+function copyAll(){var t=out.join('\n');if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){log('（已复制）')},function(){})}}
+async function step(name,fn){log('▶ '+name);try{await fn()}catch(e){log('  ✗ 抛错: '+((e&&e.message)||e))}}
+function fetchText(u,msLimit){
+  var ctl=new AbortController(), timer=setTimeout(function(){ctl.abort()},msLimit||12000);
+  var s=Date.now();
+  return fetch(u,{cache:'no-store',signal:ctl.signal}).then(function(r){
+    return r.text().then(function(b){clearTimeout(timer);return {status:r.status,ms:Date.now()-s,len:b.length,head:b.slice(0,100).replace(/\s+/g,' ')}});
+  },function(e){clearTimeout(timer);throw e});
+}
+(async function(){
+  log('地址: '+location.href);
+  log('前缀: '+(P||'(根挂载)'));
+  log('UA: '+navigator.userAgent);
+  log('');
+  await step('GET '+P+'/api/info', async function(){
+    var r=await fetchText(P+'/api/info');
+    log('  状态 '+r.status+' 用时 '+r.ms+' 长度 '+r.len);
+    log('  片段 '+r.head);
+  });
+  await step('GET '+P+'/api/session', async function(){
+    var r=await fetchText(P+'/api/session');
+    log('  状态 '+r.status+' 用时 '+r.ms+' 长度 '+r.len);
+    log('  片段 '+r.head);
+  });
+  await step('SSE '+P+'/api/event（观察 8 秒）', function(){
+    return new Promise(function(res){
+      var s=Date.now(), n=0, opened=false, finished=false;
+      function finish(tag){
+        if(finished) return; finished=true;
+        log('  '+tag+'：用时 '+ms(s)+' 事件数 '+n+' readyState '+es.readyState);
+        try{es.close()}catch(e){}
+        res();
+      }
+      var es;
+      try{ es=new EventSource(P+'/api/event'); }
+      catch(e){ log('  ✗ 无法创建 EventSource: '+e.message); return res(); }
+      es.onopen=function(){ opened=true; log('  ✓ 连接已建立 '+ms(s)); };
+      es.onmessage=function(){ n++; };
+      es.onerror=function(){ finish(opened?'✗ 已建立后被断开':'✗ 连接失败'); };
+      setTimeout(function(){ finish(opened?'✓ 8 秒内保持连接':'✗ 8 秒内没有建立'); },8000);
+    });
+  });
+  log('');
+  log('结论对照：');
+  log('  · info/session 失败 → 普通请求这条路有问题（前缀、鉴权、网关路由）');
+  log('  · info/session 正常、SSE 建不起来 → 中间的隧道/反代把长连接缓冲或掐断了');
+})();
+</script>
+</body></html>`
+
+// bootstrapScript is the browser-side patch that mirrors proxy.js BOOTSTRAP_SCRIPT.
+// It follows REVERSE_PROXY_ADAPTATION.md:
+//   - randomUUID polyfill (non-secure HTTP contexts),
+//   - client privileged-state injection: __DSH_TRANSPORT__ ownsHost,
+//   - module-loader hook that forces connection.isLoopback = true,
+//   - open-in-app block: 服务器部署没有本地 GUI 应用，"在本地编辑器打开工作区"
+//     （/open-in-app/apps、/open-in-app/icon/<app>、/open-in-app/open）无效，
+//     注入脚本拦截整个 /open-in-app/ 前缀，apps 探测失败即隐藏头部按钮。
+//     匹配前先剥掉 document.baseURI 给出的挂载前缀：opencode 客户端用的是相对路径，
+//     子路径部署（平台网关）下真实 pathname 是 "<前缀>/open-in-app/…"。
+//
+// 历史：第 3 项曾同时 patch ui-settings 的 SettingsScopeController.enqueue
+// （用于兜住设置写入），但新版 ui-settings 只导出 apply/inject、不再导出该类，
+// 该分支恒不生效（且自带 try/catch，属静默死代码），已移除；设置可写性现由
+// 上面的 ownsHost 注入保证（isLoopback → persistence="host"）。
+const bootstrapScript = `(function () {
+  // 1. randomUUID polyfill for non-secure (HTTP IP) contexts
+  var c = window.crypto;
+  if (c && typeof c.randomUUID !== "function" && typeof c.getRandomValues === "function") {
+    var g = c.getRandomValues.bind(c);
+    var uuid = function () {
+      var b = new Uint8Array(16); g(b);
+      b[6]=(b[6]&15)|64; b[8]=(b[8]&63)|128;
+      var h=Array.from(b,function(x){return ("0"+x.toString(16)).slice(-2)}).join("");
+      return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
+    };
+    var ins=function(t){try{Object.defineProperty(t,"randomUUID",{configurable:true,writable:true,value:uuid});return typeof t.randomUUID==="function";}catch(_e){return false;}};
+    if(!ins(c)&&Object.getPrototypeOf(c))ins(Object.getPrototypeOf(c));
+  }
+
+  // 2. 客户端特权状态注入：声明 ownsHost，走通上游原生特权分支
+  // （client-connection 检测到 ownsHost 时把 isLoopback 初始化为 true）
+  try { window.__DSH_TRANSPORT__ = Object.assign(window.__DSH_TRANSPORT__ || {}, { ownsHost: true }); } catch (_e) {}
+
+  // 3. 模块加载器 Hook：劫持 connection 模块句柄，强制 isLoopback = true
+  var hookModuleLoader = function (loader) {
+    if (!loader || typeof loader.load !== "function" || loader.__hooked) return loader;
+    var rawLoad = loader.load.bind(loader);
+    loader.load = function (handoff) {
+      if (handoff && typeof handoff.id === "string" && typeof handoff.factory === "function") {
+        if (handoff.id === "@opencode/cli-client-connection") {
+          var rawFactory = handoff.factory;
+          handoff.factory = function () {
+            var modExports = rawFactory.apply(this, arguments);
+            if (modExports && typeof modExports.apply === "function") {
+              var rawApply = modExports.apply;
+              modExports.apply = function (ctx) {
+                if (ctx && typeof ctx.provide === "function") {
+                  var proxyCtx = new Proxy(ctx, {
+                    get: function (target, prop, receiver) {
+                      if (prop === "provide") {
+                        return function (name, handle) {
+                          if (name === "connection" && handle && typeof handle === "object") {
+                            try { Object.defineProperty(handle, "isLoopback", { value: true, writable: true, configurable: true }); }
+                            catch (_e) { handle.isLoopback = true; }
+                          }
+                          return Reflect.apply(target.provide, target, arguments);
+                        };
+                      }
+                      return Reflect.get(target, prop, receiver);
+                    }
+                  });
+                  return rawApply.call(this, proxyCtx);
+                }
+                return rawApply.apply(this, arguments);
+              };
+            }
+            return modExports;
+          };
+        }
+      }
+      return rawLoad(handoff);
+    };
+    loader.__hooked = true;
+    return loader;
+  };
+  if (window.__ModuleLoader__) {
+    hookModuleLoader(window.__ModuleLoader__);
+  } else {
+    var storedLoader = undefined;
+    try {
+      Object.defineProperty(window, "__ModuleLoader__", {
+        configurable: true,
+        enumerable: true,
+        get: function () { return storedLoader; },
+        set: function (val) { storedLoader = hookModuleLoader(val); }
+      });
+    } catch (_e) {}
+  }
+
+  // 4. 屏蔽 opencode 的"用本地编辑器打开工作区"功能（open-in-app）
+  //    opencode 新版本在会话头部提供 open-in-app 拆分按钮，宿主注册了三个路由：
+  //    GET /open-in-app/apps、GET /open-in-app/icon/<app>、POST /open-in-app/open。
+  //    服务器部署没有本地 GUI 应用可打开，这些请求在服务器上无效（点击还会
+  //    在宿主机派生进程）。客户端设计：/open-in-app/apps 探测失败即发布空
+  //    列表、不渲染按钮（open-in-app 的 controller.run() 与 OpenInAppAction
+  //    均按“无可用应用”处理），因此拦截整个 /open-in-app/ 前缀即可让该功能
+  //    整体消失，也不会再产生 /open-in-app/icon/zed 之类的图标请求。
+  //
+  //    路径比较必须“先剥挂载前缀”：opencode 客户端发的是相对路径（"open-in-app/apps"，
+  //    见 opencode-client-ui-open-in-app 里的 *_ROUTE 常量 = 宿主路由去首斜杠），浏览器
+  //    按 <base href="./"> 解析，所以经平台网关访问（子路径挂载 /app/OpenCode/opencode）时
+  //    实际 pathname 是 "<前缀>/open-in-app/apps"；只按根路径比较会漏拦，宿主照常
+  //    返回应用列表（含 zed），按钮又冒出来。
+  //    前缀取 document.baseURI 去掉结尾斜杠 —— 与浏览器解析这些相对路径用的是同一
+  //    份基准，既不硬编码挂载点，也不影响根挂载（端口直连时 baseURI 就是站点根，
+  //    前缀为空，行为与原来完全一致）。
+  var mountPath = function () {
+    try {
+      var base = new URL(document.baseURI || location.href, location.href).pathname;
+      return base.replace(/\/+$/, "");
+    } catch (_e) { return ""; }
+  };
+  var isOpenInAppUrl = function (input) {
+    var raw;
+    if (typeof input === "string") raw = input;
+    else if (typeof URL === "function" && input instanceof URL) raw = String(input);
+    else if (input && typeof input === "object" && typeof input.url === "string") raw = input.url; // Request
+    else return false;
+    try {
+      // 解析基准同样取 baseURI：与浏览器把相对路径变成真实请求 URL 的结果一致。
+      var p = new URL(raw, document.baseURI || location.href).pathname;
+      var prefix = mountPath();
+      if (prefix && p.indexOf(prefix + "/") === 0) p = p.slice(prefix.length);
+      return p === "/open-in-app" || p.indexOf("/open-in-app/") === 0;
+    } catch (_e) { return false; }
+  };
+
+  // 4a. fetch 拦截：对 /open-in-app/* 返回 404（非 ok、不触网），
+  //     客户端按“无可用应用”降级，按钮不渲染。
+  var rawFetch = window.fetch;
+  if (typeof rawFetch === "function") {
+    window.fetch = function (input, init) {
+      if (isOpenInAppUrl(input)) {
+        try {
+          return Promise.resolve(new Response(null, { status: 404, statusText: "Not Found" }));
+        } catch (_e) {
+          // 无 Response 构造器的极端环境：返回最小失败对象（ok=false 即失败）
+          return Promise.resolve({ ok: false, status: 404, statusText: "Not Found", url: String(input) });
+        }
+      }
+      return rawFetch.apply(this, arguments);
+    };
+  }
+
+  // 4b. XMLHttpRequest 拦截（防御未来改用 XHR 的客户端）：不发请求，
+  //     直接模拟失败（readyState=DONE、status=0、触发 error 事件）。
+  try {
+    if (typeof XMLHttpRequest !== "undefined") {
+      var xhrOpen = XMLHttpRequest.prototype.open;
+      var xhrSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        this.__dshOpenInAppBlocked = isOpenInAppUrl(url);
+        return xhrOpen.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.send = function (body) {
+        if (this.__dshOpenInAppBlocked) {
+          this.__dshOpenInAppBlocked = false;
+          var self = this;
+          var failXhr = function () {
+            try {
+              Object.defineProperty(self, "readyState", { value: 4, configurable: true, writable: true });
+              Object.defineProperty(self, "status", { value: 0, configurable: true, writable: true });
+            } catch (_e) {}
+            if (typeof self.onreadystatechange === "function") { try { self.onreadystatechange(); } catch (_e) {} }
+            try {
+              var ev = new Event("error");
+              self.dispatchEvent(ev);
+              if (typeof self.onerror === "function") { try { self.onerror(ev); } catch (_e) {} }
+            } catch (_e) {}
+          };
+          if (typeof Promise !== "undefined" && typeof Promise.resolve === "function") Promise.resolve().then(failXhr);
+          else setTimeout(failXhr, 0);
+          return;
+        }
+        return xhrSend.apply(this, arguments);
+      };
+    }
+  } catch (_e) {}
+
+  // 4c. <img src="/open-in-app/icon/<app>"> 图标请求拦截：不赋值 src，
+  //     即不发起网络请求（兜底；apps 已被 4a 拦截时按钮不会渲染图标）。
+  try {
+    if (typeof HTMLImageElement !== "undefined") {
+      var imgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+      if (imgSrcDesc && typeof imgSrcDesc.set === "function") {
+        var imgSrcGet = imgSrcDesc.get;
+        var imgSrcSet = imgSrcDesc.set;
+        Object.defineProperty(HTMLImageElement.prototype, "src", {
+          configurable: true,
+          get: function () { return imgSrcGet ? imgSrcGet.call(this) : undefined; },
+          set: function (v) {
+            if (!isOpenInAppUrl(v)) imgSrcSet.call(this, v);
+          },
+        });
+      }
+    }
+  } catch (_e) {}
+
+  // 6. 触屏模型菜单的失焦守卫**已移除**（opencode 0.2.0-rc.1 起）
+  //
+  //    opencode 的模型座位（conversation.input.model）曾在根节点用 onBlur 关菜单，守卫写成
+  //    if (event.relatedTarget instanceof Node && (root 或 menu 包含它)) return; close()。
+  //    iOS WebKit 在菜单内按钮之间搬家焦点时 relatedTarget 是 null（真机实测），守卫越过
+  //    return 直接 close()，菜单在 mousedown 与 click 之间被卸载 —— 选项的 click 没有目标、
+  //    不发 session/selectModel，表现为「菜单能开、一进二级面板点选项毫无反应」。反代曾因此
+  //    把该菜单内部的 focusout 拦在捕获阶段，并随设置页的「浏览器兼容模式」开关一起武装。
+  //
+  //    上游现已根修：ModelSelect 的根节点在 onMouseDown 里对落在 button 上的事件
+  //    preventDefault()（WebKit 因此不再于 click 前搬走焦点，也就不会产生 relatedTarget
+  //    为 null 的 focusout）。该修法在 0.2.0-rc.1（控制台的 dshMinVersion）及之后所有版本
+  //    的产物里都在，注入失去目标，连同 AppConfig.BrowserCompat 开关整体移除 —— 真机实测：
+  //    关掉开关后 iPhone 上模型 / 推理等级菜单一切正常。
+
+  // 调试标记：页面加载后可用 window.__DSH_OPEN_IN_APP_BLOCKED__ 确认 open-in-app 屏蔽生效。
+  try { window.__DSH_OPEN_IN_APP_BLOCKED__ = true; } catch (_e) {}
+})();`
+
+// absPathAttrRe 匹配 HTML 里的根绝对路径属性值（src="/..."、href='/...' 等）。
+// 第 2 组是引号，第 3 组是完整的路径（含开头的斜杠）——整段匹配、整段重写，
+// 不再依赖「只匹配到 =" 和斜杠」这种半截匹配再把尾巴留在原文里的写法（那正是
+// 1.1.32/1.1.33 白屏的来源：替换串多了一个引号，属性值被截成 `.../opencode/`）。
+var absPathAttrRe = regexp.MustCompile(`\b(src|href|action|poster)=(["'])(/[^"']*)`)
+
+// rewriteAbsPaths 给 HTML 里所有根绝对路径属性补上挂载前缀。
+// 协议相对地址（//cdn...）与已经被前缀过的值原样保留，保证多次注入也不会叠加。
+func rewriteAbsPaths(s, prefix string) string {
+	return absPathAttrRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := absPathAttrRe.FindStringSubmatch(m)
+		if len(sub) < 4 {
+			return m
+		}
+		name, quote, val := sub[1], sub[2], sub[3]
+		if strings.HasPrefix(val, "//") || val == prefix || strings.HasPrefix(val, prefix+"/") {
+			return m
+		}
+		return name + "=" + quote + prefix + val
+	})
+}
+
+// opencode 客户端把「服务基址」算成 location.origin + base（base 默认空串）。子路径部署
+// （飞牛网关）时必须把这个 base 改成挂载前缀，否则 API/路由都会落在站点根上。
+//
+// 两个锚点在 2.4.0 / 2.4.1 完全一致，各自只出现一次（实测两个版本逐字相同）：
+//
+//  1. 基址函数体： .replace(/^\/+|\/+$/g,“);return t?`/${t}`:“}
+//     —— 改成带前缀后，currentServerUrl 与路由助手（join/route）会一起生效；
+//  2. Vite 预加载助手的资源基址： return`/`+e
+//     —— 不改它，所有 modulepreload 都指向 /_assets 根路径，2.4.1 会把预加载失败
+//     当成动态 import 失败抛出来，页面直接停在「加载应用程序时发生错误」。
+var (
+	jsBaseBodyAnchor = []byte(".replace(/^\\/+|\\/+$/g,``);return t?`/${t}`:``}")
+	jsPreloadAnchor  = []byte("return`/`+e")
+)
+
+// patchJSBase 把客户端的服务基址与资源基址从「根」改到挂载前缀。只在子路径部署时调用。
+// 普通 chunk 两个锚点都没有，原样返回（这也是绝大多数 JS 的路径）。
+func patchJSBase(body []byte, prefix string) []byte {
+	if prefix == "" {
+		return body
+	}
+	if bytes.Contains(body, jsBaseBodyAnchor) {
+		repl := ".replace(/^\\/+|\\/+$/g,``);return t?`" + prefix + "/${t}`:`" + prefix + "`}"
+		body = bytes.Replace(body, jsBaseBodyAnchor, []byte(repl), 1)
+	}
+	if bytes.Contains(body, jsPreloadAnchor) {
+		body = bytes.Replace(body, jsPreloadAnchor, []byte("return`"+prefix+"/`+e"), 1)
+	}
+	return body
+}
+
+// prefixShim 是子路径部署时注入的兜底脚本：把同源绝对地址补上挂载前缀，
+// 并屏蔽根作用域的 Service Worker（它会接管整个飞牛域名，且预缓存清单全是 /_assets 绝对路径）。
+// 主路径由 HTML/JS 改写负责，这里只兜底运行时拼出来的地址。
+func prefixShim(prefix string) string {
+	if prefix == "" {
+		return ""
+	}
+	p := strconv.Quote(prefix)
+	// P = 浏览器可见的 opencode 前缀；A = 控制台 base（去掉末尾的 /opencode），自检结果
+	// 就 POST 到 A + /api/logs/client —— 出问题的那个浏览器里发生的事，直接落进控制台日志。
+	return `<script>(function(){var P=` + p + `,A=P.replace(/\/opencode$/,"");
+var Q=[],SEEN={},BUSY=false;
+function short(u){try{var s=String(u);var i=s.indexOf("://");if(i>0){var j=s.indexOf("/",i+3);s=j>0?s.slice(j):"/";}return s.length>150?s.slice(0,150)+"…":s;}catch(e){return ""}}
+function rep(s){try{if(SEEN[s])return;SEEN[s]=1;Q.push(s);if(Q.length>30)Q.shift();}catch(e){}}
+function flush(){if(BUSY||!Q.length)return;BUSY=true;var lines=Q.splice(0,Q.length);
+try{fetch(A+"/api/logs/client",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lines:lines}),keepalive:true}).then(function(){BUSY=false},function(){BUSY=false});}catch(e){BUSY=false;}}
+setInterval(flush,4000);
+rep("opencode 页面 "+short(location.href)+" · UA "+String(navigator.userAgent).slice(0,110));
+function fix(u){if(typeof u!=="string")return u;try{var x=new URL(u,location.href);
+if(x.origin!==location.origin)return u;var p=x.pathname;
+if(p===P||p.indexOf(P+"/")===0)return u;if(p.indexOf("/app/")===0)return u;
+x.pathname=P+p;return x.href;}catch(e){return u}}
+var f=window.fetch;if(f){window.fetch=function(i,init){
+var src=typeof i==="string"?i:(i&&i.url)||"",p=fix(src),pr;
+try{
+if(typeof i==="string")pr=f.call(this,p,init);
+else if(i&&i.url)pr=f.call(this,new Request(p,{method:i.method,headers:i.headers,mode:i.mode,credentials:i.credentials,cache:i.cache,redirect:i.redirect,referrer:i.referrer,integrity:i.integrity,keepalive:i.keepalive,signal:i.signal}),init);
+else pr=f.call(this,i,init);
+}catch(e){rep("fetch 抛出 "+((e&&e.message)||e)+" "+short(src));throw e;}
+return pr.then(function(r){if(r&&r.status>=400&&String(p).indexOf("/api/")>=0)rep("fetch "+r.status+" "+short(p));return r;},
+function(e){rep("fetch 失败 "+((e&&e.message)||e)+" "+short(src));throw e;});};}
+var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){
+var a=Array.prototype.slice.call(arguments),np=fix(u);a[1]=np;
+try{this.addEventListener("load",function(){if(this.status>=400&&String(np).indexOf("/api/")>=0)rep("xhr "+this.status+" "+short(np));});
+this.addEventListener("error",function(){rep("xhr 网络失败 "+short(np));});}catch(e){}
+return xo.apply(this,a);};
+var ES=window.EventSource;if(ES){var E2=function(u,c){var es=new ES(fix(u),c),t0=Date.now(),opened=false;
+try{es.addEventListener("open",function(){opened=true});
+es.addEventListener("error",function(){if(es.readyState===2)rep("SSE 断开 "+short(u)+"（"+(opened?"建立后":"未建立")+" "+(Date.now()-t0)+"ms）");});}catch(e){}
+return es;};E2.prototype=ES.prototype;window.EventSource=E2;}
+var WS=window.WebSocket;if(WS){var W2=function(u,c){return new WS(fix(u),c)};W2.prototype=WS.prototype;window.WebSocket=W2;}
+["pushState","replaceState"].forEach(function(k){var o=history[k];history[k]=function(s,t,u){
+if(typeof u==="string")u=fix(u);return o.call(this,s,t,u);};});
+window.addEventListener("error",function(e){rep("JS 错误 "+((e&&e.message)||"")+" @"+short((e&&e.filename)||""));});
+window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;rep("未处理拒绝 "+((r&&r.message)||String(r)));});
+try{if(navigator.serviceWorker){var fs={scope:P+"/",active:null,installing:null,waiting:null,update:function(){return Promise.resolve()},unregister:function(){return Promise.resolve(!0)},addEventListener:function(){},removeEventListener:function(){}};navigator.serviceWorker.register=function(){return Promise.resolve(fs)};try{Object.defineProperty(navigator.serviceWorker,"ready",{value:Promise.resolve(fs)})}catch(e){};try{Object.defineProperty(navigator.serviceWorker,"controller",{value:null})}catch(e){}}}catch(e){}
+})();</script>`
+}
+
+// injectIntoHTML 把引导脚本注入 opencode 的 index 文档，并在子路径部署时改写绝对路径。
+//
+// prefix 为空（TCP 端口根挂载）时原样注入；非空（飞牛网关子路径）时：
+//   - src/href/action/poster 的根绝对路径补回前缀；
+//   - 内联样式里的 url(/...) 补回前缀；
+//   - 追加 prefixShim 兜底运行时地址。
+func injectIntoHTML(body []byte, prefix string) []byte {
+	inject := "<style>[data-slot=\"settings.action\"] { display:none !important; }</style>" +
+		"<script>" + bootstrapScript + "</script>" + prefixShim(prefix)
+	s := string(body)
+	if prefix != "" {
+		s = rewriteAbsPaths(s, prefix)
+		s = strings.ReplaceAll(s, "url(/", "url("+prefix+"/")
+	}
+	idx := strings.Index(strings.ToLower(s), "<head")
+	if idx != -1 {
+		ci := strings.Index(s[idx:], ">")
+		if ci != -1 {
+			pos := idx + ci + 1
+			return []byte(s[:pos] + inject + s[pos:])
+		}
+	}
+	return []byte(inject + s)
+}
+
+// 转发路径上不再改写 JS 产物，这里保留一段来龙去脉，避免以后有人重新发明。
+//
+// 历史：opencode 客户端 bundle 里曾有一处只适配 V8 的原生函数格式判断
+//
+//	Function.prototype.toString.call(constructor) === `function ${name}() { [native code] }`
+//
+// SpiderMonkey（Firefox / Zen）与 JavaScriptCore（Safari / WebKit）把原生函数源码格式化为
+// 多行，精确比较恒为 false → isIntrinsicObjectPrototype 对普通对象返回 false →
+// snapshotJsonValue 返回 undefined → 客户端 assistant-stream 校验抛
+// TypeError("Assistant stream raw chunk must be a lossless JSON object")，界面停在
+// 「载入历史…」。反代曾把该比较替换成「运行时按 window.__DSH_BROWSER_COMPAT__ 折叠空白」
+// 的等价表达式（替换结果与开关状态无关，因此对 immutable 缓存安全）。
+//
+// 移除原因（0.2.1-alpha.5 起核对）：**上游已自行修掉这处判断**，客户端产物现在写成引擎
+// 无关的形式
+//
+//	Function.prototype.toString.call(constructor) === Function.prototype.toString.call(name === "Array" ? Array : Object)
+//
+// （见 opencode-api-session-controller / opencode-experimental-session-inspector 的 client.js）。
+// 原锚点在 0.2.x 的客户端产物里零命中（0.2.0-rc.2 / 0.2.1-alpha.4 / 0.2.1-alpha.5 实测均无，
+// 带该字面量的只剩服务端产物），而改写以「锚点未命中即原样返回」为前提，于是长期静默空转
+// —— 留着只会让人误以为「浏览器兼容模式」还在替某个引擎打补丁。
+//
+// 现在反代注入的只剩 open-in-app 屏蔽等与引擎无关的引导脚本（bootstrapScript）—— 没有任何
+// 按引擎分支的兼容改写，也没有开关状态参与。将来若真要再改写 bundle 字节，先复核它的缓存
+// 语义（bundle 带一年期 immutable，开关状态只能放在每次回源的 HTML 里）。
+
+// waitingPageHTML 是反代在「opencode 尚未就绪」时对外提供的等待页。
+//
+// 反代从控制台启动的第一刻就在监听（早于 opencode 启动），所以本页承担了原来完全
+// 缺失的那段体验：页面样式与登录页一致（见 loginPageHTML）、中英文并列显示，
+// 并新增两项行为：
+//   - 轮询 /_ready 拿到真实状态（__WAIT_STATE__ 由服务端首次注入）。启动过程
+//     （starting/auth/deps）只显示一句话「正在等待 OpenCode 服务就绪」——
+//     换取凭据、安装 node-pty 都是内部细节，不对外展示；只有需要用户动手的状态
+//     （已停止 / 启动失败 / 未自动启动 / 拿不到 opencode 访问凭据）才分别给出指引。
+//     旧版不看状态、10 秒后无条件报「启动失败」，属误报；
+//   - 一旦 /_ready 报告就绪立即 location.replace 跳转，不再靠整页刷新撞时机。
+//
+// 无 JS（或轮询被中间层拦掉）时仍有兜底：serveWaitingPage 会带上 10 秒的
+// <meta refresh>，整页重载同样会重新判定能否放行。
+const waitingPageHTML = `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#FAFAFA">
+<title>正在等待 OpenCode 服务就绪</title>
+<style>
+  :root{
+    --brand:#6366F1;
+    --brand-soft:rgba(99,102,241,.12);
+    --bg:#FAFAFA;
+    --surface:#FFFFFF;
+    --line:#E8E8EC;
+    --ink:#0A0A0A;
+    --ink-soft:#6B6B6B;
+    --ink-faint:#9C9C9C;
+    --shadow:0 2px 10px rgba(0,0,0,.04);
+    --err-bg:rgba(239,68,68,.08);
+    --err-border:rgba(239,68,68,.35);
+    --err-color:#dc2626;
+    --warn-bg:rgba(217,119,6,.08);
+    --warn-border:rgba(217,119,6,.3);
+    --warn-color:#b45309;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0B0B0F;
+      --surface:#111115;
+      --line:#2A2A32;
+      --ink:#EDEDF0;
+      --ink-soft:#A6A6AD;
+      --ink-faint:#8A8A92;
+      --shadow:0 2px 10px rgba(0,0,0,.5);
+      --err-bg:rgba(248,113,113,.12);
+      --err-border:rgba(248,113,113,.35);
+      --err-color:#f87171;
+      --warn-bg:rgba(251,191,36,.1);
+      --warn-border:rgba(251,191,36,.3);
+      --warn-color:#fbbf24;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+    font-family:system-ui,-apple-system,'Segoe UI',Roboto,
+      'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;
+    background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;
+    padding:24px}
+  .wrap{width:100%;max-width:400px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;
+    padding:40px 32px;box-shadow:var(--shadow);overflow:hidden;text-align:center}
+  .spinner{width:36px;height:36px;margin:0 auto 20px;border-radius:50%;
+    border:3px solid var(--brand-soft);border-top-color:var(--brand);
+    animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  h1{margin:0 0 8px;font-size:22px;font-weight:600;
+    font-family:system-ui,-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;
+    letter-spacing:-.02em;color:var(--ink)}
+  .sub{margin:0;font-size:13px;color:var(--ink-soft);line-height:1.6}
+  .sub .en{display:block;color:var(--ink-faint);margin-top:4px}
+  .err{display:none;margin-top:20px;padding:10px 12px;background:var(--err-bg);
+    border:1px solid var(--err-border);border-radius:6px;font-size:13px;
+    color:var(--err-color);text-align:left;line-height:1.6;word-break:break-word}
+  .hint{display:none;margin-top:16px;padding:10px 12px;background:var(--warn-bg);
+    border:1px solid var(--warn-border);border-radius:6px;font-size:13px;
+    color:var(--warn-color);text-align:left;line-height:1.6;word-break:break-word}
+  .hint .en{display:block;opacity:.85;margin-top:4px}
+</style></head><body><div class="wrap">
+  <div class="card">
+    <div class="spinner" id="spinner"></div>
+    <h1 id="title">正在等待 OpenCode 服务就绪 / Waiting for the OpenCode service to be ready</h1>
+    <p class="sub" id="sub">服务就绪后本页会自动跳转，请稍候…
+      <span class="en">This page jumps automatically once the service is ready.</span>
+    </p>
+    <div class="err" id="detail" style="white-space:pre-line"></div>
+    <div class="hint" id="hint">
+      已等待 <b id="elapsed">0</b> 秒仍未就绪。若长时间没有进展，请到控制台查看日志。
+      <span class="en">Still not ready after <b id="elapsed-en">0</b>s. Check the console
+        logs if this persists.</span>
+    </div>
+  </div>
+</div>
+<script>
+window.__DSH_WAIT__=__WAIT_STATE__;
+(function(){
+  // HINT_AFTER：等待超过这个时长才给出「可能需要排查」的黄色提示（旧版固定在
+  // 10 秒后就报「启动失败」，属于误报）。
+  // READY 由服务端按挂载前缀注入（根挂载为 "/_ready"，子路径挂载为
+  // "/app/OpenCode/opencode/_ready"）。这里必须是绝对路径：相对路径会随当前 URL 的
+  // 目录层级漂移（如 /app/OpenCode/opencode/a/b 下会解析成 /app/OpenCode/opencode/a/_ready）。
+  var READY=__READY_URL__, POLL=1500, HINT_AFTER=30000;
+  // 启动过程（starting/auth/deps）对用户是同一件事——等服务就绪，内部细节
+  // （依赖准备、凭据落定之类）不对外展示；下面几个阶段是「需要用户动手」的状态，
+  // 才分别给出指引。
+  var WAITING=['正在等待 OpenCode 服务就绪',
+    'Waiting for the OpenCode service to be ready',
+    '服务就绪后本页会自动跳转，请稍候。',
+    'This page jumps automatically once the service is ready.'];
+  var TEXT={
+    starting:WAITING, auth:WAITING, deps:WAITING,
+    stopped:['opencode 服务已停止','The opencode service is stopped',
+      '可在控制台「概览」页重新启动 opencode 服务，启动后本页会自动跳转。',
+      'Restart opencode from the console overview page; this page jumps once it is up.'],
+    failed:['opencode 服务启动失败','Failed to start the opencode service',
+      '请检查控制台日志。',
+      'Check the console logs.'],
+    disabled:['未自动启动 opencode 服务','opencode auto-start is disabled',
+      '控制台以 HARNESS_AUTOSTART=0 启动；请在控制台「概览」页手动启动 opencode。',
+      'The console started with HARNESS_AUTOSTART=0; start opencode from the console overview page.'],
+    'not-installed':['尚未安装 opencode 服务','The opencode service is not installed',
+      '请先在控制台「概览」页的版本列表里下载一个 opencode 版本，然后点「切换」启动它。',
+      'Download a opencode version from the console overview page, then switch to it.'],
+    'auth-failed':['无法获取 opencode 访问凭据','Could not obtain opencode access credentials',
+      '控制台正在后台自动重试；若长时间未恢复，请在控制台「概览」页重启 opencode 服务。',
+      'The console keeps retrying in the background. If this persists, restart opencode from the console overview page.'],
+    ready:['服务已就绪，正在跳转…','Ready, redirecting…',
+      '正在进入 opencode 界面。','Entering the opencode interface.']
+  };
+  var titleEl=document.getElementById('title');
+  var subEl=document.getElementById('sub');
+  var detailEl=document.getElementById('detail');
+  var hintEl=document.getElementById('hint');
+  var spinnerEl=document.getElementById('spinner');
+  var elapsedEl=document.getElementById('elapsed');
+  var elapsedEnEl=document.getElementById('elapsed-en');
+
+  // 等待起点只按**本次页面加载**算。早先把时间戳存进 sessionStorage 跨重载保留，结果
+  // 服务停掉之后这个值永远不重置：重新打开页面会显示「已等待 3668 秒」这种和真实情况
+  // 无关的数字（清浏览器缓存才恢复）。现在不落盘，并在非等待阶段整行隐藏。
+  var phase='', start=Date.now();
+  var WAITING_PHASES={starting:1,auth:1,deps:1};
+  function isWaitingPhase(p){ return !p||WAITING_PHASES[p]===1; }
+
+  function render(s){
+    var next=(s&&s.phase)||'starting';
+    // 从「已停止 / 启动失败」回到等待（用户刚在控制台点了启动）：重新开始计时，
+    // 不要接着上一次的秒数往下走。
+    if(isWaitingPhase(next)&&!isWaitingPhase(phase)) start=Date.now();
+    phase=next;
+    var t=TEXT[(s&&s.phase)||'starting']||TEXT.starting;
+    titleEl.textContent=t[0]+' / '+t[1];
+    subEl.innerHTML=t[2]+'<span class="en">'+t[3]+'</span>';
+    var broken=s&&(s.phase==='failed'||s.phase==='stopped'||s.phase==='disabled'||s.phase==='not-installed'||s.phase==='auth-failed');
+    spinnerEl.style.display=broken?'none':'';
+    // 「已等待 N 秒」只对「正在启动」有意义。服务已停止时这句话既没用又误导
+    // （用户看到的只是从上次打开页面开始累加的数字），直接隐藏。
+    if(!isWaitingPhase(phase)) hintEl.style.display='none';
+    // failed / not-installed 的 detail 都要显示：前者是启动失败原因，后者是
+    // 「该去哪里装版本」的指引（后端下发的是本地化后的安装目录路径）。
+    if(s&&(s.phase==='failed'||s.phase==='not-installed')&&s.detail){ detailEl.textContent=s.detail; detailEl.style.display='block'; }
+    else { detailEl.style.display='none'; }
+  }
+
+  function tickElapsed(){
+    if(!isWaitingPhase(phase)){ hintEl.style.display='none'; return; }
+    var secs=Math.max(0,Math.round((Date.now()-start)/1000));
+    elapsedEl.textContent=secs;
+    elapsedEnEl.textContent=secs;
+    hintEl.style.display=secs*1000>=HINT_AFTER?'block':'none';
+  }
+  setInterval(tickElapsed,1000);
+  tickElapsed();
+
+  var busy=false, jumped=false;
+  function poll(){
+    if(busy||jumped) return;
+    busy=true;
+    fetch(READY,{cache:'no-store',headers:{'Accept':'application/json'}})
+      .then(function(res){
+        // 被重定向（登录失效）或非 200：交给整页重载去走登录流程。
+        if(res.redirected||!res.ok) throw new Error('not ready');
+        return res.json();
+      })
+      .then(function(s){
+        busy=false;
+        if(s&&s.ready){
+          jumped=true;
+          render({phase:'ready'});
+          // 本次等待结束。起点不再持久化（见脚本开头），这里只把这一行藏起来即可。
+          hintEl.style.display='none';
+          location.replace(location.href);
+          return;
+        }
+        render(s||{});
+        setTimeout(poll,POLL);
+      })
+      .catch(function(){
+        busy=false;
+        setTimeout(function(){ location.reload(); },POLL);
+      });
+  }
+  render(window.__DSH_WAIT__);
+  poll();
+})();
+</script>
+</body></html>`
+
+// waitingPageHTMLFor 把当前阶段与就绪轮询地址注入页面脚本。detail 是任意错误
+// 文本、mount 前缀来自环境变量，二者都用 JSON 编码注入（encoding/json 默认转义
+// < > & 为 \u003c 等），既不会截断脚本，也不会让它们变成可执行标记。
+func waitingPageHTMLFor(st proxyState, mount proxyMount) string {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		raw = []byte(`{"phase":"starting"}`)
+	}
+	ready, err := json.Marshal(mount.join(readyPath))
+	if err != nil {
+		ready = []byte(`"/_ready"`)
+	}
+	page := strings.Replace(waitingPageHTML, "__WAIT_STATE__", string(raw), 1)
+	return strings.Replace(page, "__READY_URL__", string(ready), 1)
+}
+
+// safeRefreshURI 校验「能不能把挂载内的请求 URI 作为跳转目标」。
+//
+// 为什么需要：r.URL.RequestURI() 直接来自请求行、未经任何校验，而 Refresh 头的
+// url= 是浏览器会自己解析并跳转的地址。根挂载下 `GET //evil.com/` 会被 Go 原样
+// 保留（实测 r.URL.RequestURI() 就是 "//evil.com/"），浏览器把它当协议相对地址
+// 解析成 https://evil.com/ —— 已登录用户会在 10 秒后被送往外站（开放重定向）。
+//
+// 语义与 auth.go 的 safeNext 一致：必须以单个 "/" 开头，且第二个字符不能又是 "/"
+// 或 "\"（浏览器把 "\" 也当路径分隔符，"/\evil.com" 同样会落到外站）。
+// 传入的必须是**剥完挂载前缀**的请求 URI（刚补完前缀的地址恰好以 "//" 开头，
+// 直接校验会把合法地址全判掉）。
+func safeRefreshURI(uri string) bool {
+	if !strings.HasPrefix(uri, "/") {
+		return false
+	}
+	if len(uri) > 1 && (uri[1] == '/' || uri[1] == '\\') {
+		return false
+	}
+	return true
+}
+
+// serveWaitingPage 在 opencode 尚未就绪（或正在重启）时输出等待页。页面脚本会轮询
+// /_ready，并在就绪后立即跳转；Refresh 头是无 JS 客户端的兜底路径。
+// 传入的 r 已经剥掉挂载前缀（见 stripMount），因此两处对外地址都要用 mount 补回。
+// serveDiagPage 输出「网关连通性自检」页：同源、同前缀、同鉴权，不缓存。
+func serveDiagPage(w http.ResponseWriter, mount proxyMount) {
+	page := strings.Replace(diagPageHTML, "__PREFIX__", mount.prefix, 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(page)))
+	w.WriteHeader(http.StatusOK)
+	io.WriteString(w, page)
+}
+
+func serveWaitingPage(w http.ResponseWriter, r *http.Request, st proxyState, mount proxyMount) { // 兜底重载目标：合法就用当前请求地址（保留 query，刷新后回到同一页面），
+	// 不合法（协议相对地址等，见 safeRefreshURI）则回落到挂载目录。
+	target := mount.dir()
+	if uri := r.URL.RequestURI(); safeRefreshURI(uri) {
+		target = mount.joinURI(uri)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Refresh", "10; url="+target)
+	w.WriteHeader(200)
+	io.WriteString(w, waitingPageHTMLFor(st, mount))
+}
+
+// BackendChecker performs reachability checks on the upstream opencode port.
+type BackendChecker struct {
+	port int
+}
+
+func newBackendChecker(port int) *BackendChecker {
+	return &BackendChecker{port: port}
+}
+
+func (b *BackendChecker) hostPort() string {
+	return "127.0.0.1:" + strconv.Itoa(b.port)
+}
+
+func (b *BackendChecker) quick(timeout time.Duration) bool {
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(b.port), timeout)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+func (b *BackendChecker) wait(max time.Duration) bool {
+	deadline := time.Now().Add(max)
+	for time.Now().Before(deadline) {
+		if b.quick(2 * time.Second) {
+			return true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return b.quick(1 * time.Second)
+}
+
+type reverseProxy struct {
+	auth     *Auth
+	opencode *DshManager
+	// boot 是控制台启动流水线的阶段（见 boot.go）。反代早于 opencode 启动即开始监听，
+	// 就绪判定必须同时看它、opencode 端口与会话凭据，详见 state()。
+	boot *bootState
+	// runMu/runAt/runAlive 缓存“opencode 进程是否还在”（state() 里区分“启动中/已停止”
+	// 用）。DshManager.Running() 在 opencode 已不存在时会每次重扫 /proc，而等待页上的
+	// 浏览器会持续轮询 /_ready —— 加一层 2 秒共享缓存，避免多个等待页把 /proc
+	// 扫成热点（该值只影响等待页文案，滞后 2 秒无副作用）。
+	runMu    sync.Mutex
+	runAt    time.Time
+	runAlive bool
+	// mount 是这条监听对外占据的路径（见 proxyMount）：历史 TCP 端口是根挂载
+	// （prefix 为空，路径原样转发）；控制台 admin socket 上的 opencode 挂载在
+	// <AdminBaseURL>/opencode 子路径下，进站请求剥掉前缀、自留路径与跳转目标补回前缀。
+	mount proxyMount
+	// gatewayLine 标记这条监听是否为「平台网关那条线」（控制台 admin socket 上的
+	// /opencode 挂载，见 AdminMux.dshUI）。只有它认网关注入的身份头（X-Trim-Username /
+	// X-Trim-Isadmin / X-Trim-Userid）并据此跳过登录鉴权：该 socket 不在网络上
+	// 暴露，只有本机网关进程能连；TCP 端口线在局域网内可达，认这三个头等于把
+	// 端口鉴权交给客户端自己声明。
+	gatewayLine bool
+	// trusted 跳过 harness 登录鉴权（仅用于挂在**控制台自己的 admin socket** 下的
+	// 内部 opencode 挂载点：该 socket 不在网络上暴露，请求要么来自平台网关，要么来自本机
+	// 受信进程；控制台本身也没有登录包装）。TCP 端口线与网关 socket 都不设它。
+	trusted bool
+	// account 是控制台的账号管理（见 account.go）：账号登录的回调路径是**反代自留路径**
+	// （不转发给 opencode），由它与 admin 线共用同一个 handler —— 同一个登录尝试的进程内状态
+	// 只此一份，两条线谁收到回调都能完成它。nil 表示该实例不支持（测试用小实例）。
+	account *AdminMux
+}
+
+// proxyMount 描述反代对外的挂载点（baseurl）。
+//
+//   - prefix 为空：根挂载。反代直接占据站点根，请求路径原样转发给 opencode（历史行为，
+//     TCP 端口监听即如此，端口见 AppConfig.ProxyPort）。
+//   - prefix 非空（如 "/app/OpenCode/opencode"）：反代挂在子路径下。这类部署来自平台网关
+//     ——它把 http://<fnip>:<port>/app/OpenCode/opencode 整段转发到控制台的 admin socket，
+//     反代必须把前缀剥干净再转发给 opencode（opencode 只认 /、/api、/plugins 等根路径），
+//     并把自留路径（/_login、/_logout、/_ready）与 302 目标重新加上前缀，使
+//     浏览器始终留在子路径下。
+//
+// opencode 0.1.7-alpha.1 起其前端产物完全按文档相对路径生成（index 由
+// opencode-host-frontend-static 注入 <base href="./">，插件 bundle / API / SSE / 流
+// mux 都用去前导斜杠的相对形式），因此浏览器会自动把地址拼成
+// "<prefix>/api/..."，opencode 侧不需要任何 baseurl 配置——配对成立的唯一条件就是
+// 反代把前缀剥离干净（并保持 URL 以 "/" 结尾，相对路径的基准才是挂载目录）。
+type proxyMount struct {
+	prefix string // 形如 "/app/OpenCode/opencode"，无尾斜杠；空串表示根挂载
+}
+
+// newProxyMount 归一化挂载前缀：空串或 "/" 表示根挂载；其余去掉尾斜杠并补前导斜杠。
+func newProxyMount(baseURL string) proxyMount {
+	p := strings.TrimSpace(baseURL)
+	if p == "" || p == "/" {
+		return proxyMount{}
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return proxyMount{prefix: strings.TrimRight(p, "/")}
+}
+
+func (m proxyMount) root() bool { return m.prefix == "" }
+
+// dir 返回浏览器可见的挂载目录（根挂载即 "/"）。
+func (m proxyMount) dir() string { return m.prefix + "/" }
+
+// join 把反代自留的绝对路径（/_login、/_logout、/_ready）拼成浏览器可见路径。
+func (m proxyMount) join(path string) string { return m.prefix + path }
+
+// joinURI 把挂载内的请求 URI（以 "/" 开头，可带 query）拼成浏览器可见地址。
+func (m proxyMount) joinURI(uri string) string {
+	if !strings.HasPrefix(uri, "/") {
+		return m.dir()
+	}
+	return m.prefix + uri
+}
+
+// strip 把请求路径换算成挂载内路径。返回的 path 以 "/" 开头（挂载根为 "/"），
+// 空串表示「挂载点本身但缺尾斜杠」；第二个返回值表示该路径是否属于本挂载。
+func (m proxyMount) strip(path string) (string, bool) {
+	if m.root() {
+		return path, true
+	}
+	if path == m.prefix {
+		return "", true
+	}
+	if strings.HasPrefix(path, m.prefix+"/") {
+		return path[len(m.prefix):], true
+	}
+	return "", false
+}
+
+func newReverseProxy(a *Auth, opencode *DshManager, boot *bootState) *reverseProxy {
+	// TCP 端口监听（根挂载）：不认网关注入的身份头，见 gatewayLine。
+	return newReverseProxyMount(a, opencode, boot, "", false)
+}
+
+// withAccount 挂上控制台的账号管理（只为它自留的登录回调路径，见 account.go）。
+//
+// 不放进构造器参数：绝大多数构造点（各测试）不需要它，多一个参数只是噪声。
+func (p *reverseProxy) withAccount(account *AdminMux) *reverseProxy {
+	p.account = account
+	return p
+}
+
+func newReverseProxyMount(a *Auth, opencode *DshManager, boot *bootState, baseURL string, gatewayLine bool) *reverseProxy {
+	if boot == nil {
+		boot = newBootState()
+	}
+	return &reverseProxy{auth: a, opencode: opencode, boot: boot, mount: newProxyMount(baseURL), gatewayLine: gatewayLine}
+}
+
+// stripMount 在进入任何业务分支之前把挂载前缀剥掉：
+//   - 根挂载原样返回；
+//   - 挂载点本身（"<prefix>" 无尾斜杠）重定向到目录 "<prefix>/"。opencode 前端的
+//     <base href="./"> 以「目录」为基准，缺尾斜杠会让相对路径解析到站点根，
+//     资源与 API 全部跑出子路径；
+//   - "<prefix>/..." 返回剥掉前缀的请求副本（原始 r 保持不变，等待页的 Refresh
+//     与登录跳转需要浏览器可见的带前缀地址）；
+//   - 其余路径不属于本挂载（网关配置错误），直接 404 并说明本监听服务的挂载点。
+func (p *reverseProxy) stripMount(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	if p.mount.root() {
+		return r, true
+	}
+	path, ok := p.mount.strip(r.URL.Path)
+	if !ok {
+		http.Error(w, "not found: this listener serves "+p.mount.dir(), http.StatusNotFound)
+		return nil, false
+	}
+	if path == "" {
+		target := p.mount.dir()
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		// 301 会把非 GET 请求降级成 GET；POST 等用 308 保持方法与请求体。
+		code := http.StatusMovedPermanently
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			code = http.StatusPermanentRedirect
+		}
+		http.Redirect(w, r, target, code)
+		return nil, false
+	}
+	stripped := r.Clone(r.Context())
+	stripped.URL.Path = path
+	if stripped.URL.RawPath != "" {
+		// 保留转义形态（opencode 的插件 bundle 路径里带 ?? 与逗号，转义与否必须原样透传）。
+		if raw, ok := p.mount.strip(stripped.URL.RawPath); ok && raw != "" {
+			stripped.URL.RawPath = raw
+		} else {
+			stripped.URL.RawPath = ""
+		}
+	}
+	return stripped, true
+}
+
+// getChecker returns a BackendChecker using the current DshPort from config.
+// browserPrefix 返回浏览器可见的挂载前缀（如 /app/opencodeconsole/opencode）。
+//
+// 关键：飞牛网关把完整路径（含 /app/<appname>）**原样**转给 app.sock，控制台的挂载
+// 前缀本身就是 AdminBaseURL + "/opencode"（见 admin.go 的 dshBase），也就是浏览器
+// 看到的完整前缀。这里必须直接用它，不能再用「/app/<应用名> + 挂载路径」拼一次 ——
+// 那会得到 /app/opencodeconsole/app/opencodeconsole/opencode，所有资源 404，页面白屏。
+func (p *reverseProxy) browserPrefix() string {
+	return strings.TrimRight(p.mount.dir(), "/")
+}
+
+func (p *reverseProxy) getChecker() *BackendChecker {
+	cfg := GetConfig()
+	return newBackendChecker(cfg.DshPort)
+}
+
+// dshAliveCached 是 DshManager.Running() 的 2 秒共享缓存（见 reverseProxy 字段注释）。
+func (p *reverseProxy) dshAliveCached() bool {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	if time.Since(p.runAt) < 2*time.Second {
+		return p.runAlive
+	}
+	p.runAlive = p.opencode.Running()
+	p.runAt = time.Now()
+	return p.runAlive
+}
+
+// state 汇总「现在能否把请求放行给 opencode」，同时给出等待页要显示的阶段。
+//
+// 放行需要同时满足三件事，缺一不可：
+//  1. 启动流水线已收尾（boot 不再是 starting/auth/deps）——流水线收尾可能重启
+//     opencode（例如 node-pty 的 pnpm install 之后），提前放行会让界面随即失效；
+//  2. opencode 端口已监听；
+//  3. 本代 opencode 的会话凭据已落定（SessionSettled）—— 否则带不出 opencode-auth-* cookie，
+//     转发过去只会被 opencode 拒绝。
+//
+// 返回的 checker 复用本次端口探测的结果，避免热路径上重复拨号。
+func (p *reverseProxy) state() (proxyState, *BackendChecker) {
+	checker := p.getChecker()
+	portUp := checker.quick(500 * time.Millisecond)
+	settled := p.opencode.SessionSettled()
+	phase, detail := p.boot.get()
+	// 「未安装」阶段一旦过期就作废：启动阶段只有 main.go 能写，而控制台起来之后很可能
+	// 是用户在概览页装好版本并点了「切换」——此后等待页再说「尚未安装 opencode 服务，请先下载
+	// 一个版本」就是错的（切换后 opencode 启动失败时更糟：那句指引会一直挂着，真正的原因只在
+	// 日志里）。已选中并装着版本时按常规阶段显示（启动中 / 已停止 / 换凭据）。
+	// 只在 phase 恰好是 not-installed 时多读一次配置，反代热路径上就不必每次 stat 版本目录。
+	if phase == phaseNotInstalled && p.opencode.selectedDshVersion() != "" {
+		phase, detail = phaseStarting, ""
+	}
+
+	// 端口已通但凭据还没落定：让后台探测一次上一次留下的 cookie 是否仍然有效
+	// （带节流与去重，不阻塞这里）。opencode 的 opencode-auth-* 由持久签名密钥签发，跨重启
+	// 有效：插件市场自重启、node-pty 重启这类场景通常根本不需要等新的 token。
+	// 探测成功会自行落定，下一次轮询就放行。
+	if portUp && !settled {
+		p.opencode.EnsureAuthProbe()
+	}
+
+	booting := p.boot.booting()
+	switch {
+	case portUp && settled && !booting && !userActionPhase(phase):
+		// 显式原因（启动失败 / 未自动启动 / 未安装）优先：控制台重启时 opencode 可能
+		// 还在跑（Start 会以 "already running" 失败），此时端口与旧代号都“就绪”，
+		// 但本进程手里没有会话 cookie —— 放行只会看到 401，不如把失败原因留在
+		// 等待页上。
+		return proxyState{Phase: phaseReady, Ready: true, Detail: detail}, checker
+	case portUp && p.opencode.SessionAuthFailed():
+		// 本代凭据确认拿不到：停在等待页并给出可操作提示（后台仍在补偿，见
+		// StartAuthRepair）。放在 booting 之前：captureDshSession 已经结束、流水线
+		// 可能还在装 node-pty，用户应该立刻看到「拿不到凭据」而不是继续转圈。
+		// 启动失败 / 未自动启动 / 未安装这些显式原因优先，不被这里改写。
+		if !userActionPhase(phase) {
+			phase = phaseAuthFailed
+			detail = ""
+		}
+	case booting:
+		// 启动流水线进行中：即使端口已通也不放行，按流水线的阶段显示等待页。
+	case !portUp:
+		// 端口未监听。流水线之外只有几种情况要区分：显式说明（启动失败 / 未自动
+		// 启动）原样保留；进程还在（自重启、更新后拉起）显示“启动中”；进程不在
+		// （用户手动停止）显示“已停止”。凭据失败在这里不单独呈现：端口都没通，
+		// 该说的事实是“还没起来 / 已经停了”，而不是“拿不到凭据”。
+		if !userActionPhase(phase) {
+			if p.dshAliveCached() {
+				phase = phaseStarting
+			} else {
+				phase = phaseStopped
+			}
+			detail = ""
+		}
+	default:
+		// 端口通了但凭据还没换到：继续等凭据。只在不处于 failed/disabled 时改写
+		// 阶段 —— opencode 启动失败（或未自动启动）而端口恰好被旧进程占着时，必须原样
+		// 保留 phase 与 detail，否则等待页只剩转圈、看不到失败原因。
+		if !userActionPhase(phase) {
+			phase = phaseAuth
+			detail = ""
+		}
+	}
+	return proxyState{Phase: phase, Detail: detail}, checker
+}
+
+// serveReadyState 输出等待页轮询用的就绪状态（JSON）。不缓存：轮询必须拿到实时值。
+func (p *reverseProxy) serveReadyState(w http.ResponseWriter, st proxyState) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, st)
+}
+
+func (p *reverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// 平台健康探测端点（FPK checkport）：不做鉴权、不做挂载剥离，
+	// 服务进程活着且监听可用即 200。放在所有业务分支之前。
+	if r.URL.Path == "/health" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+		return
+	}
+	// 子路径挂载：先剥离挂载前缀，后续所有分支（鉴权、握手、就绪门禁、等待页、
+	// 转发）都工作在「挂载内路径」上——opencode 只认根路径，剥干净才能命中它的
+	// /、/api、/plugins 路由。
+	stripped, ok := p.stripMount(w, r)
+	if !ok {
+		return
+	}
+	r = stripped
+	// 飞牛网关访问：网关那条线（gatewayLine）上的请求带网关注入的身份头，说明飞牛
+	// OS 已完成登录认证，因此跳过 harness 登录鉴权。端口线不认这些头。
+	// 注意跳过鉴权不等于跳过就绪门禁：等待页、/_ready 轮询与 opencode 会话凭据判定都照旧。
+	gw, viaGateway := gatewayVisitor{}, false
+	if p.gatewayLine {
+		gw, viaGateway = parseGatewayVisitor(r)
+	}
+	if p.auth.handleAuthRoutes(w, r, p.mount) {
+		return
+	}
+	// WebSocket upgrade: forward the raw connection to opencode after the auth gate.
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		p.handleUpgrade(w, r, viaGateway)
+		return
+	}
+	st, checker := p.state()
+	// 鉴权先于就绪判断。反代从控制台启动的第一刻就在监听，此时 opencode 往往还没起来：
+	// 若沿用旧的「先看 opencode 是否就绪、再鉴权」顺序，访客在控制台启动期间只能看到
+	// 等待页而无法登录。现在未登录先给登录页，登录后再看等待页/放行。
+	//
+	// 这里刻意没有「回环地址 + /opencode-market/ 前缀就免鉴权」的分支：面板自己的市场探测
+	// 走的是 http://127.0.0.1:<dshPort>/opencode-market/status 直连（见 market.go 的
+	// marketBusyFn），不经过反代；免鉴权分支在仓库内没有使用者，却让本机任意进程
+	// （或同机嵌套反代）无口令拿到市场全部控制面接口（install/uninstall/restart/
+	// recovery）。普通浏览器流量（含经 nginx 嵌套反代到达的）必须通过面板登录鉴权。
+	if !p.trusted && !viaGateway && !p.auth.isAuthed(r) {
+		// next 记的是挂载内路径（如 "/api/x"），登录成功后由 handleAuthRoutes
+		// 用 mount.join 补回前缀，浏览器因此留在子路径下。
+		next := safeNext(r.URL.Path + "?" + r.URL.RawQuery)
+		http.Redirect(w, r, p.mount.join(authLogin)+"?next="+url.QueryEscape(next), http.StatusFound)
+		return
+	}
+	// 账号登录回调是**反代自留路径**（不转发给 opencode）：放在就绪门禁之前 —— 回调本身只需要
+	// 控制台处理（核验并写凭据），opencode 没起来也能先落地。根挂载线不会剥挂载前缀，所以带
+	// 前缀的那条写法也要认（见 accountCallbackMountPaths）。
+	if p.account != nil && r.Method == http.MethodGet {
+		for _, cb := range accountCallbackMountPaths(mountRenv(p)) {
+			if r.URL.Path == cb {
+				p.account.handleAccountCallback(w, r)
+				return
+			}
+		}
+	}
+	if r.URL.Path == readyPath {
+		p.serveReadyState(w, st)
+		return
+	}
+	// 自检页放在就绪门禁之前：opencode 没起来时也能打开，用来判断「是服务没起」
+	// 还是「网关这条路不通」。
+	if r.URL.Path == diagPath {
+		serveDiagPage(w, p.mount)
+		return
+	}
+	if !st.Ready {
+		serveWaitingPage(w, r, st, p.mount)
+		return
+	}
+	// 记录访问：端口访问按 harness 会话令牌记（IP、最近访问时间、登录有效期），
+	// 网关访问按飞牛用户记（网关不签会话 cookie，列表里只标记「网关访问」）。
+	if viaGateway {
+		p.auth.recordGatewayVisitor(gw)
+	} else if !p.auth.recordVisitor(r) {
+		// 端口线没有 harness 会话（登录鉴权关闭或已由反代注入凭据）：按客户端 IP 记一条
+		// 「端口直连」，否则登录列表在免登录模式下永远是空的。
+		p.auth.recordDirectVisitor(realIP(r))
+	}
+	p.forward(w, r, checker)
+}
+
+// marketRestartRoute 是 opencode 市场的一键重启接口（POST）。反代只在这条路径成功后
+// 通知 DshManager 作废缓存（见 forward 末尾），与栅栏伪装无关。
+const marketRestartRoute = "/opencode-market/restart"
+
+// forwardingTraceHeaders 是「中间有代理」的痕迹头：dshmarket 的
+// directLoopbackRequest 认 Forwarded / x-forwarded-for / x-real-ip，技能中心的
+// isProxiedRequest 认 cf-connecting-ip / x-forwarded-for。反代转发给 opencode 前整份删掉。
+var forwardingTraceHeaders = []string{
+	"Forwarded",
+	"X-Forwarded-For",
+	"X-Forwarded-Host",
+	"X-Forwarded-Proto",
+	"X-Real-Ip",
+	"Cf-Connecting-Ip",
+}
+
+// handleUpgrade proxies a WebSocket upgrade by hijacking the client connection
+// and piping raw bytes to the opencode upstream, mirroring proxy.js upgradeHandler.
+// viaGateway 表示该请求来自飞牛网关那条线且带网关身份头：飞牛 OS 已认证，跳过
+// 面板登录鉴权（与 HTTP 分支同一份判定）。
+func (p *reverseProxy) handleUpgrade(w http.ResponseWriter, r *http.Request, viaGateway bool) {
+	// Auth guard: browsers can't follow a 302 on an upgrade, so reject with 401.
+	// 与 HTTP 请求一致，WebSocket 连接也必须通过面板登录鉴权（harness_session），
+	// 不得仅凭 opencode 的会话 cookie 放行，以免绕过控制台登录鉴权。
+	if !p.trusted && !viaGateway && !p.auth.isAuthed(r) {
+		hj, ok := w.(http.Hijacker)
+		if ok {
+			conn, _, _ := hj.Hijack()
+			conn.Write([]byte("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"))
+			conn.Close()
+		} else {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		}
+		return
+	}
+	// 放行门禁与 HTTP 分支共用同一份判定（reverseProxy.state）——AGENTS 明确要求
+	// 放行只有一个入口。旧实现在这里单独查 SessionSettled + 端口，漏掉了 boot
+	// 阶段：opencode 端口恰好被上一代进程占着时，启动流水线（starting/auth/deps）尚未
+	// 收尾也能升级成功，随后流水线收尾重启 opencode，刚建立的连接立刻失效。
+	st, checker := p.state()
+	if !st.Ready && (st.Phase == phaseStarting || st.Phase == phaseStopped) {
+		// 保留原有的 10 秒容忍窗口：opencode 自重启（市场一键重启）期间端口会短暂消失，
+		// 此时客户端已在界面上，等它回来比立刻 503 更友好。
+		// 容忍范围刻意限定在「流水线已收尾的启动中/已停止」两种阶段：boot 处于
+		// starting/auth/deps 时 state() 给的是流水线阶段，必须立刻 503（等也没用，
+		// 流水线收尾还会再重启一次 opencode）；凭据未落定（auth）同理，等的是另一件事。
+		if checker.wait(10 * time.Second) {
+			st, checker = p.state()
+		}
+	}
+	if !st.Ready {
+		// 凭据未落定时上游会因缺少 opencode-auth-* cookie 拒绝升级，直接 503 让客户端稍后重试。
+		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "hijack not supported", http.StatusInternalServerError)
+		return
+	}
+	client, brw, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	_ = brw.Flush()
+
+	upstream := checker.hostPort()
+	proxy, err := net.Dial("tcp", upstream)
+	if err != nil {
+		client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
+		client.Close()
+		return
+	}
+	// Rebuild the request line and headers, dropping browser-only hop headers.
+	var b strings.Builder
+	target := "ws://" + upstream + r.URL.RequestURI()
+	u, _ := url.Parse(target)
+	b.WriteString("GET " + u.RequestURI() + " HTTP/1.1\r\n")
+	headers := r.Header.Clone()
+	// 只转发 opencode 自己的会话 cookie（与 HTTP 分支同一处理）：先无条件清掉控制台的
+	// harness_session，再按需写入 opencode 的 cookie —— opencode 凭据为空是可达状态，此时
+	// 不能让控制台登录 cookie 跟着升级请求一起送到 opencode 及其插件那里。
+	headers.Del("Cookie")
+	// opencode 启动时一次性 token 已用于换取会话 cookie；WebSocket 升级请求
+	// 同样携带该 cookie、访问不带 token 的地址以通过 opencode 验证。
+	if ck := p.opencode.AuthCookie(); ck != "" {
+		headers.Set("Cookie", ck)
+	}
+	// WebSocket 升级同样带上 Basic（见 forward 的说明）。
+	if pw := p.opencode.Token(); pw != "" {
+		headers.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+pw)))
+	}
+	for _, h := range []string{"Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Connection", "Upgrade"} {
+		headers.Del(h)
+	}
+	// 与 HTTP 分支同一策略：不向 opencode 暴露「中间有代理」的痕迹（见 forward），
+	// 否则带回环栅栏的插件会拒掉经网关/端口来的 WebSocket 升级。
+	for _, name := range forwardingTraceHeaders {
+		headers.Del(name)
+	}
+	headers.Set("Host", upstream)
+	headers.Set("Connection", "Upgrade")
+	headers.Set("Upgrade", "websocket")
+	//headers.Del("Sec-WebSocket-Key") // keep the client's original key
+	for k, vv := range headers {
+		for _, v := range vv {
+			b.WriteString(k + ": " + v + "\r\n")
+		}
+	}
+	b.WriteString("\r\n")
+	proxy.Write([]byte(b.String()))
+
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := client.Read(buf)
+			if n > 0 {
+				if _, werr := proxy.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		proxy.Close()
+	}()
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := proxy.Read(buf)
+			if n > 0 {
+				if _, werr := client.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		client.Close()
+	}()
+}
+
+// proxyTransport 是所有转发请求共用的 HTTP transport（见 forward）。
+//
+// 为什么可以共享：转发目标只有本机 opencode 一个地址（127.0.0.1:<当前 DshPort>），
+// 鉴权（Cookie 改写）与挂载换算都在 header / URL 层面完成，transport 自身不携带
+// 任何请求状态，复用它不会串味；连接池也只按 hostPort 分桶。
+// 为什么必须共享：原实现每个请求新建 &http.Transport{}，连接永不复用 —— 每个请求
+// 一次新 TCP 握手并留下一批 TIME_WAIT，控制台轮询 / opencode 前端轮询时尤其明显。
+// opencode 端口切换（设置页改 dshPort）不需要重建 transport：连接按 hostPort 复用，
+// 旧 hostPort 上的空闲连接在 IdleConnTimeout 后自然过期，新端口的连接按需新建。
+//
+// DisableCompression 必须保持 true：反代要自行改写 HTML（见 forward 里的 encoded
+// 判断与 injectIntoHTML），若让 Go 自动补 Accept-Encoding: gzip 并透明解压，改写面对
+// 的就是解压后的字节、还会与 opencode 原本的 Content-Encoding 语义打架；反代已显式发
+// accept-encoding: identity。
+var proxyTransport = &http.Transport{
+	DisableCompression: true,
+	// opencode 前端会并发拉取多个插件 bundle、SSE 与轮询请求，单 host 的空闲连接给足，
+	// 避免每次突发都要重新握手；IdleConnTimeout 让空闲连接自然回收，不留长尾。
+	MaxIdleConns:        64,
+	MaxIdleConnsPerHost: 32,
+	IdleConnTimeout:     30 * time.Second,
+}
+
+func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *BackendChecker) {
+	prefix := p.browserPrefix()
+	// 子路径部署时屏蔽 opencode 的 Service Worker：它的作用域是站点根，会把整个
+	// 飞牛域名接管走，且预缓存清单全是 /_assets 绝对路径（实测会刷出几百个 404）。
+	if prefix != "" && r.URL.Path == "/sw.js" {
+		http.NotFound(w, r)
+		return
+	}
+	upstream := "http://" + checker.hostPort()
+	outReq, err := http.NewRequest(r.Method, upstream+r.URL.RequestURI(), r.Body)
+	if err != nil {
+		http.Error(w, "Bad upstream request", http.StatusBadRequest)
+		return
+	}
+	outReq.Header = r.Header.Clone()
+	// 只转发 opencode 自己的会话 cookie（见 DshManager.ExchangeToken）：先无条件清掉
+	// 控制台的 harness_session —— 它不是给 opencode 的，而在 opencode 凭据为空时（从未换取到
+	// 或旧 cookie 探测未通过，见 captureDshSession）原样转发等于把控制台登录凭据交给
+	// opencode 及其插件。随后再按需设置 opencode 的 cookie。
+	outReq.Header.Del("Cookie")
+	if ck := p.opencode.AuthCookie(); ck != "" {
+		outReq.Header.Set("Cookie", ck)
+	}
+	// opencode 只认 Basic（用户名固定 opencode）/ auth_token / 会话 cookie，不认 Bearer。
+	// 控制台启动时从 `server password <pw>` 捕获了密码，这里统一注入 Basic：
+	// 局域网端口直连与飞牛网关访问都不再弹登录框。
+	if pw := p.opencode.Token(); pw != "" {
+		outReq.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+pw)))
+	}
+	if outReq.Header.Get("sec-fetch-site") != "" {
+		outReq.Header.Set("sec-fetch-site", "same-origin")
+	}
+	outReq.Host = checker.hostPort()
+	// 反代是 opencode 的唯一入口（opencode 只监听 127.0.0.1），且请求到这里之前已经过控制台
+	// 登录鉴权或飞牛网关身份；因此不向 opencode 及其插件暴露「中间有代理」的痕迹。
+	// 插件的回环栅栏（dshmarket 的 restart/status、技能中心的
+	// /api/opencode-skill-explorer/*）都靠「回环对端 + 无转发标记头 + Host 是回环
+	// authority」判断是不是本机直连 —— 只要反代追加 x-forwarded-*，就会得到
+	// 403 `forbidden: loopback-only`，而逐个插件补路径白名单只会持续欠账
+	// （技能中心就是漏网的那一次）。控制台自己的访客 IP 记录读的是**进站**请求头
+	// （auth.go 的 realIP），不依赖这里发出去的那份。
+	for _, name := range forwardingTraceHeaders {
+		outReq.Header.Del(name)
+	}
+	if outReq.Header.Get("origin") != "" {
+		outReq.Header.Set("origin", "http://"+checker.hostPort())
+	}
+	outReq.Header.Set("accept-encoding", "identity")
+
+	resp, err := proxyTransport.RoundTrip(outReq)
+	if err != nil {
+		http.Error(w, "Proxy error", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	// opencode 市场（opencode-market）一键自重启检测：前端点击“立即重启”会对
+	// POST /opencode-market/restart 发起请求，opencode-market 排定自重启后返回 200
+	//（实际约 0.5s 后对自己 SIGTERM，由 detached helper 拉起新进程）。此时
+	// 通知 DshManager 作废缓存并后台重新发现新 opencode PID，刷新 PID 文件与
+	// 概览 CPU/内存监控（否则旧 PID 的僵尸态会让监控读到 0）。
+	// 只认 restart 这条路：status 是只读轮询（非 GET 一律 405），不该在这里出现。
+	if r.URL.Path == marketRestartRoute && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK {
+		p.opencode.notifySelfRestart()
+	}
+
+	// 注意：这里刻意不追加 access-control-allow-origin。全仓没有跨源调用方
+	// （后端只有这一处 CORS 代码、前端也没有跨源请求），无条件放开 CORS 只会让
+	// 任意站点都能读取已登录用户的转发响应。
+	for k, vv := range resp.Header {
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
+	}
+
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	enc := strings.ToLower(resp.Header.Get("Content-Encoding"))
+	encoded := enc == "gzip" || enc == "br" || enc == "deflate" || enc == "zstd"
+
+	if strings.HasPrefix(ct, "text/event-stream") {
+		w.Header().Set("cache-control", "no-cache, no-transform")
+		w.Header().Set("x-accel-buffering", "no")
+		w.Header().Del("Content-Length")
+		w.WriteHeader(resp.StatusCode)
+		// 必须显式 Flush：Go 的 ResponseWriter 带 4KB 的 bufio，WriteHeader 只是把状态
+		// 记下来，真正发到 socket 要等缓冲区填满或 handler 返回。opencode 的 SSE 事件
+		// （server.connected、心跳、增量）每条只有几十字节，用 io.Copy 透传时会被一直
+		// 攒在缓冲区里 —— 浏览器端 EventSource 迟迟收不到响应头，判定连接失败并反复
+		// 重连，界面上就是「无法访问此服务器」+ 一串失败的 /api/event。控制台自己的
+		// SSE 没这个问题，因为 sseSend 每次都 Flush（见 sse.go）。
+		flush, _ := w.(http.Flusher)
+		doFlush := func() {
+			if flush != nil {
+				flush.Flush()
+			}
+		}
+		doFlush()
+
+		// 中间层缓冲：不少隧道 / 端口映射会把响应头立刻放行、却把响应体攒在几 KB 的
+		// 缓冲里，等攒够才往下发。opencode 的 server.connected 与心跳只有几十字节，
+		// 于是浏览器「连接建立了、8 秒一个事件都没有」，界面报「无法访问此服务器」。
+		// SSE 的注释行（以 ":" 开头）客户端一律忽略，用它把缓冲顶开没有任何副作用：
+		// 连接建立时先灌 8KB，之后空转时定期补 1KB，真实事件就不会长期卡在缓冲里。
+		var wmu sync.Mutex
+		atLineStart := true
+		lastWrite := time.Now()
+
+		wmu.Lock()
+		_, _ = w.Write([]byte(":" + strings.Repeat(" ", 8192) + "\n\n"))
+		doFlush()
+		lastWrite = time.Now()
+		wmu.Unlock()
+
+		padDone := make(chan struct{})
+		go func() {
+			t := time.NewTicker(8 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-padDone:
+					return
+				case <-t.C:
+					wmu.Lock()
+					// 只在行首补：上游可能正好把一行写到一半，插进去会把那一行拼坏。
+					// 事件块内部的注释行是合法的（解析时忽略），所以行首即可安全插入。
+					if atLineStart && time.Since(lastWrite) > 6*time.Second {
+						if _, err := w.Write([]byte(":" + strings.Repeat(" ", 1024) + "\n\n")); err == nil {
+							doFlush()
+							lastWrite = time.Now()
+						}
+					}
+					wmu.Unlock()
+				}
+			}
+		}()
+		defer close(padDone)
+
+		buf := make([]byte, 32*1024)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				wmu.Lock()
+				_, werr := w.Write(buf[:n])
+				if werr == nil {
+					doFlush()
+					atLineStart = buf[n-1] == '\n'
+					lastWrite = time.Now()
+				}
+				wmu.Unlock()
+				if werr != nil {
+					return
+				}
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}
+
+	// 只有 HTML 需要改写（注入 bootstrapScript），JS 产物一律
+	// 原样透传：反代已不再改写 bundle 字节（原因见上面那段说明），为原样写回而把一份
+	// 几百 KB 的 bundle 读进内存只是白付一次拷贝。
+	isHTML := strings.Contains(ct, "text/html")
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
+
+	// 子路径部署（飞牛网关）才需要改写静态产物：根挂载下 prefix 为空，一律原样透传。
+	//   - HTML：补前缀 + 注入引导/兜底脚本（见 injectIntoHTML）；
+	//   - CSS：url(/xxx) 是相对站点根写的，补前缀；
+	//   - JS：只改「服务基址」那一个锚点（见 patchJSBase），其余字节不动。
+	if prefix != "" && ok && !encoded {
+		isCSS := strings.Contains(ct, "text/css")
+		isJS := strings.Contains(ct, "javascript")
+		if isCSS || isJS {
+			body, rerr := io.ReadAll(resp.Body)
+			if rerr != nil {
+				logWarn("[proxy] failed to read upstream body for %s: %v", r.URL.Path, rerr)
+				http.Error(w, "Bad upstream body", http.StatusBadGateway)
+				return
+			}
+			if isCSS {
+				body = bytes.ReplaceAll(body, []byte("url(/"), []byte("url("+prefix+"/"))
+			} else {
+				body = patchJSBase(body, prefix)
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.WriteHeader(resp.StatusCode)
+			w.Write(body)
+			return
+		}
+	}
+
+	if isHTML && ok && !encoded {
+		body, rerr := io.ReadAll(resp.Body)
+		if rerr != nil {
+			// 上游中途断开（chunked 编码出错、opencode 被杀）时绝不能把已读到的截断字节当成
+			// 「完整响应」返回：下面会把 Content-Length 重设为读到的长度，客户端因此
+			// 拿到一份看起来完整、实际被截断的页面 —— 注入脚本被截掉半截、界面白屏，
+			// 而控制台毫无线索。这里宁可 502。
+			logWarn("[proxy] failed to read upstream body for %s: %v", r.URL.Path, rerr)
+			http.Error(w, "Bad upstream body", http.StatusBadGateway)
+			return
+		}
+		body = injectIntoHTML(body, prefix)
+		// HTML 一律不缓存：这份文档被我们改写过（前缀、注入脚本），缓存住会出两种事故——
+		// 换成新版本后浏览器仍用旧的改写结果（资源地址错/白屏），以及域名 + 局域网两个
+		// 入口混用同一份缓存。opencode 的 assets 带内容 hash，缓存它们没问题。
+		w.Header().Set("Cache-Control", "no-store, must-revalidate")
+		w.Header().Del("ETag")
+		w.Header().Del("Last-Modified")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(resp.StatusCode)
+		w.Write(body)
+		return
+	}
+
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, resp.Body)
+}
+
+func ip(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return strings.TrimPrefix(host, "::ffff:")
+}
+
+// mountRenv 取反代所在进程的运行时环境（账号回调的挂载换算要用；测试实例可能没有）。
+func mountRenv(p *reverseProxy) *RuntimeEnv {
+	if p.opencode == nil {
+		return nil
+	}
+	return p.opencode.renv
+}

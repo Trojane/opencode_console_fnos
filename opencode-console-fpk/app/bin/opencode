@@ -1,0 +1,62 @@
+#!/bin/sh
+set -e
+
+APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
+# 新结构（照 harness）：var/server/<version>/node_modules/.bin/opencode
+SERVER_DIR="$VARDIR/server"
+# 旧结构兼容：<appdir>/versions/<version>/node_modules/.bin/opencode
+LEGACY_DIR="$APPDIR/versions"
+
+# 版本号校验：只接受形如 x.y.z 或带 -alpha/+-build 的版本目录名
+valid_version() {
+  case "$1" in
+    *[!0-9A-Za-z.+-]*) return 1 ;;
+    '') return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# 1) 稳定入口软链（控制台 syncShim 维护）：var/server/.bin/opencode
+SHIM="$SERVER_DIR/.bin/opencode"
+if [ -x "$SHIM" ]; then
+  exec "$SHIM" "$@"
+fi
+
+# 2) 从配置里读当前选中版本
+SELECTED=""
+if [ -f "$VARDIR/config.json" ] && command -v node >/dev/null 2>&1; then
+  SELECTED=$(node -e "try{var c=require(process.argv[1]);process.stdout.write(c.selectedVersion||'')}" "$VARDIR/config.json" 2>/dev/null || true)
+fi
+if [ -n "$SELECTED" ] && valid_version "$SELECTED"; then
+  for base in "$SERVER_DIR" "$LEGACY_DIR"; do
+    cand="$base/$SELECTED/node_modules/.bin/opencode"
+    if [ -x "$cand" ]; then exec "$cand" "$@"; fi
+  done
+fi
+
+# 3) current 软链（旧结构）
+CURRENT_BIN="$LEGACY_DIR/current/node_modules/.bin/opencode"
+if [ -x "$CURRENT_BIN" ]; then
+  exec "$CURRENT_BIN" "$@"
+fi
+
+# 4) 回退：扫描新旧目录，取最新可运行版本
+fallback=""
+for base in "$SERVER_DIR" "$LEGACY_DIR"; do
+  [ -d "$base" ] || continue
+  for dir in "$base"/*; do
+    [ -d "$dir" ] || continue
+    name=$(basename "$dir")
+    valid_version "$name" || continue
+    cand="$dir/node_modules/.bin/opencode"
+    if [ -x "$cand" ]; then fallback="$cand"; fi
+  done
+done
+
+if [ -n "$fallback" ]; then
+  exec "$fallback" "$@"
+fi
+
+echo "尚未安装可用的 OpenCode 版本，请先在控制台"部署版本"中下载并切换。" >&2
+exit 1

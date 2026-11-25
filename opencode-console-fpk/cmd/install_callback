@@ -1,0 +1,38 @@
+#!/bin/bash
+set -u
+
+APPDIR="${TRIM_APPDEST:-$(CDPATH= cd -- "$(dirname -- "$0")/../app" && pwd)}"
+VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
+mkdir -p "$VARDIR" "$APPDIR/versions"
+
+NODE_BIN=""
+if command -v node >/dev/null 2>&1; then
+  NODE_BIN=$(command -v node)
+else
+  for p in /var/apps/nodejs_v24/target/bin/node /var/apps/nodejs_v22/target/bin/node /usr/local/bin/node /usr/bin/node; do
+    [ -x "$p" ] && NODE_BIN="$p" && break
+  done
+fi
+
+if [ -n "$NODE_BIN" ] && [ ! -f "$VARDIR/config.json" ]; then
+  OC_VAR_DIR="$VARDIR" "$NODE_BIN" - <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const varDir = process.env.OC_VAR_DIR;
+const cfg = {
+  opencodePort: Number(process.env.wizard_opencode_port || 4096),
+  opencodePassword: process.env.wizard_opencode_password || 'opencode-console',
+  registry: process.env.wizard_registry || 'https://registry.npmmirror.com',
+  customRegistry: process.env.wizard_custom_registry || '',
+  proxy: process.env.wizard_proxy || '',
+  testUrl: 'https://registry.npmjs.org'
+};
+const target = path.join(varDir, 'config.json');
+if (!fs.existsSync(target)) fs.writeFileSync(target, JSON.stringify(cfg, null, 2) + '\n');
+NODE
+fi
+
+chmod +x "$APPDIR/bin/opencode" 2>/dev/null || true
+chmod +x "$APPDIR/server.js" "$APPDIR/proxy.js" 2>/dev/null || true
+chmod 755 "$APPDIR" 2>/dev/null || true
+exit 0

@@ -1,0 +1,22 @@
+# 构建产物
+*.exe
+*.fpk
+dist/
+
+# 依赖
+node_modules/
+
+# 后端 embed 的前端产物由构建步骤生成，仓库里只保留占位文件
+opencode-console-go/backend/embed/*
+!opencode-console-go/backend/embed/.gitkeep
+
+# FPK 打包工具与编译出来的二进制
+opencode-console-fpk/.tools/
+opencode-console-fpk/app/bin/opencode-console
+opencode-console-fpk/app/builtin-plugins/
+
+# 编辑器 / 系统
+.DS_Store
+.idea/
+.vscode/
+*.log

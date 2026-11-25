@@ -1,0 +1,37 @@
+#!/bin/bash
+set -u
+
+APPDIR="${TRIM_APPDEST:-$(CDPATH= cd -- "$(dirname -- "$0")/../app" && pwd)}"
+VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
+mkdir -p "$VARDIR"
+
+NODE_BIN=""
+if command -v node >/dev/null 2>&1; then
+  NODE_BIN=$(command -v node)
+else
+  for p in /var/apps/nodejs_v24/target/bin/node /var/apps/nodejs_v22/target/bin/node /usr/local/bin/node /usr/bin/node; do
+    [ -x "$p" ] && NODE_BIN="$p" && break
+  done
+fi
+
+[ -n "$NODE_BIN" ] || exit 0
+
+OC_VAR_DIR="$VARDIR" "$NODE_BIN" - <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const varDir = process.env.OC_VAR_DIR;
+const target = path.join(varDir, 'config.json');
+let cfg = {};
+try { cfg = JSON.parse(fs.readFileSync(target, 'utf8')); } catch (_) {}
+const next = {
+  opencodePort: cfg.opencodePort || Number(process.env.wizard_opencode_port || 4096),
+  opencodePassword: cfg.opencodePassword || process.env.wizard_opencode_password || 'opencode-console',
+  registry: process.env.wizard_registry || cfg.registry || 'https://registry.npmmirror.com',
+  customRegistry: process.env.wizard_custom_registry || cfg.customRegistry || '',
+  proxy: process.env.wizard_proxy !== undefined ? process.env.wizard_proxy : (cfg.proxy || ''),
+  testUrl: process.env.wizard_test_url || cfg.testUrl || 'https://registry.npmjs.org'
+};
+fs.writeFileSync(target, JSON.stringify(next, null, 2) + '\n');
+NODE
+
+exit 0

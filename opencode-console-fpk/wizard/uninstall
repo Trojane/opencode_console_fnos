@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "卸载 OpenCode 控制台",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载会停止控制台与 OpenCode 服务。var 目录中的配置、日志和已下载版本会保留；如需彻底清理，请在卸载后手动删除应用数据。"
+      }
+    ]
+  }
+]

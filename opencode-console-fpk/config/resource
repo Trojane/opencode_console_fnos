@@ -1,0 +1,12 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "opencode-console",
+        "permission": {
+          "rw": ["opencodeconsole"]
+        }
+      }
+    ]
+  }
+}

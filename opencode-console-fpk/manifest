@@ -1,0 +1,16 @@
+appname=opencodeconsole
+version=1.1.13
+display_name=OpenCode 控制台
+desc=仿 Harness 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
+source=thirdparty
+maintainer=OpenCode Console
+distributor=OpenCode Console
+platform=all
+os_min_version=1.1.8
+service_port=8099
+checkport=true
+ctl_stop=true
+install_type=
+desktop_uidir=ui
+desktop_applaunchname=opencodeconsole.main
+changelog=修复安装：仅装当前平台二进制(1.1GB→270MB)、代理注入npm、放宽超时并落盘安装日志；增强插件改为随包内置(消除npm 404)；插件命令适配opencode(移除--profile)

@@ -1,0 +1,6 @@
+#!/bin/bash
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+"$SCRIPT_DIR/install_callback" >/dev/null 2>&1 || true
+exit 0
