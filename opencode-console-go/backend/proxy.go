@@ -372,6 +372,12 @@ var (
 	// 即使把 baseUrl 改成 origin+前缀，请求仍然落回站点根。必须改成字符串拼接，
 	// 否则 2.0.x 在子路径下只会发出 /api/health（根），页面停在「加载中」。
 	jsSDKURLRe = regexp.MustCompile(`new URL\(([A-Za-z_$][A-Za-z0-9_$]*)\.path,([A-Za-z_$][A-Za-z0-9_$]*)\.baseUrl\)`)
+	// 2.0.x 的请求队列（runtime chunk）用 pathname 精确比较来给 SSE 开绿灯：
+	//   if(r===`/api/event`)return o(n);
+	// 子路径下 r 是 "<前缀>/api/event"，比较不成立，SSE 被当成普通请求塞进队列并加
+	// 超时中止 —— 表现是「event stream disconnected」反复重连、界面一直停在加载中。
+	// 改成后缀匹配：根挂载与子路径都成立，且不会误伤其它路由。
+	jsSSEEventRe = regexp.MustCompile("([A-Za-z_$][A-Za-z0-9_$]*)===`/api/event`")
 )
 
 // patchJSBase 把客户端的服务基址与资源基址从「根」改到挂载前缀。只在子路径部署时调用。
@@ -424,7 +430,19 @@ func patchJSBase(body []byte, prefix string) []byte {
 				return m
 			}
 			pathVar, baseVar := string(sub[1]), string(sub[2])
-			return []byte("new URL(String(" + baseVar + ").replace(/\\/$/,\"\")+\"/\"+String(" + pathVar + ").replace(/^\\/+/,\"\"))")
+			// 注意：两个变量都必须保留成员访问（.path / .baseUrl）。
+			// 早期实现漏掉了它们，生成 `String(t)` —— 对象转字符串得到 "[object Object]"，
+			// URL 直接失效，浏览器连一个 API 请求都不会发出。
+			return []byte("new URL(String(" + baseVar + ".baseUrl).replace(/\\/$/,\"\")+\"/\"+String(" + pathVar + ".path).replace(/^\\/+/,\"\"))")
+		})
+		// 2.0.x 的 SSE 识别：pathname 精确比较改成后缀匹配，子路径下才不会把事件流
+		// 当普通请求塞进队列（那会立刻超时中止，界面永远停在「加载中」）。
+		body = jsSSEEventRe.ReplaceAllFunc(body, func(m []byte) []byte {
+			sub := jsSSEEventRe.FindSubmatch(m)
+			if len(sub) < 2 {
+				return m
+			}
+			return []byte("String(" + string(sub[1]) + ").endsWith(\"/api/event\")")
 		})
 	}
 	return body
