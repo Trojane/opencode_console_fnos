@@ -18,7 +18,7 @@ const emit = defineEmits<{ (e: 'remove', id: string): void }>()
 
 const { t, locale } = useI18n()
 
-// 网关访问（飞牛入口）没有 harness 会话 cookie：列表里标记来源为「网关访问」、
+// 网关访问（飞牛入口）没有 opencode 会话 cookie：列表里标记来源为「网关访问」、
 // 显示飞牛用户名与来源 IP（同一个人从不同环境访问飞牛时 IP 不同，各占一条），
 // 不显示登录有效期。它没有会话可注销，但可以手动删除这条记录（只清列表、不踢人，
 // 该用户再次访问时会重新出现），不必干等闲置超时。
@@ -26,7 +26,7 @@ function isGateway(v: Visitor): boolean {
   return v.source === 'gateway'
 }
 
-// 端口直连（控制台自动注入 Basic 凭据）：没有 harness 会话，按 IP 记一条，
+// 端口直连（控制台自动注入 Basic 凭据）：没有 opencode 会话，按 IP 记一条，
 // 展示为「端口直连」，不能注销，只能删除记录。
 function isDirect(v: Visitor): boolean {
   return v.direct === true
@@ -147,7 +147,7 @@ onBeforeUnmount(() => {
       <li v-for="v in sortedVisitors" :key="v.id" class="py-4">
         <!-- 第一行：来源标记 + 身份（端口访问显示来源 IP、网关访问显示飞牛用户名） -->
         <div class="flex items-center gap-2 mb-1">
-          <!-- 来源标记：端口访问（带 harness 会话 cookie，可注销）/ 飞牛网关访问
+          <!-- 来源标记：端口访问（带 opencode 会话 cookie，可注销）/ 飞牛网关访问
                （飞牛 OS 已认证，没有 cookie；记录可手动删除，但不影响该用户继续访问）。 -->
           <span
             class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0"
@@ -167,7 +167,7 @@ onBeforeUnmount(() => {
         <div class="flex items-center gap-3">
           <div class="grid grid-cols-1 gap-y-1 text-xs text-ink-soft dark:text-[#A6A6AD] flex-1 min-w-0">
             <!-- 网关访问的 IP 单列展示（与端口访问一致，用于区分不同访问环境），
-                 登录有效期不适用于网关访问（网关已完成认证，没有 harness 会话）。
+                 登录有效期不适用于网关访问（网关已完成认证，没有 opencode 会话）。
                  窄卡片/长 IP（如 IPv6）放不下时按单行省略号截断，悬停可看完整地址。 -->
             <span v-if="isGateway(v) && v.ip" class="block truncate" :title="v.ip">{{ t('visitor_ip') }}：<span class="text-ink dark:text-[#EDEDF0] font-mono">{{ v.ip }}</span></span>
             <span>{{ t('last_access') }}：<span class="text-ink dark:text-[#EDEDF0]">{{ formatDateTime(v.lastAccess) }}</span></span>

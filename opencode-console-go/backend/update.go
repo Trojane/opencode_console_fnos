@@ -21,10 +21,10 @@ import (
 	"time"
 )
 
-// harnessVersion 是控制台自身的构建版本号。默认从 1.0.0 起；构建时可经
-// -ldflags "-X main.harnessVersion=..." 覆盖。它代表"harness 控制台"的版本，
+// opencodeVersion 是控制台自身的构建版本号。默认从 1.0.0 起；构建时可经
+// -ldflags "-X main.opencodeVersion=..." 覆盖。它代表"opencode 控制台"的版本，
 // 与 opencode 服务版本（opencode -V）相互独立。
-var harnessVersion = "1.0.0"
+var opencodeVersion = "1.0.0"
 
 // errUpdateCancelled 表示一次安装被用户主动取消（目前是 opencode 版本安装：
 // server.go 中止 npm 并清掉安装目录与缓存，状态回到空闲）。
@@ -45,13 +45,13 @@ const (
 	updateCheckInterval = time.Hour
 )
 
-// updateKind 表示更新目标：opencode 服务、插件市场（dshmarket）或增强插件
+// updateKind 表示更新目标：opencode 服务、插件市场（opencodemarket）或增强插件
 // （opencode-fnos-advanced）。
 type updateKind string
 
 const (
-	updateKindDsh updateKind = "opencode"
-	// updateKindMarket 表示「就地把 server 目录里那份 dshmarket 换成 npm 最新版」。
+	updateKindOpencode updateKind = "opencode"
+	// updateKindMarket 表示「就地把 server 目录里那份 opencodemarket 换成 npm 最新版」。
 	// 它不是 GitHub release 资产（版本来自 npm registry），细节见 market.go。
 	updateKindMarket updateKind = "market"
 	// updateKindAdvanced 表示增强插件 opencode-fnos-advanced：与市场同一套形态（普通
@@ -63,7 +63,7 @@ const (
 // 与 advanced（增强插件）的更新日志分开输出，便于按目标筛日志、看清「这次更新的是谁」。
 func updateLogTag(k updateKind) string {
 	switch k {
-	case updateKindDsh:
+	case updateKindOpencode:
 		return "[opencode]"
 	case updateKindMarket:
 		return "[market]"
@@ -132,11 +132,11 @@ type UpdateManager struct {
 	// 自增，不需要参与 statuses 的锁。
 	pluginOpSeq atomic.Int64
 	// backupMu 保证「同一时刻只有一个 opencode 数据备份」在跑（备份本身与更新互斥走
-	// applying，见 BackupDshData）。单独一把锁只为把「已有备份在进行」和
+	// applying，见 BackupOpencodeData）。单独一把锁只为把「已有备份在进行」和
 	// 「正在更新」区分成不同提示。
 	backupMu sync.Mutex
 	renv     *RuntimeEnv
-	opencode      *DshManager // 用于执行 `opencode plugin …` / `opencode -V` 等命令（复用其运行环境）
+	opencode *OpencodeManager // 用于执行 `opencode plugin …` / `opencode -V` 等命令（复用其运行环境）
 	// server 管理 opencode 服务的多版本（列表/安装/删除/切换），见 server.go。
 	server *ServerManager
 
@@ -159,31 +159,31 @@ type UpdateManager struct {
 	pageUpdates   map[string]PluginUpdateInfo
 	pageUpdateLog map[string]string
 
-	// dshNotes 是「按版本号查更新日志」的索引（见 notesIndex）：opencode 版本列表里点某个
+	// opencodeNotes 是「按版本号查更新日志」的索引（见 notesIndex）：opencode 版本列表里点某个
 	// 版本号时按需拉取，结果缓存在这里。存的是构造函数而不是客户端实例。
 	// 受管插件（插件市场 / 增强插件）**不用索引**：它们只取「要装的那一版」的正文
 	// （见 market.go 的 refreshPluginStatus）——一个 tag 一次请求，不需要整仓日志。
-	dshNotes *notesIndex
+	opencodeNotes *notesIndex
 }
 
 // newUpdateManager 创建更新管理器并依据运行时环境填充本地版本。
-func newUpdateManager(renv *RuntimeEnv, opencode *DshManager) *UpdateManager {
+func newUpdateManager(renv *RuntimeEnv, opencode *OpencodeManager) *UpdateManager {
 	m := &UpdateManager{
 		subs:     make(map[chan struct{}]struct{}),
 		statuses: make(map[updateKind]*UpdateStatus),
 		renv:     renv,
-		opencode:      opencode,
+		opencode: opencode,
 	}
 	// 「按版本号查更新日志」的索引（只有 opencode 版本列表用）。超时 15 秒：更新日志是点开才
 	// 看的次要内容，不能像版本检测那样握着请求慢慢等。
-	// **只拉最近 dshNotesReleases 个 release**：版本列表本身也只有最近这些版本（更早的
-	// 被 dshMinVersion 挡掉），一次请求就能覆盖，不必把整个仓库的日志都拖回来。
-	m.dshNotes = newNotesIndex(dshReleaseRepo, dshReleaseTag, dshNotesReleases, m.httpClientForUpdate, 15*time.Second)
+	// **只拉最近 opencodeNotesReleases 个 release**：版本列表本身也只有最近这些版本（更早的
+	// 被 opencodeMinVersion 挡掉），一次请求就能覆盖，不必把整个仓库的日志都拖回来。
+	m.opencodeNotes = newNotesIndex(opencodeReleaseRepo, opencodeReleaseTag, opencodeNotesReleases, m.httpClientForUpdate, 15*time.Second)
 	// opencode 的本地版本号 = 当前选中版本的目录名（server.go），不联网、不执行命令：
 	// 「哪个版本装着」是磁盘上的事实，`opencode -V` 只用于安装完成后的校验。
 	m.server = newServerManager(renv, opencode, m)
-	m.statuses[updateKindDsh] = &UpdateStatus{Kind: updateKindDsh}
-	// 市场（dshmarket）与增强插件（opencode-fnos-advanced）的本地检测都要起一个
+	m.statuses[updateKindOpencode] = &UpdateStatus{Kind: updateKindOpencode}
+	// 市场（opencodemarket）与增强插件（opencode-fnos-advanced）的本地检测都要起一个
 	// `opencode plugin --profile web list` 子进程（约 1~3 秒），因此**异步**做：控制台
 	// 启动路径不能被它拖住。检测结果经 SSE 推给前端；最新版等 checkOnce/手动检查时
 	// 才查镜像源。
@@ -197,12 +197,12 @@ func newUpdateManager(renv *RuntimeEnv, opencode *DshManager) *UpdateManager {
 		// 稍等一会再检测：让启动流水线（含 opencode 自身的启动）先走完，避免与它抢 profile。
 		// 这一次**只是尽早拿到结果**：它很可能撞上「opencode 还没起来」而失败，那时状态是
 		// 「查不了」（界面「—」）；启动流水线收尾时 main.go 会再查一次（见
-		// RefreshMarketAfterDshStart）。
+		// RefreshMarketAfterOpencodeStart）。
 		// force=true：缓存此时是空的（或上一轮的旧值），启动这一次要拿到当下的真实安装情况。
 		time.Sleep(5 * time.Second)
 		m.refreshManagedPluginsLocal(true)
 	}()
-	m.server.refreshDshStatus()
+	m.server.refreshOpencodeStatus()
 	// 清理旧版自我更新遗留的待安装包（backup/pending/）：升级只走 fpk，这些包不会再被
 	// 任何路径读取，留着只会占磁盘。
 	m.removeLegacyPendingDir()
@@ -378,33 +378,33 @@ func (r releaseRepo) url() string {
 	return "https://github.com/" + r.owner + "/" + r.name
 }
 
-// dshReleaseRepo / marketReleaseRepo / advancedReleaseRepo 是 opencode 服务、插件市场与
+// opencodeReleaseRepo / marketReleaseRepo / advancedReleaseRepo 是 opencode 服务、插件市场与
 // 增强插件各自的**上游**发布仓库。三者与 npm 包一一对应（包元数据里的
 // repository.url 就是它们），因此版本号的来源（npm 镜像源）与更新日志的来源
 // （GitHub Release）不会漂移，不必再去解析包元数据：
-//   - @opencode/cli     → deepseek-ai/deepseek-harness，tag 形如 `opencode-v0.2.1-alpha.2`；
-//   - dshmarket           → opencode-market/opencode-market，tag 形如 `v1.66.14`；
+//   - @opencode/cli     → deepseek-ai/deepseek-opencode，tag 形如 `opencode-v0.2.1-alpha.2`；
+//   - opencodemarket           → opencode-market/opencode-market，tag 形如 `v1.66.14`；
 //   - opencode-fnos-advanced   → shuangji66/opencode（本仓库），tag 形如
 //     `opencode-fnos-advanced-v0.2.3`。
 //
-// tag 前缀的差异集中在 dshReleaseTag / marketReleaseTag / advancedReleaseTag，
+// tag 前缀的差异集中在 opencodeReleaseTag / marketReleaseTag / advancedReleaseTag，
 // 别在别处再拼一份。
 var (
-	dshReleaseRepo      = releaseRepo{owner: "deepseek-ai", name: "deepseek-harness"}
+	opencodeReleaseRepo = releaseRepo{owner: "deepseek-ai", name: "deepseek-opencode"}
 	marketReleaseRepo   = releaseRepo{owner: "opencode-market", name: "opencode-market"}
 	advancedReleaseRepo = releaseRepo{owner: updateRepoOwner, name: updateRepoName}
 )
 
-// dshReleaseTag / marketReleaseTag / advancedReleaseTag 把 npm 版本号还原成对应仓库的
+// opencodeReleaseTag / marketReleaseTag / advancedReleaseTag 把 npm 版本号还原成对应仓库的
 // release tag。
-func dshReleaseTag(version string) string      { return "opencode-v" + version }
+func opencodeReleaseTag(version string) string { return "opencode-v" + version }
 func marketReleaseTag(version string) string   { return "v" + version }
 func advancedReleaseTag(version string) string { return "opencode-fnos-advanced-v" + version }
 
-// dshNotesReleases 是 opencode 版本列表的更新日志**一次拉取的 release 数量上限**：只覆盖
+// opencodeNotesReleases 是 opencode 版本列表的更新日志**一次拉取的 release 数量上限**：只覆盖
 // 最近 10 个版本。版本列表本身也只列最近这些版本，所以正常情况下每个能点的版本号都查得到；
 // 超出这个窗口的版本会得到「没有更新日志」，该文案里已写明覆盖范围（release_notes_empty）。
-const dshNotesReleases = 10
+const opencodeNotesReleases = 10
 
 // fetchReleaseNotes 获取指定仓库、指定 tag 的 release 正文（不含标题 name）。优先走
 // GitHub Releases API（取 body 字段）；API 受速率限制或不可用时，回退到非 API
@@ -428,7 +428,7 @@ func fetchReleaseNotesViaAPI(client *http.Client, repo releaseRepo, tag string) 
 		return ""
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "harness-console")
+	req.Header.Set("User-Agent", "opencode-console")
 	resp, err := client.Do(req)
 	if err != nil {
 		return ""
@@ -460,7 +460,7 @@ func fetchReleaseNotesViaHTML(client *http.Client, repo releaseRepo, tag string)
 	if err != nil {
 		return ""
 	}
-	req.Header.Set("User-Agent", "harness-console")
+	req.Header.Set("User-Agent", "opencode-console")
 	resp, err := client.Do(req)
 	if err != nil {
 		return ""
@@ -542,7 +542,7 @@ type releaseNotes struct {
 //
 // 为什么要按版本号索引、而不是每次都去问 GitHub：一个版本点一次就发一次请求，
 // 用户来回点几下就会撞上未认证 API 的限流（60 次/小时）。这里把**最近 perPage 个
-// release 一次拉全**（opencode 用 10 个，见 dshNotesReleases）并按版本号建索引，之后所有
+// release 一次拉全**（opencode 用 10 个，见 opencodeNotesReleases）并按版本号建索引，之后所有
 // 查询都命中缓存；索引里没有的版本号由 loaded 一次性判定为「没有日志」，不会被反复重查。
 //
 // 并发：一把互斥锁 + inFlight/done（单飞）——并发的同一个拉取合并成一次，且**不在持锁
@@ -647,7 +647,7 @@ func (ix *notesIndex) Lookup(version string) (releaseNotes, bool) {
 	return releaseNotes{}, false
 }
 
-// fetchAll 拉取该仓库**最近 perPage 个 release**（opencode 用 10 个，见 dshNotesReleases）
+// fetchAll 拉取该仓库**最近 perPage 个 release**（opencode 用 10 个，见 opencodeNotesReleases）
 // 并按版本号建索引。
 // Release 正文里可能带未展开的 HTML（上游用 <h3 id="…"> 做中英锚点、用 <details>
 // 收起长内容），这里统一用 stripHTMLToText 压成纯文本，前端按纯文本展示（不解析 HTML）。
@@ -663,7 +663,7 @@ func (ix *notesIndex) fetchAll() (map[string]releaseNotes, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "harness-console")
+	req.Header.Set("User-Agent", "opencode-console")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -706,7 +706,7 @@ func (ix *notesIndex) fetchAll() (map[string]releaseNotes, error) {
 
 // splitBilingualNotes 把 opencode release 正文切成中文 / 英文两块。
 //
-// 上游正文形如（见 https://github.com/deepseek-ai/deepseek-harness/releases）：
+// 上游正文形如（见 https://github.com/deepseek-ai/deepseek-opencode/releases）：
 //
 //	[中文](#cn-<版本>-community) | [English](#en-<版本>-community)
 //	<h3 id="cn-<版本>-community">新增功能</h3>
@@ -722,7 +722,7 @@ func (ix *notesIndex) fetchAll() (map[string]releaseNotes, error) {
 //     前端按界面语言回退到中文；
 //   - 两个锚点都没有（极早期版本的 id 是 `chinese` / `english`，与 `cn-` / `en-` 不一致）
 //     → 无法判定语言，中文块 = 全文（那是 0.2.0-rc.1 之前的版本，控制台根本不允许安装，
-//     见 dshMinVersion，所以不会再出现在这个弹窗里）。
+//     见 opencodeMinVersion，所以不会再出现在这个弹窗里）。
 //
 // 刻意不按标题文字（如「新增功能」/「New Features」）判断：那是会变的展示文本，
 // 判错会把整段日志吞掉。
@@ -775,16 +775,15 @@ func (m *UpdateManager) httpClientForUpdate() *http.Client {
 
 // checkOnce 执行一次完整的版本检测：opencode 走 npm 镜像源的版本列表，插件市场与增强插件
 // 走 `opencode plugin list` + 镜像源的版本列表（三条独立链路）。
-// harness 控制台自身的版本不在这里检测：它只能通过更新 fpk 安装包升级。
+// opencode 控制台自身的版本不在这里检测：它只能通过更新 fpk 安装包升级。
 func (m *UpdateManager) checkOnce() {
 	// opencode 服务版本：本地版本 = 选中的版本目录，最新版 = 版本列表里**版本号最高**的一版
-	// （不看 dist-tags，见 server.go 的 refreshDshStatus）。
+	// （不看 dist-tags，见 server.go 的 refreshOpencodeStatus）。
 	// force=true：这一趟本来就是联网检测，顺带刷新版本列表缓存（见 refreshVersions 注释）。
 	m.server.refreshVersions(true)
 
-	// 插件市场 / 增强插件：版本来自 `opencode plugin list` + 镜像源，与 opencode 的版本列表是
-	// 两条独立链路。
-	m.refreshManagedPluginStatuses()
+	// 2.0 起「插件市场 / 增强插件」两行已从概览移除，这里不再向镜像源查询它们：
+	// 查了也没地方显示，只会在 registry 缺包时把 404 弹成一条报错提示。
 	m.logCheckConclusions()
 }
 
@@ -797,7 +796,6 @@ func (m *UpdateManager) checkScheduled() {
 	m.server.refreshVersions(true)
 	// 受管插件与其它插件共用同一次 `opencode plugin list`：这条命令要 1~3 秒。
 	list := m.readPluginList()
-	m.refreshManagedPluginStatusesWith(list)
 	m.checkPagePluginsWith(list)
 	m.logCheckConclusions()
 }
@@ -807,7 +805,7 @@ func (m *UpdateManager) logCheckConclusions() {
 	// opencode、市场、增强插件各自一行，且只有**自己**的结论变化时才打印（三者的
 	// 「上次结论」分别记录）：三类更新是彼此独立的升级动作，合并成一行既难读、也没法
 	// 按目标筛日志；而每小时自动检测若每次都输出同样的结论，只会把日志刷满。
-	ds := m.getStatus(updateKindDsh)
+	ds := m.getStatus(updateKindOpencode)
 	ms := m.getStatus(updateKindMarket)
 	as := m.getStatus(updateKindAdvanced)
 	changed := func(k updateKind, latest string) bool {
@@ -821,14 +819,14 @@ func (m *UpdateManager) logCheckConclusions() {
 	if m.lastCheckSig == nil {
 		m.lastCheckSig = map[updateKind]string{}
 	}
-	showDsh := changed(updateKindDsh, ds.LatestVersion)
+	showOpencode := changed(updateKindOpencode, ds.LatestVersion)
 	showMarket := changed(updateKindMarket, ms.LatestVersion)
 	showAdvanced := changed(updateKindAdvanced, as.LatestVersion)
 	m.checkLogMu.Unlock()
 
-	if showDsh && ds.HasUpdate {
+	if showOpencode && ds.HasUpdate {
 		logInfo("%s update available: %s -> %s",
-			updateLogTag(updateKindDsh), ds.LocalVersion, ds.LatestVersion)
+			updateLogTag(updateKindOpencode), ds.LocalVersion, ds.LatestVersion)
 	}
 	if showMarket && ms.HasUpdate {
 		logInfo("%s update available: %s -> %s",
@@ -840,7 +838,7 @@ func (m *UpdateManager) logCheckConclusions() {
 	}
 }
 
-// RefreshMarketAfterDshStart 在 opencode 刚（重新）启动起来之后重查一次「本机装的受管插件
+// RefreshMarketAfterOpencodeStart 在 opencode 刚（重新）启动起来之后重查一次「本机装的受管插件
 // 是哪一版」（插件市场与增强插件；函数名沿用历史命名）。
 //
 // 为什么需要它：插件版本只能靠 `opencode plugin --profile web list` 查，而这条命令在 opencode 起来
@@ -851,7 +849,7 @@ func (m *UpdateManager) logCheckConclusions() {
 //   - 切换 opencode 版本（见 server.go 的 Switch）。
 //
 // 异步执行：探测要起 1~3 秒的只读子进程，调用方（HTTP handler / 启动流水线）不该等它。
-func (m *UpdateManager) RefreshMarketAfterDshStart() {
+func (m *UpdateManager) RefreshMarketAfterOpencodeStart() {
 	go func() {
 		// 稍等一小段：opencode 刚启动时还在装配 profile / 插件树，立刻查容易撞上「还没写好」
 		// 的假失败（与插件变更后重启 opencode 那条路径等 marketReadySettle 同一个理由）。
@@ -1141,7 +1139,7 @@ func tgzDirAs(srcDir, destFile, rootName string) error {
 //
 // 产物是**分两步落盘**的：先写 destFile+backupPartSuffix，成功后再改名成 destFile。
 // 否则进程被杀/平台重启留下的半成品会与完成包同名同目录，而备份恢复是「先删 ~/.opencode
-// 再解压」，拿半成包恢复等于直接丢数据（见 BackupDshData / RestoreDshData）。
+// 再解压」，拿半成包恢复等于直接丢数据（见 BackupOpencodeData / RestoreOpencodeData）。
 func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) error {
 	partFile := destFile + backupPartSuffix
 	out, err := os.Create(partFile)
@@ -1305,7 +1303,7 @@ func (m *UpdateManager) backupDir() string {
 }
 
 // dataDir 返回统一的后端数据目录：优先用运行时解析结果；单测里构造的空
-// RuntimeEnv（只为碰临时目录）退回环境变量解析（HARNESS_DATA_DIR / TRIM_PKGVAR）。
+// RuntimeEnv（只为碰临时目录）退回环境变量解析（OPENCODE_DATA_DIR / TRIM_PKGVAR）。
 func (m *UpdateManager) dataDir() string {
 	if m.renv != nil && m.renv.DataDir != "" {
 		return m.renv.DataDir
@@ -1338,24 +1336,24 @@ func (m *UpdateManager) ensureNodePtyAfterBoot() bool {
 		return false
 	}
 	logInfo("[node-pty] workspace changed by setup, restarting opencode")
-	if err := dshStopFn(m); err != nil {
+	if err := opencodeStopFn(m); err != nil {
 		logError("[node-pty] restart opencode (stop) failed: %v", err)
 		return false
 	}
-	if err := startDshCapturedFn(m); err != nil {
+	if err := startOpencodeCapturedFn(m); err != nil {
 		logError("[node-pty] restart opencode (start) failed: %v", err)
 		return false
 	}
 	return true
 }
 
-func (m *UpdateManager) startDshCaptured() error {
+func (m *UpdateManager) startOpencodeCaptured() error {
 	if err := m.opencode.Start(); err != nil {
 		return err
 	}
 	// 异步等待捕获 token 并换取 cookie，不阻塞调用方主流程（最多等 20 秒，
-	// 拿不到会标 auth-failed 并交由后台补偿继续重试，见 captureDshSession）。
-	go captureDshSession(m.opencode)
+	// 拿不到会标 auth-failed 并交由后台补偿继续重试，见 captureOpencodeSession）。
+	go captureOpencodeSession(m.opencode)
 	return nil
 }
 
@@ -1396,22 +1394,22 @@ func (m *UpdateManager) sweepPartialBackups() {
 	}
 }
 
-// DshDataBackup 描述一个 opencode 数据备份条目。
-type DshDataBackup struct {
+// OpencodeDataBackup 描述一个 opencode 数据备份条目。
+type OpencodeDataBackup struct {
 	Name     string `json:"name"`
 	Size     int64  `json:"size"`
 	Modified string `json:"modified"`
 	Path     string `json:"path"`
 }
 
-// ListDshDataBackups 列出 backupDir 中所有 opencode-data-<版本>-<时间戳>.tar.gz 文件，按修改时间倒序。
-func (m *UpdateManager) ListDshDataBackups() ([]DshDataBackup, error) {
+// ListOpencodeDataBackups 列出 backupDir 中所有 opencode-data-<版本>-<时间戳>.tar.gz 文件，按修改时间倒序。
+func (m *UpdateManager) ListOpencodeDataBackups() ([]OpencodeDataBackup, error) {
 	dir := m.backupDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	var backups []DshDataBackup
+	var backups []OpencodeDataBackup
 	for _, e := range entries {
 		name := e.Name()
 		if !isBackupFile(name, "opencode-data-") {
@@ -1422,7 +1420,7 @@ func (m *UpdateManager) ListDshDataBackups() ([]DshDataBackup, error) {
 			continue
 		}
 		fullPath := filepath.Join(dir, name)
-		backups = append(backups, DshDataBackup{
+		backups = append(backups, OpencodeDataBackup{
 			Name:     name,
 			Size:     info.Size(),
 			Modified: info.ModTime().Format(time.RFC3339),
@@ -1435,8 +1433,8 @@ func (m *UpdateManager) ListDshDataBackups() ([]DshDataBackup, error) {
 	return backups, nil
 }
 
-// DeleteDshDataBackup 删除一个 opencode 数据备份文件（仅限 backupDir 下的 opencode-data-<版本>-<时间戳>.tar.gz）。
-func (m *UpdateManager) DeleteDshDataBackup(name string) error {
+// DeleteOpencodeDataBackup 删除一个 opencode 数据备份文件（仅限 backupDir 下的 opencode-data-<版本>-<时间戳>.tar.gz）。
+func (m *UpdateManager) DeleteOpencodeDataBackup(name string) error {
 	dir := m.backupDir()
 	target := filepath.Join(dir, name)
 	if filepath.Dir(target) != dir || !isBackupFile(name, "opencode-data-") {
@@ -1445,7 +1443,7 @@ func (m *UpdateManager) DeleteDshDataBackup(name string) error {
 	// 正在写的那一份不能删：备份是服务端异步跑的，删掉正在写的文件后这次备份仍会报
 	// 「成功」，盘上却查无此包（写的是已被 unlink 的 inode）。要中断它请走
 	// POST /api/opencode/backup/cancel（它会中止打包并删掉半成品）。
-	if st := dshBackup.status(); st.Running && st.Name == name {
+	if st := opencodeBackup.status(); st.Running && st.Name == name {
 		return uiErr("err_backup_in_flight", "这份备份正在写入中，请等它结束或先取消这次备份")
 	}
 	return os.Remove(target)
@@ -1454,16 +1452,16 @@ func (m *UpdateManager) DeleteDshDataBackup(name string) error {
 // --- opencode 数据备份：异步 + 进度 + 可取消 ---
 //
 // 备份在**服务端 goroutine** 里跑，与前端弹窗的生命周期无关：关掉弹窗（甚至刷新页面、
-// 换一个浏览器标签）都不终止备份，重新打开弹窗时用 GetDshBackupStatus 的快照追平进度。
+// 换一个浏览器标签）都不终止备份，重新打开弹窗时用 GetOpencodeBackupStatus 的快照追平进度。
 // 唯一的产出目录仍是 backupDir（见 tgzDirAs 的排除规则说明），唯一的打包实现是
 // tgzDirAsProgress。
 
-// DshBackupStatus 是一次 opencode 数据备份的状态快照（空闲时各字段为零值）。
+// OpencodeBackupStatus 是一次 opencode 数据备份的状态快照（空闲时各字段为零值）。
 //
 // Bytes/TotalBytes/Files/TotalFiles 用于渲染进度：TotalBytes 是**预扫描**得到的原始
 // 总字节数，0 表示未知（此时前端用不确定进度条，不伪造百分比）；Files 是已开始打包的
 // 常规文件数。Size 只在结束时有效（压缩后的包大小）。
-type DshBackupStatus struct {
+type OpencodeBackupStatus struct {
 	// Seq 是本次备份的序号（进程内自增）：前端用它去重「同一次备份的终态提示」——
 	// 取消请求与轮询可能同时把同一份 done 快照送回去，没有它就会弹两次 toast。
 	Seq        int64  `json:"seq"`
@@ -1484,21 +1482,21 @@ type DshBackupStatus struct {
 	TotalFiles int    `json:"totalFiles"`
 }
 
-// dshBackupTracker 跟踪当前这一次 opencode 数据备份（全局单例 + 互斥锁，与 dshRestore
+// opencodeBackupTracker 跟踪当前这一次 opencode 数据备份（全局单例 + 互斥锁，与 opencodeRestore
 // 同一套写法）。状态是**进程级**的：前端弹窗只是观察者，因此它的读写必须加锁。
-type dshBackupTracker struct {
+type opencodeBackupTracker struct {
 	mu         sync.Mutex
-	st         DshBackupStatus
+	st         OpencodeBackupStatus
 	seq        int64 // 已开始的备份次数（每次 begin 自增，写进 st.Seq）
 	active     bool  // 本次进程里是否有一次备份正在进行
 	wantCancel bool
 }
 
-var dshBackup dshBackupTracker
+var opencodeBackup opencodeBackupTracker
 
 // status 返回当前状态快照。Running 由 active 派生，而不是由 Done 派生：开始前各字段
 // 都是零值，用 !Done 会让「从没跑过」被误读成「正在运行」。
-func (t *dshBackupTracker) status() DshBackupStatus {
+func (t *opencodeBackupTracker) status() OpencodeBackupStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st := t.st
@@ -1511,11 +1509,11 @@ func (t *dshBackupTracker) status() DshBackupStatus {
 // 总量（TotalBytes / TotalFiles）不在这里给：预扫描放在打包 goroutine 里做（接口要
 // 立刻返回，而 ~/.opencode 的目录遍历可能上千个文件），扫完由 setTotals 补上；在此之前
 // 前端按「总量未知」渲染不确定进度条。
-func (t *dshBackupTracker) begin(name, path string) {
+func (t *opencodeBackupTracker) begin(name, path string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.seq++
-	t.st = DshBackupStatus{
+	t.st = OpencodeBackupStatus{
 		Seq:     t.seq,
 		Running: true,
 		Name:    name,
@@ -1526,7 +1524,7 @@ func (t *dshBackupTracker) begin(name, path string) {
 }
 
 // setTotals 补上预扫描得到的总量（0/0 = 总量未知）。
-func (t *dshBackupTracker) setTotals(totalBytes int64, totalFiles int) {
+func (t *opencodeBackupTracker) setTotals(totalBytes int64, totalFiles int) {
 	t.mu.Lock()
 	t.st.TotalBytes = totalBytes
 	t.st.TotalFiles = totalFiles
@@ -1534,21 +1532,21 @@ func (t *dshBackupTracker) setTotals(totalBytes int64, totalFiles int) {
 }
 
 // addBytes 累加已打包的原始字节数（打包循环按块调用，非常高频）。
-func (t *dshBackupTracker) addBytes(n int64) {
+func (t *opencodeBackupTracker) addBytes(n int64) {
 	t.mu.Lock()
 	t.st.Bytes += n
 	t.mu.Unlock()
 }
 
 // addFile 记一个已开始打包的常规文件。
-func (t *dshBackupTracker) addFile() {
+func (t *opencodeBackupTracker) addFile() {
 	t.mu.Lock()
 	t.st.Files++
 	t.mu.Unlock()
 }
 
 // finish 落定状态。size 只在成功时有意义（压缩后的包大小）。
-func (t *dshBackupTracker) finish(ok, cancelled bool, err error, size int64) {
+func (t *opencodeBackupTracker) finish(ok, cancelled bool, err error, size int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.st.Running = false
@@ -1564,7 +1562,7 @@ func (t *dshBackupTracker) finish(ok, cancelled bool, err error, size int64) {
 
 // requestCancel 请求取消当前备份，返回是否确有一次备份在跑（供日志区分）。
 // 打包循环在下一块的边界上察觉并中止，因此这里只置标志、不做任何等待。
-func (t *dshBackupTracker) requestCancel() bool {
+func (t *opencodeBackupTracker) requestCancel() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.active {
@@ -1576,53 +1574,53 @@ func (t *dshBackupTracker) requestCancel() bool {
 }
 
 // cancelled 供打包循环轮询（高频路径，必须短小）。
-func (t *dshBackupTracker) cancelled() bool {
+func (t *opencodeBackupTracker) cancelled() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.wantCancel
 }
 
-// beginExclusiveDshDataOp 为「会删/改 ~/.opencode 内容」的短操作（插件页的重置插件）取得
+// beginExclusiveOpencodeDataOp 为「会删/改 ~/.opencode 内容」的短操作（插件页的重置插件）取得
 // 与备份 / 恢复 / 更新同一把互斥锁。备份与恢复都拿 applying，因此这里也拿才是**双向**
 // 互斥：备份在跑时重置插件会被拒（否则会打出一份「成功但缺 profiles」的包，或让那次
-// 备份在 walk 中途失败），重置插件进行中时备份同样会被拒（见 BackupDshData）。
+// 备份在 walk 中途失败），重置插件进行中时备份同样会被拒（见 BackupOpencodeData）。
 //
 // 用 TryLock：拿不到就立刻拒绝请求，不阻塞请求线程、不产生任何删除与停机。
-func (m *UpdateManager) beginExclusiveDshDataOp() (func(), error) {
+func (m *UpdateManager) beginExclusiveOpencodeDataOp() (func(), error) {
 	if !m.applying.TryLock() {
 		return nil, busyf("err_data_op_busy", "正在执行其它更新/备份/恢复操作，请等它结束后再重试")
 	}
 	return m.applying.Unlock, nil
 }
 
-// GetDshBackupStatus 返回当前 opencode 数据备份的状态快照。
-func (m *UpdateManager) GetDshBackupStatus() DshBackupStatus {
-	return dshBackup.status()
+// GetOpencodeBackupStatus 返回当前 opencode 数据备份的状态快照。
+func (m *UpdateManager) GetOpencodeBackupStatus() OpencodeBackupStatus {
+	return opencodeBackup.status()
 }
 
-// CancelDshBackup 取消正在进行的 opencode 数据备份（不完整的备份文件会被删除）。
+// CancelOpencodeBackup 取消正在进行的 opencode 数据备份（不完整的备份文件会被删除）。
 // 没有备份在跑时是空操作（幂等），返回取消后的状态快照。
-func (m *UpdateManager) CancelDshBackup() DshBackupStatus {
-	if dshBackup.requestCancel() {
+func (m *UpdateManager) CancelOpencodeBackup() OpencodeBackupStatus {
+	if opencodeBackup.requestCancel() {
 		logInfo("[backup] opencode data backup cancel requested")
 	}
-	return dshBackup.status()
+	return opencodeBackup.status()
 }
 
-// BackupDshData 启动一次 opencode 数据备份（异步）：
+// BackupOpencodeData 启动一次 opencode 数据备份（异步）：
 // 把当前 HOME 下的 ~/.opencode 打包为 opencode-data-<版本>-<时间戳>.tar.gz 放进统一备份目录。
 //
 // 立即返回：只做「主目录 / .opencode 存在性」与互斥检查，打包在 goroutine 里进行。
 // 因此前端请求超时、弹窗关闭、页面刷新都不会影响这次备份；进度与结果经
-// GetDshBackupStatus 读取，取消走 CancelDshBackup。
-func (m *UpdateManager) BackupDshData() error {
+// GetOpencodeBackupStatus 读取，取消走 CancelOpencodeBackup。
+func (m *UpdateManager) BackupOpencodeData() error {
 	home := m.opencode.effectiveHome()
 	if home == "" {
 		return uiErr("err_backup_no_home", "无法获取当前主目录")
 	}
 	src := filepath.Join(home, ".opencode")
 	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
-		return uiErr("err_backup_no_dsh_dir", ".opencode 目录不存在")
+		return uiErr("err_backup_no_opencode_dir", ".opencode 目录不存在")
 	}
 	// 一次只允许一个备份：并发打包会让共享的进度状态互相覆盖，也没人需要两份同样的包。
 	if !m.backupMu.TryLock() {
@@ -1630,16 +1628,16 @@ func (m *UpdateManager) BackupDshData() error {
 	}
 	// 备份要读整个 ~/.opencode，而“恢复 opencode 数据 / 重置插件 / 安装更新”会删目录或替换产物。
 	// 用与恢复同一把 applying 互斥（TryLock 不阻塞请求线程）：拿不到就拒绝，不产生副作用。
-	// 两者都拿 applying，互斥才是**双向**的（恢复侧另有友好提示，见 RestoreDshData）。
+	// 两者都拿 applying，互斥才是**双向**的（恢复侧另有友好提示，见 RestoreOpencodeData）。
 	if !m.applying.TryLock() {
 		m.backupMu.Unlock()
 		return busyf("err_backup_busy", "正在执行其它更新/恢复操作，请等它结束后再备份")
 	}
 	dest := filepath.Join(m.backupDir(), fmt.Sprintf("opencode-data-%s-%s.tar.gz",
-		m.dshDataBackupVersion(), time.Now().Format("20060102150405")))
+		m.opencodeDataBackupVersion(), time.Now().Format("20060102150405")))
 	// 上一次打包被杀留下的半成品先清掉：它们占着磁盘，而且不该与新备份混在一起。
 	m.sweepPartialBackups()
-	dshBackup.begin(filepath.Base(dest), dest)
+	opencodeBackup.begin(filepath.Base(dest), dest)
 	logInfo("[backup] opencode data backup started: %s", filepath.Base(dest))
 
 	go func() {
@@ -1648,11 +1646,11 @@ func (m *UpdateManager) BackupDshData() error {
 		// 预扫描一遍待打包的原始总量（只 stat，不读内容）用于百分比。刻意放在这里而不是
 		// 接口里：接口只做校验后立刻返回（弹窗只是观察者，关掉它不影响备份），而这次
 		// 全目录遍历在大 ~/.opencode 上要按秒计。扫描失败不阻塞备份，只是退化为「总量未知」。
-		dshBackup.setTotals(scanDirSize(src, dest))
+		opencodeBackup.setTotals(scanDirSize(src, dest))
 		prog := &tgzProgress{
-			onBytes:   dshBackup.addBytes,
-			onFile:    dshBackup.addFile,
-			cancelled: dshBackup.cancelled,
+			onBytes:   opencodeBackup.addBytes,
+			onFile:    opencodeBackup.addFile,
+			cancelled: opencodeBackup.cancelled,
 		}
 		err := tgzDirAsProgress(src, dest, ".opencode", prog)
 		switch {
@@ -1661,28 +1659,28 @@ func (m *UpdateManager) BackupDshData() error {
 			if fi, serr := os.Stat(dest); serr == nil {
 				size = fi.Size()
 			}
-			dshBackup.finish(true, false, nil, size)
+			opencodeBackup.finish(true, false, nil, size)
 			logInfo("[backup] opencode data backed up to %s (%d bytes)", dest, size)
 		case errors.Is(err, errBackupCancelled):
 			// tgzDirAsProgress 只写 .part、失败/取消时自己删掉；这里再清一次最终名与
 			// .part，纯属防御（留着半个包比没有更糟）。
 			os.Remove(dest)
 			os.Remove(dest + backupPartSuffix)
-			dshBackup.finish(false, true, nil, 0)
+			opencodeBackup.finish(false, true, nil, 0)
 			logInfo("[backup] opencode data backup cancelled, partial file removed: %s", filepath.Base(dest))
 		default:
 			os.Remove(dest)
 			os.Remove(dest + backupPartSuffix)
-			dshBackup.finish(false, false, err, 0)
+			opencodeBackup.finish(false, false, err, 0)
 			logError("[backup] opencode data backup failed: %v", err)
 		}
 	}()
 	return nil
 }
 
-// dshDataBackupVersion 返回备份文件名里的 opencode 版本号（= 当前选中版本的目录名），
+// opencodeDataBackupVersion 返回备份文件名里的 opencode 版本号（= 当前选中版本的目录名），
 // 没装版本时为 unknown。server 为 nil 只出现在单测里（那些测试不碰版本目录）。
-func (m *UpdateManager) dshDataBackupVersion() string {
+func (m *UpdateManager) opencodeDataBackupVersion() string {
 	if m.server == nil {
 		return "unknown"
 	}
@@ -1725,8 +1723,8 @@ func scanDirSize(srcDir, destFile string) (int64, int) {
 	return total, files
 }
 
-// DshRestoreStatus 是 opencode 数据恢复状态。
-type DshRestoreStatus struct {
+// OpencodeRestoreStatus 是 opencode 数据恢复状态。
+type OpencodeRestoreStatus struct {
 	Running bool   `json:"running"`
 	Done    bool   `json:"done"`
 	Ok      bool   `json:"ok"`
@@ -1736,7 +1734,7 @@ type DshRestoreStatus struct {
 }
 
 // opencode restore 状态跟踪
-type dshRestoreTracker struct {
+type opencodeRestoreTracker struct {
 	mu     sync.Mutex
 	done   bool
 	ok     bool
@@ -1744,15 +1742,15 @@ type dshRestoreTracker struct {
 	errRef *uiMsg
 }
 
-var dshRestore dshRestoreTracker
+var opencodeRestore opencodeRestoreTracker
 
-func (t *dshRestoreTracker) status() DshRestoreStatus {
+func (t *opencodeRestoreTracker) status() OpencodeRestoreStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return DshRestoreStatus{Running: !t.done, Done: t.done, Ok: t.ok, Error: t.err, ErrorRef: t.errRef}
+	return OpencodeRestoreStatus{Running: !t.done, Done: t.done, Ok: t.ok, Error: t.err, ErrorRef: t.errRef}
 }
 
-func (t *dshRestoreTracker) complete(ok bool, err error) {
+func (t *opencodeRestoreTracker) complete(ok bool, err error) {
 	t.mu.Lock()
 	t.done = true
 	t.ok = ok
@@ -1760,13 +1758,13 @@ func (t *dshRestoreTracker) complete(ok bool, err error) {
 	t.mu.Unlock()
 }
 
-// GetDshRestoreStatus 返回当前 opencode 数据恢复状态快照。
-func (m *UpdateManager) GetDshRestoreStatus() DshRestoreStatus {
-	return dshRestore.status()
+// GetOpencodeRestoreStatus 返回当前 opencode 数据恢复状态快照。
+func (m *UpdateManager) GetOpencodeRestoreStatus() OpencodeRestoreStatus {
+	return opencodeRestore.status()
 }
 
-// RestoreDshData 执行 opencode 数据恢复：停止 opencode → 删除 ~/.opencode → 解压备份到 HOME → 启动 opencode。异步。
-func (m *UpdateManager) RestoreDshData(backupPath string) error {
+// RestoreOpencodeData 执行 opencode 数据恢复：停止 opencode → 删除 ~/.opencode → 解压备份到 HOME → 启动 opencode。异步。
+func (m *UpdateManager) RestoreOpencodeData(backupPath string) error {
 	dir := m.backupDir()
 	if filepath.Dir(backupPath) != dir {
 		return uiErr("err_backup_bad_path", "非法的备份路径: %s", "path", backupPath)
@@ -1780,8 +1778,8 @@ func (m *UpdateManager) RestoreDshData(backupPath string) error {
 	}
 	// 备份正在读 ~/.opencode：此时删掉它再解压备份，会得到「一半备份前、一半恢复后」的
 	// 数据，而且那次备份还会「成功」。先给出明确提示（真正的互斥在下方的 applying：
-	// BackupDshData 同样要拿它，因此这里即使被抢跑也拦得住）。
-	if dshBackup.status().Running {
+	// BackupOpencodeData 同样要拿它，因此这里即使被抢跑也拦得住）。
+	if opencodeBackup.status().Running {
 		return busyf("err_restore_busy_backup", "正在备份 opencode 数据，请先取消备份或等它结束后再恢复")
 	}
 	// 互斥与重入保护：恢复会 RemoveAll(~/.opencode) 再解压备份，必须与「下载/安装更新」、
@@ -1791,31 +1789,31 @@ func (m *UpdateManager) RestoreDshData(backupPath string) error {
 		return busyf("err_restore_busy", "正在执行其它更新/备份操作，请等它结束后再恢复 opencode 数据")
 	}
 	// 重置状态
-	dshRestore.mu.Lock()
-	dshRestore.done = false
-	dshRestore.ok = false
-	setErrFields(&dshRestore.err, &dshRestore.errRef, nil)
-	dshRestore.mu.Unlock()
+	opencodeRestore.mu.Lock()
+	opencodeRestore.done = false
+	opencodeRestore.ok = false
+	setErrFields(&opencodeRestore.err, &opencodeRestore.errRef, nil)
+	opencodeRestore.mu.Unlock()
 
 	go func() {
 		defer m.applying.Unlock()
-		err := m.doRestoreDshData(backupPath)
+		err := m.doRestoreOpencodeData(backupPath)
 		if err != nil {
 			logError("[restore] opencode data restore failed: %v", err)
-			dshRestore.complete(false, err)
+			opencodeRestore.complete(false, err)
 		} else {
-			dshRestore.complete(true, nil)
+			opencodeRestore.complete(true, nil)
 		}
 	}()
 	return nil
 }
 
-func (m *UpdateManager) doRestoreDshData(backupPath string) error {
+func (m *UpdateManager) doRestoreOpencodeData(backupPath string) error {
 	home := m.opencode.effectiveHome()
 	if home == "" {
 		return fmt.Errorf("无法获取主目录")
 	}
-	dshDir := filepath.Join(home, ".opencode")
+	opencodeDir := filepath.Join(home, ".opencode")
 	logInfo("[restore] restoring opencode data from backup %s", backupPath)
 
 	// 这条路径会删掉整个 ~/.opencode 并重建，先确认没有插件操作在跑：正在装的插件会被
@@ -1832,8 +1830,8 @@ func (m *UpdateManager) doRestoreDshData(backupPath string) error {
 	}
 
 	// 2. 删除当前 ~/.opencode 目录
-	logInfo("[restore] removing current ~/.opencode at %s", dshDir)
-	if err := os.RemoveAll(dshDir); err != nil {
+	logInfo("[restore] removing current ~/.opencode at %s", opencodeDir)
+	if err := os.RemoveAll(opencodeDir); err != nil {
 		return uiErr("err_restore_remove_failed", "删除 ~/.opencode 目录失败: %s", "detail", err.Error())
 	}
 
@@ -1846,8 +1844,8 @@ func (m *UpdateManager) doRestoreDshData(backupPath string) error {
 
 	// 4. 启动 opencode 服务（并异步捕获新 token 换取会话 cookie，供反代转发）
 	logInfo("[restore] starting opencode service")
-	if err := m.startDshCaptured(); err != nil {
-		return uiErr("err_dsh_start_failed", "启动失败: %s", "detail", err.Error())
+	if err := m.startOpencodeCaptured(); err != nil {
+		return uiErr("err_opencode_start_failed", "启动失败: %s", "detail", err.Error())
 	}
 
 	logInfo("[restore] opencode data restore finished")
@@ -1860,7 +1858,7 @@ func (m *UpdateManager) BackupDir() string {
 }
 
 // startDailyCleanup 启动每天一次的备份清理任务。
-// 扫描 backupDir 中老版本更新留下的 harness-/server-/market- 备份包，超过 30 天的
+// 扫描 backupDir 中老版本更新留下的 opencode-/server-/market- 备份包，超过 30 天的
 // 自动删除；opencode-data-<版本>-<时间戳>.tar.gz 不在自动清理范围内。
 func (m *UpdateManager) startDailyCleanup() {
 	go func() {
@@ -1875,7 +1873,7 @@ func (m *UpdateManager) startDailyCleanup() {
 	}()
 }
 
-// runBackupCleanup 扫描 backupDir，删除超过 30 天的 harness/server/market 备份文件。
+// runBackupCleanup 扫描 backupDir，删除超过 30 天的 opencode/server/market 备份文件。
 //
 // 控制台不再产生这些更新包备份（自我更新与发布资产下载已整体移除），这里只为
 // 「老版本安装留下的包」兜底，避免它们永久占着磁盘。
@@ -1889,10 +1887,10 @@ func (m *UpdateManager) runBackupCleanup() {
 	removed := 0
 	for _, e := range entries {
 		name := e.Name()
-		// 自动清理 harness / server / 市场三种**老版本残留**的备份包；用户主动的
+		// 自动清理 opencode / server / 市场三种**老版本残留**的备份包；用户主动的
 		// opencode 数据备份（opencode-data-*）不在自动清理范围内 —— 那是用户自己要留的数据，
 		// 由用户在目录页里手动删。
-		if !isBackupFile(name, "harness-") && !isBackupFile(name, "server-") &&
+		if !isBackupFile(name, "opencode-") && !isBackupFile(name, "server-") &&
 			!isBackupFile(name, marketBackupPrefix) {
 			continue
 		}

@@ -9,7 +9,7 @@
 
 let sessionCwdOf: (sessionId: string) => string = () => '';
 
-/** Install the resolver backed by dsh's `sessions` service. */
+/** Install the resolver backed by opencode's `sessions` service. */
 export function setSessionCwdResolver(resolve: (sessionId: string) => string): void {
   sessionCwdOf = resolve;
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { api, type DshDataBackup } from '@/serverapi'
+import { api, type OpencodeDataBackup } from '@/serverapi'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 import { useToastStore } from '@/stores/toast'
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock'
@@ -8,7 +8,7 @@ import { useDialogA11y } from '@/composables/useDialogA11y'
 import DialogCloseButton from '@/components/DialogCloseButton.vue'
 import { formatBytes, formatDateTime } from '@/utils/format'
 
-// 恢复 dsh 数据备份：选择 → 二次确认 → 轮询恢复状态 → 成功后整页刷新。
+// 恢复 opencode 数据备份：选择 → 二次确认 → 轮询恢复状态 → 成功后整页刷新。
 // 三个弹窗（选择 / 确认 / 删除确认）放在同一个组件里，叠加时的焦点与滚动锁
 // 由 useDialogA11y / useBodyScrollLock 的引用计数统一处理。
 const props = defineProps<{ visible: boolean }>()
@@ -19,7 +19,7 @@ const toast = useToastStore()
 
 const restoreBusy = ref(false)
 const restoreError = ref('')
-const dshBackups = ref<DshDataBackup[]>([])
+const opencodeBackups = ref<OpencodeDataBackup[]>([])
 const selectedRestore = ref<string | null>(null)
 const confirmRestoreVisible = ref(false)
 const restoreDeleteName = ref<string | null>(null)
@@ -46,11 +46,11 @@ useDialogA11y(() => restoreDeleteName.value !== null, deleteBackupPanel, {
   onClose: () => (restoreDeleteName.value = null)
 })
 
-// 拉取 dsh 数据备份列表
-async function fetchDshBackups() {
+// 拉取 opencode 数据备份列表
+async function fetchOpencodeBackups() {
   try {
-    const res = await api.listDshDataBackups()
-    dshBackups.value = res.backups || []
+    const res = await api.listOpencodeDataBackups()
+    opencodeBackups.value = res.backups || []
   } catch {
     /* 列表拉取失败保持空列表；用户可关闭重开重试 */
   }
@@ -65,7 +65,7 @@ watch(
     selectedRestore.value = null
     confirmRestoreVisible.value = false
     restoreDeleteName.value = null
-    void fetchDshBackups()
+    void fetchOpencodeBackups()
   },
   { immediate: true }
 )
@@ -88,12 +88,12 @@ async function doRestore() {
   restoreBusy.value = true
   restoreError.value = ''
   try {
-    await api.dshDataRestore(name)
+    await api.opencodeDataRestore(name)
     // 轮询恢复状态直到完成
     if (restorePollTimer) clearInterval(restorePollTimer)
     restorePollTimer = setInterval(async () => {
       try {
-        const res = await api.dshDataRestoreStatus()
+        const res = await api.opencodeDataRestoreStatus()
         const st = res.status
         if (st.done) {
           clearInterval(restorePollTimer!)
@@ -102,7 +102,7 @@ async function doRestore() {
           if (st.ok) {
             toast.show(t('restore_success'), 'success')
             emit('update:visible', false)
-            // 恢复数据后刷新页面（dsh 已重启，加载新配置）
+            // 恢复数据后刷新页面（opencode 已重启，加载新配置）
             setTimeout(() => window.location.reload(), 1000)
           } else {
             restoreError.value = uiText(st.error, st.errorRef, t('restore_failed'))
@@ -126,10 +126,10 @@ async function doRestoreDelete() {
   const name = restoreDeleteName.value
   if (!name) return
   try {
-    await api.deleteDshDataBackup(name)
+    await api.deleteOpencodeDataBackup(name)
     toast.show(t('restore_deleted'), 'success')
     restoreDeleteName.value = null
-    void fetchDshBackups()
+    void fetchOpencodeBackups()
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   }
@@ -173,19 +173,19 @@ onBeforeUnmount(() => {
           <template v-else>
             <div v-if="restoreError" class="mb-3 rounded-lg bg-danger/10 dark:bg-[#EF4444]/10 border border-danger/30 dark:border-[#EF4444]/30 px-3 py-2 text-xs text-danger-ink break-words">{{ restoreError }}</div>
 
-            <div v-if="dshBackups.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
+            <div v-if="opencodeBackups.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
               {{ t('restore_empty') }}
             </div>
 
             <div v-else class="border border-[#E8E8EC] dark:border-[#2A2A32] rounded-lg divide-y divide-[#E8E8EC] dark:divide-[#2A2A32] max-h-64 overflow-auto">
               <label
-                v-for="b in dshBackups"
+                v-for="b in opencodeBackups"
                 :key="b.name"
                 class="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
               >
                 <input
                   type="radio"
-                  name="dshrestore"
+                  name="opencoderestore"
                   :value="b.name"
                   :checked="selectedRestore === b.name"
                   class="accent-danger flex-shrink-0"

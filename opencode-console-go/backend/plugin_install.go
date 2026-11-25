@@ -72,7 +72,7 @@ type PluginInstallStatus struct {
 // pluginInstallTracker 是「同一时刻只允许一次插件安装」的状态机。
 //
 // 状态放包级变量而不是 AdminMux 字段：控制台进程只有一个，且这样测试里裸构造的
-// &AdminMux{} 也不会漏初始化（与 update.go 的 dshBackup 同一个理由）。
+// &AdminMux{} 也不会漏初始化（与 update.go 的 opencodeBackup 同一个理由）。
 type pluginInstallTracker struct {
 	mu     sync.Mutex
 	st     PluginInstallStatus
@@ -220,9 +220,9 @@ func (m *AdminMux) runPluginInstall(spec, specName string) {
 	if err != nil {
 		// 没选中 opencode 版本时命令根本起不来，与「pnpm 装失败」不是一回事：给出可操作的提示
 		// （概览页下载版本 + 切换），别让用户对着 "(no output)" 猜。
-		if errors.Is(err, errNoDshVersion) {
+		if errors.Is(err, errNoOpencodeVersion) {
 			logWarn("[plugin] install %s refused: no opencode version selected", spec)
-			pluginInstall.fail(uiErr("err_no_dsh_version",
+			pluginInstall.fail(uiErr("err_no_opencode_version",
 				"未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」"))
 			return
 		}

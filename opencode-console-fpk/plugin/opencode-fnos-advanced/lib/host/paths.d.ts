@@ -1,5 +1,5 @@
-/** Resolved dsh home directory. */
-export declare function dshHome(): string;
+/** Resolved opencode home directory. */
+export declare function opencodeHome(): string;
 /** Whether `child` is `parent` or below it (no `..`-free prefix confusion). */
 export declare function isInsidePath(child: string, parent: string): boolean;
 /** Any `.hidden` segment (`.` / `..` excluded) makes a path unreadable here. */

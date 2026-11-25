@@ -1,7 +1,7 @@
 /**
- * The "fnOS actions" entry rendered through dsh's official slots.
+ * The "fnOS actions" entry rendered through opencode's official slots.
  *
- * dsh's delivery cards, change-review tab and document preview expose slots for
+ * opencode's delivery cards, change-review tab and document preview expose slots for
  * per-file actions, so this half does not need to watch the DOM for those
  * surfaces. The slot contract only fixes placement, however: the delivery and
  * review slots hand entries opaque event coordinates (`actionUrl`) rather than a
@@ -21,7 +21,7 @@ import { sessionCwd, setSessionCwdResolver } from './session-cwd.ts';
 import type { ClientContext } from './context.ts';
 
 /** Slot id used for every entry this plugin registers. */
-const SLOT_ID = 'dsh-fnos-advanced';
+const SLOT_ID = 'opencode-fnos-advanced';
 
 /** Slot names whose entries open the shared path menu. */
 const SLOT_NAMES = [
@@ -100,7 +100,7 @@ export function FnosPathAction(props: SlotActionProps): React.ReactElement {
     <button
       ref={anchorRef}
       type="button"
-      className="dsh-fnos-slot-action"
+      className="opencode-fnos-slot-action"
       {...{ [SLOT_ACTION_ATTR]: '1' }}
       title={label}
       aria-label={label}
@@ -112,8 +112,8 @@ export function FnosPathAction(props: SlotActionProps): React.ReactElement {
 }
 
 /**
- * Register the entry on every file-action slot dsh provides. Slots that this
- * dsh version does not declare simply never fire, so the older surfaces keep
+ * Register the entry on every file-action slot opencode provides. Slots that this
+ * opencode version does not declare simply never fire, so the older surfaces keep
  * working unchanged.
  */
 export function registerPathActionSlots(ctx: ClientContext): void {
@@ -130,7 +130,7 @@ export function registerPathActionSlots(ctx: ClientContext): void {
       }
     };
 
-    if (typeof scope.effect === 'function') scope.effect(install, 'dsh-fnos-advanced: file actions');
+    if (typeof scope.effect === 'function') scope.effect(install, 'opencode-fnos-advanced: file actions');
     else install();
   });
 }

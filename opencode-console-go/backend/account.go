@@ -55,12 +55,12 @@ import (
 // 用变量而不是常量：单测把它指向假平台（见 account_test.go）。
 var accountPlatformOrigin = "https://platform.deepseek.com"
 
-// accountDshStateFn 是「读一次 opencode 账号状态」的出口（状态快照用，不轮询）；单测换成假实现。
-var accountDshStateFn = func(m *AdminMux) (string, error) { return m.accountDshState() }
+// accountOpencodeStateFn 是「读一次 opencode 账号状态」的出口（状态快照用，不轮询）；单测换成假实现。
+var accountOpencodeStateFn = func(m *AdminMux) (string, error) { return m.accountOpencodeState() }
 
 // accountVerifyStoreFn 是「写完凭据后向 opencode 核验」的出口：默认问 opencode 自己
-// （account/getState）；单测替换成假实现（与 npmInstallFn / dshStopFn 同一套路）。
-var accountVerifyStoreFn = func(m *AdminMux) (string, error) { return m.accountDshState() }
+// （account/getState）；单测替换成假实现（与 npmInstallFn / opencodeStopFn 同一套路）。
+var accountVerifyStoreFn = func(m *AdminMux) (string, error) { return m.accountOpencodeState() }
 
 const (
 	// accountCallbackPath 是控制台自留的回调路径。**必须是 /oauth/callback**：平台只在
@@ -134,7 +134,7 @@ type accountMessage struct {
 type accountStatus struct {
 	Available bool            `json:"available"`
 	SignedIn  bool            `json:"signedIn"`
-	DshStatus string          `json:"dshStatus,omitempty"`
+	OpencodeStatus string          `json:"opencodeStatus,omitempty"`
 	Contact   string          `json:"contact,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	AvatarURL string          `json:"avatarUrl,omitempty"`
@@ -225,7 +225,7 @@ func accountPlatformPost(path string, payload interface{}, clientMeta accountCli
 	req.Header.Set("origin", accountPlatformOrigin)
 	req.Header.Set("referer", accountPlatformOrigin+"/opencode/authorize")
 	req.Header.Set("accept", "*/*")
-	req.Header.Set("user-agent", "Mozilla/5.0 (compatible; harness-console)")
+	req.Header.Set("user-agent", "Mozilla/5.0 (compatible; opencode-console)")
 
 	resp, err := accountHTTPClient().Do(req)
 	if err != nil {
@@ -383,7 +383,7 @@ func (m *AdminMux) accountCancelLogin() *accountLoginState {
 	}
 	accountAttempts.Unlock()
 	if att != nil && att.authorizeID != "" {
-		go accountCancelRequest(att.authorizeID, att.verifier, accountClientMeta{Version: harnessVersion})
+		go accountCancelRequest(att.authorizeID, att.verifier, accountClientMeta{Version: opencodeVersion})
 	}
 	return m.accountLoginStateSnapshot()
 }
@@ -562,7 +562,7 @@ func parseAccountCallback(raw string) (code, state string) {
 func (m *AdminMux) handleAccountCallback(w http.ResponseWriter, r *http.Request) {
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
-	meta := accountClientMeta{Version: harnessVersion, WireLocale: "zh_CN"}
+	meta := accountClientMeta{Version: opencodeVersion, WireLocale: "zh_CN"}
 	_, err := m.accountLoginComplete("", code, state, meta)
 	st := m.accountLoginStateSnapshot()
 	serveAccountCallbackPage(w, err == nil, st)
@@ -677,24 +677,24 @@ func accountRandomB64(n int) (string, error) {
 // accountCredentialsPath 返回 opencode 的凭据文件（`$DSH_HOME/.credentials.yaml`）。
 //
 // 必须按 opencode 真正读的那个位置写：它认 `$DSH_HOME`，只在没设时才退回 `~/.opencode`
-// （见 @opencode/cli-home-paths 的 resolveDshHome），而平台启动脚本会注入 DSH_HOME。
+// （见 @opencode/cli-home-paths 的 resolveOpencodeHome），而平台启动脚本会注入 DSH_HOME。
 // 位置对不上时，登录会在「写完核验」那一步被拦下并回滚（不会静默），但排查起来很难 ——
-// 所以位置解析只此一处，见 dshHomeDir。
+// 所以位置解析只此一处，见 opencodeHomeDir。
 func (m *AdminMux) accountCredentialsPath() (string, error) {
-	dir := dshHomeDir(m.renv)
+	dir := opencodeHomeDir(m.renv)
 	if dir == "" {
 		return "", fmt.Errorf("opencode home is unknown")
 	}
 	return filepath.Join(dir, ".credentials.yaml"), nil
 }
 
-// dshHomeDir 返回 opencode 的数据根：RuntimeEnv.DshHome（= $DSH_HOME，默认 <HOME>/.opencode），
+// opencodeHomeDir 返回 opencode 的数据根：RuntimeEnv.OpencodeHome（= $DSH_HOME，默认 <HOME>/.opencode），
 // 拿不到时回退 <HOME>/.opencode，都没有则返回空串（调用方据此报错，**不要**拼出相对路径）。
-func dshHomeDir(renv *RuntimeEnv) string {
+func opencodeHomeDir(renv *RuntimeEnv) string {
 	if renv == nil {
 		return ""
 	}
-	if d := strings.TrimSpace(renv.DshHome); d != "" {
+	if d := strings.TrimSpace(renv.OpencodeHome); d != "" {
 		return d
 	}
 	if h := strings.TrimSpace(renv.Home); h != "" {
@@ -895,7 +895,7 @@ func accountWriteFileText(path, text string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".harness-*")
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".opencode-*")
 	if err != nil {
 		return err
 	}
@@ -946,11 +946,11 @@ func accountOSVersion() string {
 
 // --- 与 opencode 的 RPC 桥 ---
 
-// accountWaitDshState 在核验窗口内轮询 opencode，直到它给出的状态满足 want。
+// accountWaitOpencodeState 在核验窗口内轮询 opencode，直到它给出的状态满足 want。
 //
 // 返回 (最后读到的状态, 是否拿到过明确答案)。opencode 全程问不到（未就绪）时 ok=false ——
 // 调用方按「无法核验」处理（凭据本身已经落盘/删掉了，不该因为问不到就报失败）。
-func (m *AdminMux) accountWaitDshState(want func(string) bool) (string, bool) {
+func (m *AdminMux) accountWaitOpencodeState(want func(string) bool) (string, bool) {
 	deadline := time.Now().Add(accountVerifyPollTimeout)
 	status := ""
 	for {
@@ -980,7 +980,7 @@ func (m *AdminMux) accountWaitDshState(want func(string) bool) (string, bool) {
 // 返回 (state, 是否拿到明确答案)：opencode 全程问不到（未就绪）时 ok=false，调用方按
 // 「无法核验」处理（不回滚 —— 凭据已经写好了）。
 func (m *AdminMux) accountVerifyStored() (string, bool) {
-	return m.accountWaitDshState(func(s string) bool { return s != "signed-out" })
+	return m.accountWaitOpencodeState(func(s string) bool { return s != "signed-out" })
 }
 
 // accountWaitSignedOut 轮询 opencode 直到它确认「没有凭据了」。
@@ -989,23 +989,23 @@ func (m *AdminMux) accountVerifyStored() (string, bool) {
 // 之后它要过一拍才更新内存里的文档 —— 立刻把状态回给前端，界面会继续显示「已登录」，
 // 用户只能手动刷新（这正是踩过的坑）。
 func (m *AdminMux) accountWaitSignedOut() (string, bool) {
-	return m.accountWaitDshState(func(s string) bool { return s == "signed-out" })
+	return m.accountWaitOpencodeState(func(s string) bool { return s == "signed-out" })
 }
 
-// accountDshState 问 opencode「认不认这笔凭据」（account/getState → signed-out | credential-stored）。
+// accountOpencodeState 问 opencode「认不认这笔凭据」（account/getState → signed-out | credential-stored）。
 // opencode 未就绪（端口/凭据缺失）时返回错误，调用方按「无法核验」处理。
-func (m *AdminMux) accountDshState() (string, error) {
+func (m *AdminMux) accountOpencodeState() (string, error) {
 	var out struct {
 		Status string `json:"status"`
 	}
-	if err := m.accountDshRPC("account/getState", map[string]interface{}{}, &out); err != nil {
+	if err := m.accountOpencodeRPC("account/getState", map[string]interface{}{}, &out); err != nil {
 		return "", err
 	}
 	return out.Status, nil
 }
 
-// accountDshRPC 以控制台身份调 opencode 的 RPC（带 opencode 会话 Cookie，走它自己的端口）。
-func (m *AdminMux) accountDshRPC(method string, args map[string]interface{}, out interface{}) error {
+// accountOpencodeRPC 以控制台身份调 opencode 的 RPC（带 opencode 会话 Cookie，走它自己的端口）。
+func (m *AdminMux) accountOpencodeRPC(method string, args map[string]interface{}, out interface{}) error {
 	if m.opencode == nil {
 		return fmt.Errorf("opencode manager unavailable")
 	}
@@ -1023,7 +1023,7 @@ func (m *AdminMux) accountDshRPC(method string, args map[string]interface{}, out
 		return err
 	}
 	req, err := http.NewRequest(http.MethodPost,
-		fmt.Sprintf("http://127.0.0.1:%d/api/%s", GetConfig().DshPort, method), bytes.NewReader(body))
+		fmt.Sprintf("http://127.0.0.1:%d/api/%s", GetConfig().OpencodePort, method), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -1068,7 +1068,7 @@ func (m *AdminMux) accountDshRPC(method string, args map[string]interface{}, out
 // accountClientMetaFromRequest 取前端送来的「发起方身份」；缺失时给合理缺省
 // （版本用控制台版本、时区用进程所在时区）。
 func accountClientMetaFromRequest(version, locale string, tzOffset *int) accountClientMeta {
-	meta := accountClientMeta{Version: firstNonEmpty(version, harnessVersion), WireLocale: accountWireLocale(locale)}
+	meta := accountClientMeta{Version: firstNonEmpty(version, opencodeVersion), WireLocale: accountWireLocale(locale)}
 	if tzOffset != nil {
 		meta.TimezoneOffsetSeconds = *tzOffset
 	} else {
@@ -1099,15 +1099,15 @@ func (m *AdminMux) accountStatusSnapshot() accountStatus {
 		logWarn("[account] account vault unreadable: %v", vaultErr)
 	}
 
-	state, err := accountDshStateFn(m)
+	state, err := accountOpencodeStateFn(m)
 	if err != nil {
 		st.Available = false
-		setMsgFields(&st.Message, &st.MessageRef, "err_account_dsh_unavailable", "opencode 服务尚未就绪或已停止，无法查询账号状态")
+		setMsgFields(&st.Message, &st.MessageRef, "err_account_opencode_unavailable", "opencode 服务尚未就绪或已停止，无法查询账号状态")
 		st.Accounts = accountVaultViews(vault, "")
 		return st
 	}
 	st.Available = true
-	st.DshStatus = state
+	st.OpencodeStatus = state
 	st.SignedIn = state == "credential-stored"
 	if !st.SignedIn {
 		st.Accounts = accountVaultViews(vault, "")
@@ -1116,7 +1116,7 @@ func (m *AdminMux) accountStatusSnapshot() accountStatus {
 
 	_, offset := time.Now().Zone()
 	client := map[string]interface{}{
-		"version": harnessVersion, "locale": "zh-CN", "timezoneOffsetSeconds": offset,
+		"version": opencodeVersion, "locale": "zh-CN", "timezoneOffsetSeconds": offset,
 	}
 	var prof struct {
 		Status string `json:"status"`
@@ -1127,7 +1127,7 @@ func (m *AdminMux) accountStatusSnapshot() accountStatus {
 			AvatarURL string `json:"avatarUrl"`
 		} `json:"value"`
 	}
-	if err := m.accountDshRPC("account/getProfile", map[string]interface{}{"client": client}, &prof); err == nil && prof.Value != nil {
+	if err := m.accountOpencodeRPC("account/getProfile", map[string]interface{}{"client": client}, &prof); err == nil && prof.Value != nil {
 		st.Name, st.Contact, st.AvatarURL = prof.Value.Name, prof.Value.Contact, prof.Value.AvatarURL
 	}
 	var bal struct {
@@ -1135,7 +1135,7 @@ func (m *AdminMux) accountStatusSnapshot() accountStatus {
 		Value  []accountWallet `json:"value"`
 		Bonus  []accountWallet `json:"bonusWallets"`
 	}
-	if err := m.accountDshRPC("account/getBalance", map[string]interface{}{"client": client}, &bal); err == nil {
+	if err := m.accountOpencodeRPC("account/getBalance", map[string]interface{}{"client": client}, &bal); err == nil {
 		st.Balance, st.Bonus = bal.Value, bal.Bonus
 	}
 
@@ -1415,7 +1415,7 @@ func accountPlatformLogout(token string) error {
 	}
 	req.Header.Set("x-opencode-auth-token", token)
 	req.Header.Set("origin", accountPlatformOrigin)
-	req.Header.Set("user-agent", "Mozilla/5.0 (compatible; harness-console)")
+	req.Header.Set("user-agent", "Mozilla/5.0 (compatible; opencode-console)")
 	resp, err := accountHTTPClient().Do(req)
 	if err != nil {
 		return err

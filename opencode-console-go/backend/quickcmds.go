@@ -115,7 +115,7 @@ const maxQuickCmdIDLen = 64
 
 // validQuickCmdID 校验指令 id：只允许 [0-9a-zA-Z_-]，长度 1..maxQuickCmdIDLen。
 //
-// 为什么要卡字符集：id 是密文 AAD 的一部分，而 AAD 是 `harness:v1:quickcmd:<id>:<scope>`
+// 为什么要卡字符集：id 是密文 AAD 的一部分，而 AAD 是 `opencode:v1:quickcmd:<id>:<scope>`
 // 这种**只靠冒号分隔**的拼接，没有长度前缀。含冒号的 id 会让 (id="x", scope="a:b") 与
 // (id="x:a", scope="b") 拼出同一个 AAD；含空格/换行的 id 还会把日志与界面排版弄乱。
 // 接口那侧会把非法 id 换成新的（见 sanitizeQuickCmds），迁移那侧同样处理（见 reassignQuickCmdID）。
@@ -405,7 +405,7 @@ func migrateQuickCmds(crypt *cryptor, f *quickCmdsFile) (bool, error) {
 // reassignQuickCmdID 在指令 id 非法（validQuickCmdID）或在本表里已经出现过时，给它换一个
 // 全新且本表未用过的 id，返回是否改动了 id。
 //
-// 为什么必须重发：AAD 是 `harness:v1:quickcmd:<指令 id>:<作用域>`，id 与作用域之间那个冒号
+// 为什么必须重发：AAD 是 `opencode:v1:quickcmd:<指令 id>:<作用域>`，id 与作用域之间那个冒号
 // 没有长度前缀，所以含冒号的 id 会让 (id="x", scope="a:b") 与 (id="x:a", scope="b") 拼出**同一个**
 // AAD；而同一张表里两条指令 id 相同时，两条密文互换位置后照样解得开——界面上就是「按钮上写着
 // 乙的名字，点下去跑的是甲的命令」。这两种文件只有手工编辑数据目录才造得出来（接口那侧

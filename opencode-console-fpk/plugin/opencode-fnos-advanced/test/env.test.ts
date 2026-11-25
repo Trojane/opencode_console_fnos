@@ -4,7 +4,7 @@ import {
   FNOS_APP_NATIVE_DIRECTORY_FIX,
   fnosAppNeedsWebDirectoryAuth,
   fnosAppVersion,
-  isConsoleEmbeddedDsh,
+  isConsoleEmbeddedOpencode,
   isConsoleEmbeddedPath,
   isFnosApp,
   isFnosAppAtLeast,
@@ -61,51 +61,51 @@ test('keeps the web directory workaround only for app builds before 1.38.0', () 
   assert.equal(fnosAppNeedsWebDirectoryAuth('Mozilla/5.0 FNAppType/iOS'), true);
 });
 
-test('recognizes the console-embedded dsh by its parent page, not by the mount path', () => {
+test('recognizes the console-embedded opencode by its parent page, not by the mount path', () => {
   // 控制台 iframe：父页面就是同一 base 下的控制台 SPA。
-  assert.equal(isConsoleEmbeddedPath('/app/Harness/dsh/', '/app/Harness/'), true);
-  assert.equal(isConsoleEmbeddedPath('/app/Harness/dsh/session/1', '/app/Harness/'), true);
-  assert.equal(isConsoleEmbeddedPath('/app/Harness/dsh', '/app/Harness'), true);
+  assert.equal(isConsoleEmbeddedPath('/app/Opencode/opencode/', '/app/Opencode/'), true);
+  assert.equal(isConsoleEmbeddedPath('/app/Opencode/opencode/session/1', '/app/Opencode/'), true);
+  assert.equal(isConsoleEmbeddedPath('/app/Opencode/opencode', '/app/Opencode'), true);
   // 父页面是 fnOS 外壳（图标入口）：不是内嵌，保留原生桥接。
-  assert.equal(isConsoleEmbeddedPath('/app/Harness/dsh/', '/'), false);
-  assert.equal(isConsoleEmbeddedPath('/app/Harness/dsh/', '/index'), false);
+  assert.equal(isConsoleEmbeddedPath('/app/Opencode/opencode/', '/'), false);
+  assert.equal(isConsoleEmbeddedPath('/app/Opencode/opencode/', '/index'), false);
   // 父页面跨源读不到：按内嵌处理（宁可按无桥接）。
-  assert.equal(isConsoleEmbeddedPath('/app/Harness/dsh/', null), true);
-  // 不是 <base>/dsh 形态：认不出，按非内嵌处理。
-  assert.equal(isConsoleEmbeddedPath('/app/Harness/', '/app/Harness/'), false);
+  assert.equal(isConsoleEmbeddedPath('/app/Opencode/opencode/', null), true);
+  // 不是 <base>/opencode 形态：认不出，按非内嵌处理。
+  assert.equal(isConsoleEmbeddedPath('/app/Opencode/', '/app/Opencode/'), false);
   assert.equal(isConsoleEmbeddedPath('/', '/'), false);
 });
 
-test('recognizes the console-embedded dsh when the console is mounted at the site root', () => {
-  // AdminBaseURL 为空时 dsh 就挂在 /dsh/：base 是合法的空串，不能和「认不出」混为一谈。
-  assert.equal(isConsoleEmbeddedPath('/dsh/', '/'), true);
-  assert.equal(isConsoleEmbeddedPath('/dsh/session/1', '/index.html'), true);
-  assert.equal(isConsoleEmbeddedPath('/dsh/', '/?view=overview'), true);
-  assert.equal(isConsoleEmbeddedPath('/dsh/', null), true);
-  // 路径里没有 /dsh 段时仍然认不出。
+test('recognizes the console-embedded opencode when the console is mounted at the site root', () => {
+  // AdminBaseURL 为空时 opencode 就挂在 /opencode/：base 是合法的空串，不能和「认不出」混为一谈。
+  assert.equal(isConsoleEmbeddedPath('/opencode/', '/'), true);
+  assert.equal(isConsoleEmbeddedPath('/opencode/session/1', '/index.html'), true);
+  assert.equal(isConsoleEmbeddedPath('/opencode/', '/?view=overview'), true);
+  assert.equal(isConsoleEmbeddedPath('/opencode/', null), true);
+  // 路径里没有 /opencode 段时仍然认不出。
   assert.equal(isConsoleEmbeddedPath('/api/x', '/'), false);
 });
 
-test('isConsoleEmbeddedDsh reads the parent window path at runtime', () => {
+test('isConsoleEmbeddedOpencode reads the parent window path at runtime', () => {
   const g = globalThis as { window?: unknown };
   const prev = g.window;
   try {
-    const embedded: any = { location: { pathname: '/app/Harness/dsh/' } };
-    embedded.parent = { location: { pathname: '/app/Harness/' } };
+    const embedded: any = { location: { pathname: '/app/Opencode/opencode/' } };
+    embedded.parent = { location: { pathname: '/app/Opencode/' } };
     g.window = embedded;
-    assert.equal(isConsoleEmbeddedDsh(), true);
+    assert.equal(isConsoleEmbeddedOpencode(), true);
 
     // 顶层窗口（App 图标入口直接加载 / 浏览器新标签页）不是内嵌。
-    const top: any = { location: { pathname: '/app/Harness/dsh/' } };
+    const top: any = { location: { pathname: '/app/Opencode/opencode/' } };
     top.parent = top;
     g.window = top;
-    assert.equal(isConsoleEmbeddedDsh(), false);
+    assert.equal(isConsoleEmbeddedOpencode(), false);
 
     // 父页面跨源、读不到 location：按内嵌处理（宁可按无宿主桥接）。
-    const cross: any = { location: { pathname: '/app/Harness/dsh/' } };
+    const cross: any = { location: { pathname: '/app/Opencode/opencode/' } };
     cross.parent = { get location(): any { throw new Error('cross-origin'); } };
     g.window = cross;
-    assert.equal(isConsoleEmbeddedDsh(), true);
+    assert.equal(isConsoleEmbeddedOpencode(), true);
   } finally {
     g.window = prev;
   }

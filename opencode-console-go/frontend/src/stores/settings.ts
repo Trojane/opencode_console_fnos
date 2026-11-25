@@ -1,18 +1,18 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { api, type AppConfig, type DshStatus, type RuntimeInfo } from '@/serverapi'
+import { api, type AppConfig, type OpencodeStatus, type RuntimeInfo } from '@/serverapi'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 
 // 手动设置的 node 堆内存上限阈值（MB）。MEM_LIMIT_MIN_MB 与后端 config.go 的
-// minDshMemLimitMB 保持一致（低于它后端也拒绝保存）；MEM_LIMIT_WARN_MB 只用于前端
+// minOpencodeMemLimitMB 保持一致（低于它后端也拒绝保存）；MEM_LIMIT_WARN_MB 只用于前端
 // 黄字提醒，不进后端校验。
 export const MEM_LIMIT_MIN_MB = 500
 export const MEM_LIMIT_WARN_MB = 800
 
 export const useSettingsStore = defineStore('settings', () => {
   const config = ref<AppConfig>({
-    dshPort: 13080,
+    opencodePort: 13080,
     proxyPort: 3079,
     proxyEnabled: false,
     proxyAddr: 'http://127.0.0.1:7890',
@@ -23,12 +23,12 @@ export const useSettingsStore = defineStore('settings', () => {
     authTTLHours: 4,
     // 0 = 未设置：真实值由后端按当前 node 自身的堆上限补齐（runtime.nodeHeapLimitMB），
     // 这里不再预置一个写死的 2048。load() 后即被后端下发的配置覆盖。
-    dshMemLimit: 0,
-    dshMemAuto: true,
-    dshEnvEnabled: false
+    opencodeMemLimit: 0,
+    opencodeMemAuto: true,
+    opencodeEnvEnabled: false
   })
   const runtime = ref<RuntimeInfo | null>(null)
-  const status = ref<DshStatus | null>(null)
+  const status = ref<OpencodeStatus | null>(null)
   const locked = ref(false)
   const loading = ref(false)
 
@@ -38,18 +38,18 @@ export const useSettingsStore = defineStore('settings', () => {
   // 只有与「已保存生效的值」比较才能判出本次保存是否真的改了代理设置。
   const appliedProxy = ref<{ enabled: boolean; addr: string } | null>(null)
   // 「上次保存生效」的自定义环境变量开关快照（同上：只有与已保存值比较才判得出变化）
-  const appliedDshEnvEnabled = ref<boolean | null>(null)
+  const appliedOpencodeEnvEnabled = ref<boolean | null>(null)
 
   function markApplied(cfg: AppConfig) {
     appliedProxy.value = { enabled: cfg.proxyEnabled, addr: cfg.proxyAddr }
-    appliedDshEnvEnabled.value = cfg.dshEnvEnabled
+    appliedOpencodeEnvEnabled.value = cfg.opencodeEnvEnabled
   }
 
   // 弹窗保存过变量表（变量表不在整份 config 里，单独落盘）。设置页保存时据此补一条
-  // 「环境变量已变更 → 重启 dsh」的提示。只在保存成功后清掉。
-  const dshEnvDirty = ref(false)
-  function markDshEnvDirty() {
-    dshEnvDirty.value = true
+  // 「环境变量已变更 → 重启 opencode」的提示。只在保存成功后清掉。
+  const opencodeEnvDirty = ref(false)
+  function markOpencodeEnvDirty() {
+    opencodeEnvDirty.value = true
   }
 
   // savedSeq 每次**成功**保存后自增（含设置页那些「即时保存」的开关 —— 它们提交的同样是
@@ -65,10 +65,10 @@ export const useSettingsStore = defineStore('settings', () => {
   //               后端 handleSaveSettings 有同阈值校验兜底）；
   //   'warn'   —— 低于 MEM_LIMIT_WARN_MB：黄字提示，**不**阻止保存；
   //   null     —— 正常值，或「自动设置」打开（此时输入框禁用，上限由系统 node 决定）。
-  // 0/空值不算「低」：后端会按当前 node 自身的堆上限补齐（见 defaultDshMemLimit）。
+  // 0/空值不算「低」：后端会按当前 node 自身的堆上限补齐（见 defaultOpencodeMemLimit）。
   const memLimitLevel = computed<'danger' | 'warn' | null>(() => {
-    if (config.value.dshMemAuto) return null
-    const v = config.value.dshMemLimit
+    if (config.value.opencodeMemAuto) return null
+    const v = config.value.opencodeMemLimit
     if (v <= 0) return null
     if (v < MEM_LIMIT_MIN_MB) return 'danger'
     if (v < MEM_LIMIT_WARN_MB) return 'warn'
@@ -96,7 +96,7 @@ export const useSettingsStore = defineStore('settings', () => {
     // 堆内存上限过低时整体拒绝保存：配置是整份一起提交的，顺手改别的开关（即时保存）
     // 也会把过低的数值一起写下去。后端 handleSaveSettings 有同阈值校验兜底。
     if (memLimitLevel.value === 'danger') {
-      toast.show(t('settings_dsh_mem_too_low'), 'error')
+      toast.show(t('settings_opencode_mem_too_low'), 'error')
       return false
     }
     loading.value = true
@@ -108,7 +108,7 @@ export const useSettingsStore = defineStore('settings', () => {
       locked.value = p.locked
       // 部分开关（如设置页的即时保存）由调用方自行弹 toast，此处可关闭内置提示
       if (showBuiltInToast) {
-        // 与「上次保存生效」的代理设置比较：dsh 只在启动时读取代理环境变量，
+        // 与「上次保存生效」的代理设置比较：opencode 只在启动时读取代理环境变量，
         // 保存后若代理开关/地址变了，必须提示重启才生效。
         // 还没有基准（load() 从未成功过）时不提示 —— 判不出变化时宁可不说，
         // 也不要凭空弹「代理已变更」。
@@ -118,12 +118,12 @@ export const useSettingsStore = defineStore('settings', () => {
           (prev.enabled !== submitted.proxyEnabled || prev.addr !== submitted.proxyAddr)
         // 自定义环境变量：开关变化一定要重启；变量表变化只在开关打开时才算「会生效」。
         // 开关从没保存过（prevEnv 为 null）时不凭空提示，与代理那一套同一取舍。
-        const prevEnv = appliedDshEnvEnabled.value
-        const envToggleChanged = prevEnv !== null && prevEnv !== submitted.dshEnvEnabled
+        const prevEnv = appliedOpencodeEnvEnabled.value
+        const envToggleChanged = prevEnv !== null && prevEnv !== submitted.opencodeEnvEnabled
         // 两条都改了要合成一句：toast 是单条展示，弹两条会互相顶掉，用户只看到后一条，
         // 会以为另一项已经生效。
         const envRestart =
-          envToggleChanged || (dshEnvDirty.value && submitted.dshEnvEnabled)
+          envToggleChanged || (opencodeEnvDirty.value && submitted.opencodeEnvEnabled)
         const needsRestart = !!status.value?.running
         if (needsRestart && envRestart && proxyChanged) {
           toast.show(t('saved_env_proxy_restart'), 'info', 5000)
@@ -137,7 +137,7 @@ export const useSettingsStore = defineStore('settings', () => {
       }
       // 不论是否由调用方自己弹 toast，这次保存都已经把变量表的开关/内容写下去了；
       // 下一次「保存配置」不该再重复报「环境变量已变更」。
-      dshEnvDirty.value = false
+      opencodeEnvDirty.value = false
       await load()
       savedSeq.value++
       return true
@@ -149,22 +149,22 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  async function startDsh() {
+  async function startOpencode() {
     try {
-      status.value = await api.dshStart()
+      status.value = await api.opencodeStart()
       locked.value = status.value.running
-      toast.show(t('dsh_started'), 'success')
+      toast.show(t('opencode_started'), 'success')
       await load()
     } catch (e) {
       toast.show(uiErrText(e, t('common_op_failed')), 'error')
     }
   }
 
-  async function stopDsh() {
+  async function stopOpencode() {
     try {
-      status.value = await api.dshStop()
+      status.value = await api.opencodeStop()
       locked.value = status.value.running
-      toast.show(t('dsh_stopped'), 'success')
+      toast.show(t('opencode_stopped'), 'success')
       await load()
     } catch (e) {
       toast.show(uiErrText(e, t('common_op_failed')), 'error')
@@ -174,12 +174,12 @@ export const useSettingsStore = defineStore('settings', () => {
   // 返回 true 表示后端确实重启成功。**必须给出成败**：调用方（插件页）只在成功时
   // 收起「重启生效」提示条 —— 早先这里吞掉异常，重启失败时那条提示也照样消失，
   // 用户会以为插件已经生效。
-  async function restartDsh(): Promise<boolean> {
+  async function restartOpencode(): Promise<boolean> {
     try {
       loading.value = true
-      status.value = await api.dshRestart()
+      status.value = await api.opencodeRestart()
       locked.value = status.value.running
-      toast.show(t('dsh_restarted'), 'success')
+      toast.show(t('opencode_restarted'), 'success')
       await load()
       return true
     } catch (e) {
@@ -198,12 +198,12 @@ export const useSettingsStore = defineStore('settings', () => {
     loading,
     memLimitLevel,
     savedSeq,
-    dshEnvDirty,
-    markDshEnvDirty,
+    opencodeEnvDirty,
+    markOpencodeEnvDirty,
     load,
     save,
-    startDsh,
-    stopDsh,
-    restartDsh
+    startOpencode,
+    stopOpencode,
+    restartOpencode
   }
 })

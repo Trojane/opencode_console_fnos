@@ -9,7 +9,7 @@
  *      opener;
  *   2. `localStorage` — survives the severed opener, gone with storage
  *      partitioning in some browsers;
- *   3. `POST auth-result` to the host half — same-origin, so the dsh page can
+ *   3. `POST auth-result` to the host half — same-origin, so the opencode page can
  *      always poll it.
  *
  * The markup is intentionally dependency-free and self-contained: it must load
@@ -59,7 +59,7 @@ export const CALLBACK_HTML = `<!doctype html>
 </head>
 <body>
 <div class="card">
-  <h1 id="title">正在返回 DeepSeek Harness…</h1>
+  <h1 id="title">正在返回 DeepSeek Opencode…</h1>
   <p id="message">授权结果已收到。</p>
   <div class="path" id="path" hidden></div>
   <button type="button" id="close" hidden>关闭窗口</button>
@@ -86,7 +86,7 @@ export const CALLBACK_HTML = `<!doctype html>
     path: paths
   };
   var payload = {
-    type: 'dsh-fnos-advanced:auth',
+    type: 'opencode-fnos-advanced:auth',
     state: result.state,
     result: result,
     search: window.location.search
@@ -95,7 +95,7 @@ export const CALLBACK_HTML = `<!doctype html>
   // The opener may have been severed by a cross-origin redirect (COOP), so the
   // storage copy is the reliable channel; the postMessage is the fast path.
   try {
-    window.localStorage.setItem('dsh-fnos-advanced:auth-result', JSON.stringify({
+    window.localStorage.setItem('opencode-fnos-advanced:auth-result', JSON.stringify({
       state: result.state,
       result: result,
       search: window.location.search,
@@ -110,7 +110,7 @@ export const CALLBACK_HTML = `<!doctype html>
   } catch (_) { /* cross-origin opener */ }
 
   // The fnOS App embeds this page in an iframe instead of a popup; deliver the
-  // result to the dsh page as well. In a popup window.parent === window, so
+  // result to the opencode page as well. In a popup window.parent === window, so
   // this does not double-deliver.
   try {
     if (window.parent && window.parent !== window) {
@@ -118,7 +118,7 @@ export const CALLBACK_HTML = `<!doctype html>
     }
   } catch (_) { /* cross-origin parent */ }
 
-  // Third channel: hand the raw query to the same-origin host route. The dsh
+  // Third channel: hand the raw query to the same-origin host route. The opencode
   // page polls it, so neither COOP nor storage partitioning can lose the
   // result.
   try {
@@ -145,8 +145,8 @@ export const CALLBACK_HTML = `<!doctype html>
   if (ok) {
     title.textContent = zh ? '授权成功' : 'Authorized';
     message.textContent = zh
-      ? '已授权给飞牛应用，正在返回 DeepSeek Harness。'
-      : 'Authorized for the fnOS app. Returning to DeepSeek Harness.';
+      ? '已授权给飞牛应用，正在返回 DeepSeek Opencode。'
+      : 'Authorized for the fnOS app. Returning to DeepSeek Opencode.';
     if (paths.length) {
       path.textContent = paths[0];
       path.hidden = false;
@@ -155,8 +155,8 @@ export const CALLBACK_HTML = `<!doctype html>
     title.textContent = zh ? '未完成授权' : 'Authorization not completed';
     title.classList.add('error');
     message.textContent = result.error || (zh
-      ? '授权已取消，请回到 DeepSeek Harness 重试。'
-      : 'Authorization was cancelled. Return to DeepSeek Harness and retry.');
+      ? '授权已取消，请回到 DeepSeek Opencode 重试。'
+      : 'Authorization was cancelled. Return to DeepSeek Opencode and retry.');
   }
 
   close.hidden = false;

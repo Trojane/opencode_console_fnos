@@ -11,11 +11,11 @@ import (
 
 // --- 统一日志出口 ---
 //
-// 后端所有 harness 自身的日志都经这里输出，约定：
+// 后端所有 opencode 自身的日志都经这里输出，约定：
 //  1. 等级：INFO（白）/ WARN（黄）/ ERROR（红）。日志行固定为
 //     `[OpenCode] 2006/01/02 15:04:05 [LEVEL] message`，控制台日志页按 `[LEVEL]`
 //     着色；终端（stdout 是 TTY）同时用 ANSI 着色，日志文件保持纯文本。
-//  2. opencode 子进程的输出不属于 harness 日志：由 dshLogWriter 原样透传（一个字节都不改），
+//  2. opencode 子进程的输出不属于 opencode 日志：由 opencodeLogWriter 原样透传（一个字节都不改），
 //     仅在终端上固定黄色，控制台日志页同样按「无 [OpenCode] 前缀」识别为黄色。
 //  3. 连续重复的同一行只写一次，重复次数在序列结束时补一条汇总行，避免刷屏
 //     （历史上 opencode PID 轮询曾把同一行写了几千遍）。
@@ -60,7 +60,7 @@ const (
 	repeatMsgMax = 120
 )
 
-// logSink 是全局日志状态。harness 日志与 opencode 透传输出共用一把锁，
+// logSink 是全局日志状态。opencode 日志与 opencode 透传输出共用一把锁，
 // 避免两个来源交叉写坏同一行。
 type logSink struct {
 	mu     sync.Mutex
@@ -68,9 +68,9 @@ type logSink struct {
 	file   io.Writer // 日志文件（未配置时为 nil）
 	color  bool      // stdout 是终端时用 ANSI 着色
 
-	lastKey   string   // 上一条 harness 日志的「等级+正文」
-	lastMsg   string   // 上一条 harness 日志的正文（汇总行回显）
-	lastLevel logLevel // 上一条 harness 日志的等级
+	lastKey   string   // 上一条 opencode 日志的「等级+正文」
+	lastMsg   string   // 上一条 opencode 日志的正文（汇总行回显）
+	lastLevel logLevel // 上一条 opencode 日志的等级
 	repeats   int      // 被抑制的连续重复条数
 }
 
@@ -83,10 +83,10 @@ func stdoutIsTerminal() bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-// logFunc 是带等级的日志出口签名：DshManager 用它注入静默实现，便于测试。
+// logFunc 是带等级的日志出口签名：OpencodeManager 用它注入静默实现，便于测试。
 type logFunc func(logLevel, string, ...interface{})
 
-// logAt 写入一条 harness 日志。语义与 log.Printf 一致：消息里的字面量百分号
+// logAt 写入一条 opencode 日志。语义与 log.Printf 一致：消息里的字面量百分号
 // 需写成 %%（这样 go vet 的 printf 检查能挡住漏参的调用）。
 func logAt(level logLevel, format string, args ...interface{}) {
 	logs.write(level, fmt.Sprintf(format, args...))
@@ -153,11 +153,11 @@ func flushLog() {
 	}
 }
 
-// dshLogWriter 是 opencode 子进程 stdout/stderr 的落点：内容原样透传（格式不变、
+// opencodeLogWriter 是 opencode 子进程 stdout/stderr 的落点：内容原样透传（格式不变、
 // 不加前缀、不做重复抑制），仅在终端上加一层固定黄色。
-type dshLogWriter struct{}
+type opencodeLogWriter struct{}
 
-func (dshLogWriter) Write(p []byte) (int, error) {
+func (opencodeLogWriter) Write(p []byte) (int, error) {
 	s := logs
 	s.mu.Lock()
 	defer s.mu.Unlock()

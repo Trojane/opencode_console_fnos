@@ -15,7 +15,7 @@ test('the source tree is TypeScript only', async () => {
 
 test('the published host artifact is the compiled TypeScript entry', async () => {
   const host = await readFile(path.join(root, 'lib/index.js'), 'utf8');
-  assert.match(host, /export const name = 'dsh-fnos-advanced'/);
+  assert.match(host, /export const name = 'opencode-fnos-advanced'/);
   assert.match(host, /export function apply\(/);
   // Compiled ESM: relative imports must point at emitted .js files.
   assert.doesNotMatch(host, /from '\.\/host\/[a-z-]+\.ts'/);
@@ -34,10 +34,10 @@ test('declarations import emitted .js paths', async () => {
   }
 });
 
-test('the client bundle stays in the dsh loader contract', async () => {
+test('the client bundle stays in the opencode loader contract', async () => {
   const bundle = await readFile(path.join(root, 'lib/client.js'), 'utf8');
   assert.match(bundle, /window\.__ModuleLoader__\.load\(/);
-  assert.match(bundle, /id: "dsh-fnos-advanced"/);
+  assert.match(bundle, /id: "opencode-fnos-advanced"/);
   assert.match(bundle, /require\("react"\)/);
   // The SDK is bundled; nothing else may be requested from the runtime.
   assert.doesNotMatch(bundle, /require\(["']@trimjs\/web-app["']\)/);
@@ -52,19 +52,19 @@ test('the client bundle stays in the dsh loader contract', async () => {
   assert.match(bundle, /__DSH_HOST_PATHS__/);
   assert.match(bundle, /data-conversation-region/);
   assert.match(bundle, /data-trigger-menu/);
-  assert.match(bundle, /data-dsh-fnos-pick-file/);
-  assert.match(bundle, /data-dsh-fnos-ref-pick/);
-  assert.match(bundle, /dsh-slash-option-reference-/);
-  assert.match(bundle, /dsh-fnos-recent/);
+  assert.match(bundle, /data-opencode-fnos-pick-file/);
+  assert.match(bundle, /data-opencode-fnos-ref-pick/);
+  assert.match(bundle, /opencode-slash-option-reference-/);
+  assert.match(bundle, /opencode-fnos-recent/);
   assert.match(bundle, /data-files-entry/);
-  assert.match(bundle, /data-dsh-fnos-file-action/);
-  // dsh 0.2.2-alpha.3 wrapped each file-tree row button in a div; the injected
+  assert.match(bundle, /data-opencode-fnos-file-action/);
+  // opencode 0.2.2-alpha.3 wrapped each file-tree row button in a div; the injected
   // control must keep finding it (and must not remove the context-menu node).
   assert.match(bundle, /:scope > div > button/);
   // The native "Show in folder" rows are enabled through the fnOS bridge; the
   // target comes from the menu owner's aria-controls / data-row-key pair.
   assert.match(bundle, /dsw-icon-folder-open-outline-regular/);
-  assert.match(bundle, /data-dsh-fnos-reveal/);
+  assert.match(bundle, /data-opencode-fnos-reveal/);
   assert.match(bundle, /aria-controls/);
   assert.match(bundle, /openSessionDirectory/);
   // File actions on the slot-rendered surfaces must stay registered by slot id
@@ -81,7 +81,7 @@ test('the client bundle stays in the dsh loader contract', async () => {
   assert.match(bundle, /data-presented-file/);
   assert.match(bundle, /data-review-file/);
   assert.match(bundle, /data-sidebar-right-session/);
-  assert.match(bundle, /dsh-fnos-slot-action/);
+  assert.match(bundle, /opencode-fnos-slot-action/);
   assert.match(bundle, /fnos-advanced\/file-token/);
   assert.match(bundle, /fnos-advanced\/file-bytes/);
 });

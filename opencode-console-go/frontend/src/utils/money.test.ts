@@ -7,7 +7,7 @@ import {
   formatWallets,
 } from '@/utils/money'
 
-// 这些规则与 dsh 自己的账号面板保持一致（截断而非四舍五入），改动前先看 money.ts 的注释。
+// 这些规则与 opencode 自己的账号面板保持一致（截断而非四舍五入），改动前先看 money.ts 的注释。
 describe('money', () => {
   it('currencySymbol', () => {
     expect(currencySymbol('CNY')).toBe('¥')

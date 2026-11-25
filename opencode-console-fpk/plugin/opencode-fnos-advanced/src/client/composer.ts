@@ -1,7 +1,7 @@
 /**
- * Composer intake: turn picked fnOS paths into dsh attachments.
+ * Composer intake: turn picked fnOS paths into opencode attachments.
  *
- * - non-images: an empty `File` plus a `__DSH_HOST_PATHS__` mapping, so dsh
+ * - non-images: an empty `File` plus a `__DSH_HOST_PATHS__` mapping, so opencode
  *   inserts a zero-copy `@path` reference instead of uploading bytes;
  * - images: read through the host's one-time token route (vision needs bytes)
  *   and fall back to a path reference when the host cannot serve them.

@@ -1,10 +1,10 @@
 // stores/account.ts —— DeepSeek 官方账号的控制台侧状态（多账号列表 + 登录流程）。
 //
 // 登录/退出都在控制台后端完成（见 backend/account.go）—— 平台只接受 loopback 上的
-// /oauth/callback 回调，dsh 自带的账号入口在本部署用不了。这里只负责：
+// /oauth/callback 回调，opencode 自带的账号入口在本部署用不了。这里只负责：
 //   - 拉取/刷新账号快照（当前账号资料、余额、账号库列表）；
 //   - 发起登录、轮询在途授权、完成登录（用户把回调链接粘回来）；
-//   - 切换 / 移除 / 退出登录，并在动作后等 dsh 认账再返回。
+//   - 切换 / 移除 / 退出登录，并在动作后等 opencode 认账再返回。
 //
 // 状态放在 Pinia 里（而不是概览页组件或单个弹窗里）：账号卡片与「添加账号」弹窗是
 // 两个组件，二者必须看到**同一份**状态；轮询也要在弹窗关掉后继续跑（用户可能在
@@ -30,7 +30,7 @@ export const useAccountStore = defineStore('account', () => {
   const refreshing = ref(false)
   let pollTimer: number | undefined
 
-  // 账号列表（多账号）：切换只是把另一份 token 写进 dsh 的凭据记录，列表由后端推导 active。
+  // 账号列表（多账号）：切换只是把另一份 token 写进 opencode 的凭据记录，列表由后端推导 active。
   const accounts = computed<AccountEntryView[]>(() => status.value?.accounts ?? [])
   const signedIn = computed(() => status.value?.signedIn === true)
   // status 还没拉到时不算「不可用」——否则首屏会闪一下错误提示。
@@ -38,8 +38,8 @@ export const useAccountStore = defineStore('account', () => {
   const waiting = computed(() => login.value?.phase === 'waiting')
   const authorizeUrl = computed(() => login.value?.authorizeUrl ?? '')
 
-  // 余额/赠送金：格式规则抄 dsh 自己的账号面板（见 utils/money.ts），否则同一个账号
-  // 在 dsh 与控制台里会显示成两个数。**余额无论多少都要显示**（0 也是 ¥0.00）；
+  // 余额/赠送金：格式规则抄 opencode 自己的账号面板（见 utils/money.ts），否则同一个账号
+  // 在 opencode 与控制台里会显示成两个数。**余额无论多少都要显示**（0 也是 ¥0.00）；
   // 赠送金为 0 的那一项不显示，全是 0（或平台没给）时格式化成空串，卡片据此整块隐藏。
   const balanceText = computed(() => formatWallets(status.value?.balance))
   const bonusText = computed(() => formatNonZeroWallets(status.value?.bonus))
@@ -174,8 +174,8 @@ export const useAccountStore = defineStore('account', () => {
     stopPoll()
   }
 
-  // 后端在退出登录/切换/移除时都会等 dsh 认账再返回快照（见 account.go），这里再兜一层：
-  // dsh 的文件监听偶尔更慢，不能让界面停在旧状态等用户手动刷新。
+  // 后端在退出登录/切换/移除时都会等 opencode 认账再返回快照（见 account.go），这里再兜一层：
+  // opencode 的文件监听偶尔更慢，不能让界面停在旧状态等用户手动刷新。
   async function waitFor(expect: (s: AccountStatusPayload) => boolean) {
     for (let i = 0; i < 5; i++) {
       const cur = status.value
@@ -203,7 +203,7 @@ export const useAccountStore = defineStore('account', () => {
     }
   }
 
-  // 切换账号：把该账号的凭据变成 dsh 正在用的那份（后端写完会等 dsh 认账）。
+  // 切换账号：把该账号的凭据变成 opencode 正在用的那份（后端写完会等 opencode 认账）。
   async function switchAccount(a: AccountEntryView) {
     if (rowBusy.value) return
     // 退出登录后点这一行等于「用这个账号登录」，提示语也要跟着变

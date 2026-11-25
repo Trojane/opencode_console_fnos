@@ -77,9 +77,18 @@ cd opencode-console-fpk
 | 数据目录 | 应用 shares 目录下的 `shares/`，同时作为 opencode 的 `HOME` |
 | 网关挂载 | `/app/opencodeconsole`（控制台）、`/app/opencodeconsole/opencode/`（opencode 本体） |
 
-## 版本
+## 版本规则
 
-当前 tag `正式版1` 对应 FPK **1.1.39**。
+版本号 `a.b.c` 三段各自只在一种情况下 +1：
+
+| 变更 | 版本号 |
+|---|---|
+| 新增功能 | `b` + 1（`a.b.0`） |
+| 修复 bug | `c` + 1 |
+| 发布正式版 | `a` + 1（`a.0.0`） |
+
+当前正式版 **2.0.0**（tag `正式版2`）：统一改名为 opencode、适配 opencode 2.2.x 的网关子路径、
+概览精简、桌面图标更换、日志分级分类筛选。
 
 ## 许可
 

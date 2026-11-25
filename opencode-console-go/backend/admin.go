@@ -24,7 +24,7 @@ import (
 // unix admin socket, under the configured baseurl.
 type AdminMux struct {
 	renv     *RuntimeEnv
-	opencode *DshManager
+	opencode *OpencodeManager
 	fnos     *FnosClient
 	auth     *Auth
 	update   *UpdateManager
@@ -38,18 +38,18 @@ type AdminMux struct {
 	// **可能为 nil**：主密钥读不到/解不出时进程照常启动（控制台是这个 NAS 的带外访问
 	// 入口，不该为一条快捷指令把整个控制台停掉），但写路径一律拒绝，绝不退化成写明文。
 	crypt *cryptor
-	// dshUI 是挂在控制台自己的 admin socket 下的 opencode 反代（baseurl 之下的一层
+	// opencodeUI 是挂在控制台自己的 admin socket 下的 opencode 反代（baseurl 之下的一层
 	// `/opencode`）。它存在的唯一目的：让 opencode 落在**控制台同一个网关入口**
 	// （/app/OpenCode）里，复用平台给控制台入口的鉴权；App 的网关鉴权是按入口注入的，
 	// 跨到独立的 opencode 网关入口（另一个 gatewayPrefix + 独立 socket）时带不过去
 	// （详见 proxy.go 的 gatewayLine/trusted）。
 	// nil 表示未启用（测试或没有 auth/opencode 的实例）。
-	dshUI *reverseProxy
+	opencodeUI *reverseProxy
 }
 
 // newAdminMux wires the admin SPA mux onto the unix socket. crypt 可以为 nil，
 // 语义见 AdminMux.crypt。
-func newAdminMux(renv *RuntimeEnv, opencode *DshManager, auth *Auth, upd *UpdateManager, boot *bootState, crypt *cryptor) *AdminMux {
+func newAdminMux(renv *RuntimeEnv, opencode *OpencodeManager, auth *Auth, upd *UpdateManager, boot *bootState, crypt *cryptor) *AdminMux {
 	if boot == nil {
 		boot = newBootState()
 	}
@@ -69,16 +69,23 @@ func newAdminMux(renv *RuntimeEnv, opencode *DshManager, auth *Auth, upd *Update
 	// 注意：这里的 "/opencode" 是**控制台 entry 下的子路径**，不是另一个网关入口——
 	// 网关只看 gatewayPrefix（/app/OpenCode），整条 opencode 流量都由 app.sock 承接。
 	if auth != nil && opencode != nil {
-		dshBase := strings.TrimRight(renv.AdminBaseURL, "/") + "/opencode"
+		opencodeBase := strings.TrimRight(renv.AdminBaseURL, "/") + "/opencode"
 		// withAccount 与 TCP 根挂载线保持一致：反代线自留 /oauth/callback（见
 		// account.go 的 accountCallbackMountPaths），不让账号登录回调落到 opencode。
-		m.dshUI = newReverseProxyMount(auth, opencode, boot, dshBase, true).withAccount(m)
-		m.dshUI.trusted = true
+		m.opencodeUI = newReverseProxyMount(auth, opencode, boot, opencodeBase, true).withAccount(m)
+		m.opencodeUI.trusted = true
 	}
 	return m
 }
 
 // writeJSON writes an indented JSON response.
+// legacyAPIPrefix / legacyEnvAPIPrefix 是早期版本的接口前缀，只用于把浏览器里残留的
+// 旧页面发来的请求改写到当前路径（见 buildHandler 的兼容分支），与内部命名无关。
+const (
+	legacyAPIPrefix    = "/api/dsh"
+	legacyEnvAPIPrefix = "/api/dsh-env"
+)
+
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(200)
@@ -377,7 +384,7 @@ func firstHeaderValue(v string) string {
 }
 
 // fnosEntryURL 计算当前访问环境下的「飞牛入口」：控制台的当前访问地址剥离控制台
-// baseurl（HARNESS_ADMIN_BASEURL）后得到飞牛 OS 的访问源，再拼上控制台入口下的
+// baseurl（OPENCODE_ADMIN_BASEURL）后得到飞牛 OS 的访问源，再拼上控制台入口下的
 // opencode 反代路径 `/opencode`。
 //
 // 为什么要落在控制台入口里：飞牛 App 的网关鉴权是**按入口（gatewayPrefix）注入**的，
@@ -398,7 +405,7 @@ func (m *AdminMux) fnosEntryURL(r *http.Request) string {
 		// 没有控制台 baseurl（例如端口直连、非网关部署）：没有可拼的网关入口。
 		return ""
 	}
-	if m.dshUI == nil {
+	if m.opencodeUI == nil {
 		return ""
 	}
 	origin := browserOrigin(r)
@@ -411,7 +418,7 @@ func (m *AdminMux) fnosEntryURL(r *http.Request) string {
 	if fnosOrigin == "" {
 		return ""
 	}
-	return fnosOrigin + m.dshUI.mount.dir()
+	return fnosOrigin + m.opencodeUI.mount.dir()
 }
 
 // --- Settings API ---
@@ -430,7 +437,7 @@ func (m *AdminMux) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			// 控制台入口下的 opencode 反代路径（/app/OpenCode/opencode/）。「飞牛入口」用它。
 			// 网关只看到控制台这一个入口前缀（/app/OpenCode），opencode 是它下面的子路径，
 			// 不再有独立的 opencode 网关入口（独立 socket 那条线已移除）。
-			"consoleDshURL": strings.TrimRight(m.renv.AdminBaseURL, "/") + "/opencode/",
+			"consoleOpencodeURL": strings.TrimRight(m.renv.AdminBaseURL, "/") + "/opencode/",
 			// 当前访问环境下的「飞牛入口」地址；推不出（拿不到访问地址）时为空。
 			"fnosEntryURL": m.fnosEntryURL(r),
 			// 当前 node（平台经 PATH 提供的 node24）自身的堆上限（MB，由
@@ -439,7 +446,7 @@ func (m *AdminMux) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			// 探测不到时为 0，前端显示空。
 			"nodeHeapLimitMB": detectNodeHeapLimitMB(),
 			// 主目录（即 opencode 的 HOME）的语义路径与实际系统路径。主目录固定为本应用的
-			// shares 目录，**不可切换**（见 DshManager.effectiveHome 的说明）。
+			// shares 目录，**不可切换**（见 OpencodeManager.effectiveHome 的说明）。
 			"defaultHomeSemantic": m.defaultHomeSemantic(),
 			"defaultHomeDir":      m.opencode.effectiveHome(),
 		},
@@ -478,15 +485,15 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// 未设置（<=0，例如旧前端缓存提交的空值）不拒绝，按当前 node 版本自身的堆上限
 	// 补齐（与 LoadConfig 的默认值同源），这样「默认值」始终是这台机器上 node 的
 	// 实际上限，而不是某个写死的数字。
-	if req.Config.DshMemLimit > 65536 {
+	if req.Config.OpencodeMemLimit > 65536 {
 		writeErrU(w, http.StatusBadRequest, "err_mem_too_big", "opencode 内存限制不能超过 65536 MB（64GB）")
 		return
 	}
 	// 内存限制的兜底：默认值取决于 PATH 中 node 自身的堆上限。
-	if req.Config.DshMemLimit <= 0 {
-		req.Config.DshMemLimit = defaultDshMemLimit(0)
+	if req.Config.OpencodeMemLimit <= 0 {
+		req.Config.OpencodeMemLimit = defaultOpencodeMemLimit(0)
 	}
-	if req.Config.DshMemLimit <= 0 {
+	if req.Config.OpencodeMemLimit <= 0 {
 		writeErrU(w, http.StatusBadRequest, "err_mem_zero", "opencode 内存限制必须大于 0 MB")
 		return
 	}
@@ -524,8 +531,8 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// 手动设置的 node 堆内存上限过低时拒绝保存（前端同阈值红字提示并阻止提交）：
 	// 这个量级下 opencode 起来就会频繁 GC / OOM，比「保存成功但跑不稳」更糟。
 	// 「自动设置」不受此限：自动模式不使用这个持久化值，它可能是历史遗留的小数值。
-	if !req.Config.DshMemAuto && req.Config.DshMemLimit < minDshMemLimitMB {
-		writeErrU(w, http.StatusBadRequest, "err_mem_too_low", "node 堆内存上限过低，请增大分配（至少 %s MB）", "min", strconv.Itoa(minDshMemLimitMB))
+	if !req.Config.OpencodeMemAuto && req.Config.OpencodeMemLimit < minOpencodeMemLimitMB {
+		writeErrU(w, http.StatusBadRequest, "err_mem_too_low", "node 堆内存上限过低，请增大分配（至少 %s MB）", "min", strconv.Itoa(minOpencodeMemLimitMB))
 		return
 	}
 	locked := m.opencode.Running()
@@ -540,26 +547,26 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// opencode 运行中时端口被锁定（SaveConfig 会保留旧值），比较基准也要用锁定的旧值。
-	effDshPort := req.Config.DshPort
+	effOpencodePort := req.Config.OpencodePort
 	if locked {
-		effDshPort = GetConfig().DshPort
+		effOpencodePort = GetConfig().OpencodePort
 	}
 	// opencode 端口同样必须校验：历史上这里只拿它和反代端口比相等，落盘一个 0/超出范围的
 	// 值会让 `opencode web --port 0` 随机端口、反代永远停在等待页（见 loadJSONFile 的兜底）。
-	if !validListenPort(effDshPort) {
-		writeErrU(w, http.StatusBadRequest, "err_port_dsh_range", "opencode 端口必须在 %s-%s 之间", "min", strconv.Itoa(minListenPort), "max", strconv.Itoa(maxListenPort))
+	if !validListenPort(effOpencodePort) {
+		writeErrU(w, http.StatusBadRequest, "err_port_opencode_range", "opencode 端口必须在 %s-%s 之间", "min", strconv.Itoa(minListenPort), "max", strconv.Itoa(maxListenPort))
 		return
 	}
-	if req.Config.ProxyPort == effDshPort {
+	if req.Config.ProxyPort == effOpencodePort {
 		writeErrU(w, http.StatusBadRequest, "err_port_same", "反代端口不能与 opencode 端口相同")
 		return
 	}
 	// 自定义环境变量：从「关」切到「开」时先把变量文件读一遍。读不出来就整次拒绝 ——
 	// 否则保存会成功、opencode 启动时却静默跳过（用户只看到开关是开的、变量没生效）。
 	// 放在 rebindProxyPort 之前：拒绝保存时不能已经把反代端口换掉了。
-	if req.Config.DshEnvEnabled && !GetConfig().DshEnvEnabled {
-		if _, err := loadDshEnv(dshEnvPath(m.renv), m.crypt); err != nil {
-			writeErrU(w, http.StatusInternalServerError, "err_dsh_env_load_failed",
+	if req.Config.OpencodeEnvEnabled && !GetConfig().OpencodeEnvEnabled {
+		if _, err := loadOpencodeEnv(opencodeEnvPath(m.renv), m.crypt); err != nil {
+			writeErrU(w, http.StatusInternalServerError, "err_opencode_env_load_failed",
 				"加载自定义环境变量失败：%s", "detail", err.Error())
 			return
 		}
@@ -781,41 +788,41 @@ func (m *AdminMux) handleDownloadLog(w http.ResponseWriter, r *http.Request) {
 // checkAgentsBusy 及 /api/opencode/agents-busy 接口已废弃并移除：
 // 概览页停止/重启现在总是二次确认，不再探测 agent 任务是否繁忙。
 
-func (m *AdminMux) handleDshStart(w http.ResponseWriter, r *http.Request) {
+func (m *AdminMux) handleOpencodeStart(w http.ResponseWriter, r *http.Request) {
 	if m.opencode.Running() {
-		writeErrU(w, http.StatusConflict, "err_dsh_running", "opencode 已在运行")
+		writeErrU(w, http.StatusConflict, "err_opencode_running", "opencode 已在运行")
 		return
 	}
-	// 「没有选中的版本」在这里就拦住并给中文指引：DshManager.Start 那条错误是英文的
+	// 「没有选中的版本」在这里就拦住并给中文指引：OpencodeManager.Start 那条错误是英文的
 	// （它会被日志打印，见 AGENTS 规则 7），直接透出会让用户看到一句英文。
-	if m.opencode.selectedDshVersion() == "" {
-		writeErrU(w, http.StatusConflict, "err_no_dsh_version", "未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」")
+	if m.opencode.selectedOpencodeVersion() == "" {
+		writeErrU(w, http.StatusConflict, "err_no_opencode_version", "未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」")
 		return
 	}
 	if err := m.opencode.Start(); err != nil {
-		writeErrU(w, http.StatusInternalServerError, "err_dsh_start_failed", "启动失败: %s", "detail", err.Error())
+		writeErrU(w, http.StatusInternalServerError, "err_opencode_start_failed", "启动失败: %s", "detail", err.Error())
 		return
 	}
 	// 启动后等待并捕获一次性访问 token（新版 opencode 打印在启动日志里），用 token
 	// 换取 opencode 会话 cookie（反代转发时携带该 cookie），并标记本代凭据已落定，
-	// 否则反代会一直停在等待页（见 DshManager.SessionSettled）。
-	go captureDshSession(m.opencode)
-	// opencode 起来了才查得到插件：让市场版本从「—」变成实际值（见 RefreshMarketAfterDshStart）。
-	m.update.RefreshMarketAfterDshStart()
+	// 否则反代会一直停在等待页（见 OpencodeManager.SessionSettled）。
+	go captureOpencodeSession(m.opencode)
+	// opencode 起来了才查得到插件：让市场版本从「—」变成实际值（见 RefreshMarketAfterOpencodeStart）。
+	m.update.RefreshMarketAfterOpencodeStart()
 	writeJSON(w, m.opencode.Status())
 }
 
-func (m *AdminMux) handleDshStop(w http.ResponseWriter, r *http.Request) {
+func (m *AdminMux) handleOpencodeStop(w http.ResponseWriter, r *http.Request) {
 	if err := m.opencode.Stop(); err != nil {
-		writeErrU(w, http.StatusInternalServerError, "err_dsh_stop_failed", "停止失败: %s", "detail", err.Error())
+		writeErrU(w, http.StatusInternalServerError, "err_opencode_stop_failed", "停止失败: %s", "detail", err.Error())
 		return
 	}
 	writeJSON(w, m.opencode.Status())
 }
 
-// restartDsh 停止并重新启动 opencode 服务，重启后异步捕获新的访问 token 并换取
+// restartOpencode 停止并重新启动 opencode 服务，重启后异步捕获新的访问 token 并换取
 // opencode 会话 cookie（供反代转发时携带）。
-func (m *AdminMux) restartDsh() error {
+func (m *AdminMux) restartOpencode() error {
 	if err := m.opencode.Stop(); err != nil {
 		return fmt.Errorf("停止失败: %w", err)
 	}
@@ -824,15 +831,15 @@ func (m *AdminMux) restartDsh() error {
 	}
 	// 重启后等待并捕获新的访问 token（每次启动 opencode 都会生成新的 token），用 token
 	// 换取 opencode 会话 cookie，并标记本代凭据已落定（反代据此放行等待页）。
-	go captureDshSession(m.opencode)
-	// opencode 起来了才查得到插件：让市场版本从「—」变成实际值（见 RefreshMarketAfterDshStart）。
-	m.update.RefreshMarketAfterDshStart()
+	go captureOpencodeSession(m.opencode)
+	// opencode 起来了才查得到插件：让市场版本从「—」变成实际值（见 RefreshMarketAfterOpencodeStart）。
+	m.update.RefreshMarketAfterOpencodeStart()
 	return nil
 }
 
-// handleDshRestart 重启 opencode 服务（先停止再启动）。
-func (m *AdminMux) handleDshRestart(w http.ResponseWriter, r *http.Request) {
-	if err := m.restartDsh(); err != nil {
+// handleOpencodeRestart 重启 opencode 服务（先停止再启动）。
+func (m *AdminMux) handleOpencodeRestart(w http.ResponseWriter, r *http.Request) {
+	if err := m.restartOpencode(); err != nil {
 		writeErr(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -847,7 +854,7 @@ func (m *AdminMux) handleDshRestart(w http.ResponseWriter, r *http.Request) {
 // **不是** `opencode plugin list`：那条子命令会尝试连接/拉起 opencode 的后台 service，
 // 在控制台已托管 serve 的机器上会撞端口，把一次只读查询变成一条红色错误。
 //
-// opencode 没有 harness 的 `profile.bundles` 概念，因此这里的 Bundle / Disabled 一律为
+// opencode 没有 opencode 的 `profile.bundles` 概念，因此这里的 Bundle / Disabled 一律为
 // false —— 界面据此不渲染启停开关（渲染了也点不动），而不是给一个必定失败的按钮。
 func (m *AdminMux) handleListPlugins(w http.ResponseWriter, r *http.Request) {
 	versions, raw, err := readOpencodePlugins(m.opencode.effectiveHome())
@@ -950,7 +957,7 @@ func (m *AdminMux) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
 	// 先确认它确实是 bundle（普通依赖由 setPluginBundleEnabled 回 err_plugin_not_bundle，
 	// 与官方 selectBundle 的顺序一致），再判版本栅栏。
 	if body.Enabled && pluginDeclaresBundle(profileWebDir, body.Name) {
-		if runtime := m.opencode.selectedDshVersion(); runtime != "" {
+		if runtime := m.opencode.selectedOpencodeVersion(); runtime != "" {
 			issues, manifestName, version, parsed := checkPluginCompatibility(profileWebDir, body.Name, runtime)
 			if len(issues) > 0 {
 				// 放行记录的键用 manifest 里的 name（官方就是这么写的），目录名只作兜底。
@@ -1028,7 +1035,7 @@ func (m *AdminMux) handleRemovePlugin(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleResetPlugins 删除 $HOME/.opencode/profiles 目录（opencode 的 profiles 数据，
-// 连同插件与配置一并清空），并在后台重启 harness（opencode）服务并触发一次
+// 连同插件与配置一并清空），并在后台重启 opencode（opencode）服务并触发一次
 // node-pty 自动 patch。注意：不再逐个卸载插件，直接清除 profiles 目录即可。
 //
 // 关键：重启 + node-pty patch 会长期阻塞（ensureNodePty 要轮询等待 pnpm 与
@@ -1044,10 +1051,10 @@ func (m *AdminMux) handleResetPlugins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 再与「备份 / 恢复 / 更新」互斥：opencode 数据备份是分钟级的异步任务（见 update.go 的
-	// BackupDshData），它读的正是这里要删的 ~/.opencode。撞上就会打出一份「成功但缺 profiles」
+	// BackupOpencodeData），它读的正是这里要删的 ~/.opencode。撞上就会打出一份「成功但缺 profiles」
 	// 的包，或者让那次备份在 walk 中途失败。同一把 applying 锁，双向互斥；拿不到就整次
 	// 拒绝，不产生任何删除与停机。
-	release, err := m.update.beginExclusiveDshDataOp()
+	release, err := m.update.beginExclusiveOpencodeDataOp()
 	if err != nil {
 		writeErrOperation(w, err)
 		return
@@ -1105,7 +1112,7 @@ func (m *AdminMux) handleResetPlugins(w http.ResponseWriter, r *http.Request) {
 	// 删除成功：把「重启 opencode + node-pty 自动 patch」放到后台执行，立即回包。
 	// 这样三者仍严格按“删除成功 → 重启 opencode → patch”的顺序发生，且不阻塞请求。
 	go func() {
-		if rerr := m.restartDsh(); rerr != nil {
+		if rerr := m.restartOpencode(); rerr != nil {
 			logError("[reset] opencode restart failed: %v", rerr)
 			return
 		}
@@ -1141,33 +1148,33 @@ func (m *AdminMux) defaultHomeSemantic() string {
 	return "/var/apps/" + name + "/shares/" + name
 }
 
-// handleDshBackup 启动一次 opencode 数据备份（异步）：把当前 HOME 的 ~/.opencode 整体压缩打包为
+// handleOpencodeBackup 启动一次 opencode 数据备份（异步）：把当前 HOME 的 ~/.opencode 整体压缩打包为
 // opencode-data-<版本>-<YYYYMMDDHHMMSS>.tar.gz 放进统一备份目录。
 //
 // 打包在服务端的 goroutine 里进行，本接口立刻返回 —— 弹窗关闭、页面刷新都不会终止它；
 // 进度由前端轮询 /api/opencode/backup/status 得到，取消走 /api/opencode/backup/cancel。
-func (m *AdminMux) handleDshBackup(w http.ResponseWriter, r *http.Request) {
-	if err := m.update.BackupDshData(); err != nil {
+func (m *AdminMux) handleOpencodeBackup(w http.ResponseWriter, r *http.Request) {
+	if err := m.update.BackupOpencodeData(); err != nil {
 		writeErrOperation(w, err)
 		return
 	}
 	writeJSON(w, map[string]interface{}{
 		"ok":      true,
 		"started": true,
-		"status":  m.update.GetDshBackupStatus(),
+		"status":  m.update.GetOpencodeBackupStatus(),
 	})
 }
 
-// handleDshBackupStatus 返回当前 opencode 数据备份的进度快照（供弹窗渲染进度条；
+// handleOpencodeBackupStatus 返回当前 opencode 数据备份的进度快照（供弹窗渲染进度条；
 // 重新打开弹窗时也用它把进度追平）。
-func (m *AdminMux) handleDshBackupStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]interface{}{"ok": true, "status": m.update.GetDshBackupStatus()})
+func (m *AdminMux) handleOpencodeBackupStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]interface{}{"ok": true, "status": m.update.GetOpencodeBackupStatus()})
 }
 
-// handleDshBackupCancel 取消正在进行的 opencode 数据备份：打包循环在下一块边界中止，
+// handleOpencodeBackupCancel 取消正在进行的 opencode 数据备份：打包循环在下一块边界中止，
 // 不完整的备份文件被删除。没有备份在跑时是空操作（幂等）。
-func (m *AdminMux) handleDshBackupCancel(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]interface{}{"ok": true, "status": m.update.CancelDshBackup()})
+func (m *AdminMux) handleOpencodeBackupCancel(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]interface{}{"ok": true, "status": m.update.CancelOpencodeBackup()})
 }
 
 // zipDir 将 srcDir 目录树递归压缩写入 destZip（zip 文件），保留相对路径。
@@ -1264,7 +1271,7 @@ func (m *AdminMux) handleDeleteVisitor(w http.ResponseWriter, r *http.Request) {
 		writeErrU(w, http.StatusBadRequest, "err_need_id", "缺少 id")
 		return
 	}
-	// 网关访问没有 harness 会话可吊销（每次请求都由网关注入身份头，删记录也拦不住
+	// 网关访问没有 opencode 会话可吊销（每次请求都由网关注入身份头，删记录也拦不住
 	// 下一次访问），但允许手动把这条展示记录删掉，不用等闲置超时自然过期。
 	// 语义必须说清楚：只清列表，不踢人；该用户再次访问会重新出现。
 	if isGatewayVisitorID(body.ID) || isDirectVisitorID(body.ID) {
@@ -1350,10 +1357,10 @@ func (m *AdminMux) buildHandler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// 控制台入口下的 opencode 反代先于 baseurl 剥离：它的 mount 是完整浏览器路径
 		// （/app/OpenCode/opencode），由反代自己剥离；交给它之前不能先把 base 去掉。
-		if m.dshUI != nil {
+		if m.opencodeUI != nil {
 			opencode := base + "/opencode"
 			if r.URL.Path == opencode || strings.HasPrefix(r.URL.Path, opencode+"/") {
-				m.dshUI.ServeHTTP(w, r)
+				m.opencodeUI.ServeHTTP(w, r)
 				return
 			}
 			// 兼容网关先把控制台 baseurl 剥掉再转发的部署：补回完整路径后交给反代。
@@ -1368,7 +1375,7 @@ func (m *AdminMux) buildHandler() http.Handler {
 				} else {
 					r2.URL.RawPath = ""
 				}
-				m.dshUI.ServeHTTP(w, r2)
+				m.opencodeUI.ServeHTTP(w, r2)
 				return
 			}
 			// 旧路径 /gui 已被 /opencode 取代：永久重定向，避免旧书签/旧缓存页 404。
@@ -1402,14 +1409,16 @@ func (m *AdminMux) buildHandler() http.Handler {
 			}
 		}
 		r.URL.Path = p
-		// 兼容历史 API 前缀：早期前端请求 /api/dsh 与 /api/dsh-env，后端统一成
-		// /api/opencode 之后，浏览器缓存里的旧页面仍会打旧路径。这里在进路由表前
-		// 统一改写，避免这些请求掉进 SPA fallback 变成 404（前端表现为「点了没反应」）。
-		if p == "/api/dsh-env" || strings.HasPrefix(p, "/api/dsh-env/") {
-			p = "/api/opencode-env" + strings.TrimPrefix(p, "/api/dsh-env")
+		// 兼容历史 API 前缀：早期版本的界面把服务接口挂在 /api/dsh 与 /api/dsh-env 下，
+		// 现在统一到 /api/opencode。升级后浏览器里残留的旧页面（缓存住的旧 bundle）仍会打
+		// 老路径，这里在进路由表前统一改写，避免它们掉进 SPA fallback 变成 404
+		// （前端表现为「点了没反应」）。这两条只认字面量，与内部命名无关。
+		switch {
+		case p == legacyEnvAPIPrefix || strings.HasPrefix(p, legacyEnvAPIPrefix+"/"):
+			p = "/api/opencode-env" + strings.TrimPrefix(p, legacyEnvAPIPrefix)
 			r.URL.Path = p
-		} else if p == "/api/dsh" || strings.HasPrefix(p, "/api/dsh/") {
-			p = "/api/opencode" + strings.TrimPrefix(p, "/api/dsh")
+		case p == legacyAPIPrefix || strings.HasPrefix(p, legacyAPIPrefix+"/"):
+			p = "/api/opencode" + strings.TrimPrefix(p, legacyAPIPrefix)
 			r.URL.Path = p
 		}
 
@@ -1437,34 +1446,34 @@ func (m *AdminMux) buildHandler() http.Handler {
 		case p == "/api/opencode/remote" && r.Method == http.MethodPost:
 			m.handleSetRemoteTunnel(w, r)
 		case p == "/api/opencode-env" && r.Method == http.MethodGet:
-			m.handleGetDshEnv(w, r)
+			m.handleGetOpencodeEnv(w, r)
 		case p == "/api/opencode-env" && r.Method == http.MethodPost:
-			m.handleSaveDshEnv(w, r)
+			m.handleSaveOpencodeEnv(w, r)
 		case p == "/api/opencode/start" && r.Method == http.MethodPost:
-			m.handleDshStart(w, r)
+			m.handleOpencodeStart(w, r)
 		case p == "/api/opencode/stop" && r.Method == http.MethodPost:
-			m.handleDshStop(w, r)
+			m.handleOpencodeStop(w, r)
 		case p == "/api/opencode/busy" && r.Method == http.MethodGet:
-			m.handleDshBusy(w, r)
+			m.handleOpencodeBusy(w, r)
 		case p == "/api/opencode/status" && r.Method == http.MethodGet:
 			writeJSON(w, m.opencode.Status())
 			// 在 buildHandler 的 switch 中添加
 		case p == "/api/opencode/restart" && r.Method == http.MethodPost:
-			m.handleDshRestart(w, r)
+			m.handleOpencodeRestart(w, r)
 		case p == "/api/opencode/backup" && r.Method == http.MethodPost:
-			m.handleDshBackup(w, r)
+			m.handleOpencodeBackup(w, r)
 		case p == "/api/opencode/backup/status" && r.Method == http.MethodGet:
-			m.handleDshBackupStatus(w, r)
+			m.handleOpencodeBackupStatus(w, r)
 		case p == "/api/opencode/backup/cancel" && r.Method == http.MethodPost:
-			m.handleDshBackupCancel(w, r)
+			m.handleOpencodeBackupCancel(w, r)
 		case p == "/api/opencode/data-backups" && r.Method == http.MethodGet:
-			m.handleListDshDataBackups(w, r)
+			m.handleListOpencodeDataBackups(w, r)
 		case p == "/api/opencode/data-backups" && r.Method == http.MethodDelete:
-			m.handleDeleteDshDataBackup(w, r)
+			m.handleDeleteOpencodeDataBackup(w, r)
 		case p == "/api/opencode/data-restore" && r.Method == http.MethodPost:
-			m.handleDshDataRestore(w, r)
+			m.handleOpencodeDataRestore(w, r)
 		case p == "/api/opencode/data-restore/status" && r.Method == http.MethodGet:
-			m.handleDshDataRestoreStatus(w, r)
+			m.handleOpencodeDataRestoreStatus(w, r)
 		case p == "/api/opencode/backup-dir" && r.Method == http.MethodGet:
 			m.handleBackupDir(w, r)
 		case p == "/api/fnos/convert-path" && r.Method == http.MethodPost:
@@ -1478,13 +1487,23 @@ func (m *AdminMux) buildHandler() http.Handler {
 		case p == "/api/visitors/stream" && r.Method == http.MethodGet:
 			m.handleVisitorsStream(w, r)
 		case p == "/api/opencode/stream" && r.Method == http.MethodGet:
-			m.handleDshStream(w, r)
+			m.handleOpencodeStream(w, r)
 		case p == "/api/logs/stream" && r.Method == http.MethodGet:
 			m.handleLogsStream(w, r)
 		case p == "/api/logs/download" && r.Method == http.MethodGet:
 			m.handleDownloadLog(w, r)
 		case p == "/api/logs/client" && r.Method == http.MethodPost:
 			m.handleClientLog(w, r)
+		case p == "/api/console-plugins" && r.Method == http.MethodGet:
+			m.handleConsolePlugins(w, r)
+		case p == "/api/console-plugins/install" && r.Method == http.MethodPost:
+			m.handleConsolePluginInstall(w, r)
+		case p == "/api/console-plugins/upload" && r.Method == http.MethodPost:
+			m.handleConsolePluginUpload(w, r)
+		case p == "/api/console-plugins/install-path" && r.Method == http.MethodPost:
+			m.handleConsolePluginInstallPath(w, r)
+		case p == "/api/console-plugins/uninstall" && r.Method == http.MethodPost:
+			m.handleConsolePluginUninstall(w, r)
 		case p == "/api/plugins" && r.Method == http.MethodGet:
 			m.handleListPlugins(w, r)
 		case p == "/api/plugins/detail" && r.Method == http.MethodGet:
@@ -1513,20 +1532,20 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleUpdateStream(w, r)
 		// opencode 服务多版本：列表 / 下载安装 / 取消 / 删除 / 切换（见 server.go）
 		case p == "/api/opencode/versions" && r.Method == http.MethodGet:
-			m.handleDshVersions(w, r)
+			m.handleOpencodeVersions(w, r)
 		case p == "/api/opencode/versions/notes" && r.Method == http.MethodGet:
-			m.handleDshVersionNotes(w, r)
+			m.handleOpencodeVersionNotes(w, r)
 		case p == "/api/opencode/versions/install" && r.Method == http.MethodPost:
-			m.handleDshVersionInstall(w, r)
+			m.handleOpencodeVersionInstall(w, r)
 		case p == "/api/opencode/versions/cancel" && r.Method == http.MethodPost:
-			m.handleDshVersionCancel(w, r)
+			m.handleOpencodeVersionCancel(w, r)
 		case p == "/api/opencode/versions/ack" && r.Method == http.MethodPost:
-			m.handleDshVersionAck(w, r)
+			m.handleOpencodeVersionAck(w, r)
 		case p == "/api/opencode/versions/delete" && r.Method == http.MethodPost:
-			m.handleDshVersionDelete(w, r)
+			m.handleOpencodeVersionDelete(w, r)
 		case p == "/api/opencode/versions/switch" && r.Method == http.MethodPost:
-			m.handleDshVersionSwitch(w, r)
-		// 插件市场（dshmarket）：安装 / 更新 / 卸载 / 收起结果（见 market.go）
+			m.handleOpencodeVersionSwitch(w, r)
+		// 插件市场（opencodemarket）：安装 / 更新 / 卸载 / 收起结果（见 market.go）
 		case p == "/api/market/install" && r.Method == http.MethodPost:
 			m.handleMarketInstall(w, r)
 		case p == "/api/market/update" && r.Method == http.MethodPost:
@@ -1633,7 +1652,7 @@ func (m *AdminMux) handleConvertPath(w http.ResponseWriter, r *http.Request) {
 
 // --- 版本检测 API ---
 
-// dshBusySnapshot 汇总「是否有插件操作正在进行」，供停止/重启 opencode 的确认弹窗提示。
+// opencodeBusySnapshot 汇总「是否有插件操作正在进行」，供停止/重启 opencode 的确认弹窗提示。
 //
 // 这两个按钮**刻意不硬挡**（点它是用户的即时意图），但要把代价说清楚：停 opencode 会
 // 中断正在进行的插件安装/卸载，并且可能留下陈旧的 profile 写锁（之后插件列表与安装
@@ -1641,7 +1660,7 @@ func (m *AdminMux) handleConvertPath(w http.ResponseWriter, r *http.Request) {
 // /api/opencode/status，避免每次轮询都去探测市场。
 //
 // 拆成独立函数是为了可测：处理器只做 JSON 包装。
-func (m *AdminMux) dshBusySnapshot() map[string]interface{} {
+func (m *AdminMux) opencodeBusySnapshot() map[string]interface{} {
 	// 控制台自己发起的插件命令：本地计数，不需要网络，优先报它（更准确）。
 	if m.opencode != nil && m.opencode.PluginCmdRunning() {
 		return map[string]interface{}{
@@ -1657,9 +1676,9 @@ func (m *AdminMux) dshBusySnapshot() map[string]interface{} {
 	return map[string]interface{}{"ok": true, "busy": false}
 }
 
-// handleDshBusy 返回 dshBusySnapshot（GET /api/opencode/busy）。
-func (m *AdminMux) handleDshBusy(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, m.dshBusySnapshot())
+// handleOpencodeBusy 返回 opencodeBusySnapshot（GET /api/opencode/busy）。
+func (m *AdminMux) handleOpencodeBusy(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, m.opencodeBusySnapshot())
 }
 
 // busyGuard 复用更新管理器的「停 opencode / 删 ~/.opencode 之前必须过忙守卫」检查
@@ -1679,7 +1698,7 @@ func (m *AdminMux) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	snap := m.update.snapshot()
 	writeJSON(w, map[string]interface{}{
 		"ok":       true,
-		"dsh":      snap[updateKindDsh],
+		"opencode": snap[updateKindOpencode],
 		"market":   snap[updateKindMarket],
 		"advanced": snap[updateKindAdvanced],
 		// server 是 opencode 服务多版本的快照（列表 + 选中 + 安装进度），见 server.go。
@@ -1702,7 +1721,7 @@ func (m *AdminMux) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	snap := m.update.snapshot()
 	writeJSON(w, map[string]interface{}{
 		"ok":       true,
-		"dsh":      snap[updateKindDsh],
+		"opencode": snap[updateKindOpencode],
 		"market":   snap[updateKindMarket],
 		"advanced": snap[updateKindAdvanced],
 		"server":   m.update.server.snapshot(),
@@ -1721,7 +1740,7 @@ func (m *AdminMux) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	send := func() {
 		sseSend(w, "update", sseJSON(map[string]interface{}{
-			"dsh":      m.update.getStatus(updateKindDsh),
+			"opencode": m.update.getStatus(updateKindOpencode),
 			"market":   m.update.getStatus(updateKindMarket),
 			"advanced": m.update.getStatus(updateKindAdvanced),
 			// opencode 版本列表与安装进度（server.go）：下载/安装 opencode 版本时前端靠这一帧
@@ -1753,11 +1772,11 @@ func (m *AdminMux) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 
 // --- opencode 服务版本管理 API（见 server.go） ---
 
-// handleDshVersions 返回 opencode 版本快照：可选版本列表（镜像源，已过滤 0.1.7-alpha.1
+// handleOpencodeVersions 返回 opencode 版本快照：可选版本列表（镜像源，已过滤 0.1.7-alpha.1
 // 之前的）、本地已安装版本、当前选中版本、以及正在进行的安装进度。
 //
 // refresh=1 时强制联网刷新版本列表（弹窗里的「刷新」按钮）；默认只在缓存过期时拉。
-func (m *AdminMux) handleDshVersions(w http.ResponseWriter, r *http.Request) {
+func (m *AdminMux) handleOpencodeVersions(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("refresh") == "1"
 	if force {
 		if err := m.update.server.refreshVersions(true); err != nil {
@@ -1772,8 +1791,8 @@ func (m *AdminMux) handleDshVersions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleDshVersionInstall 启动下载并安装某个 opencode 版本（异步，进度经 SSE 推送）。
-func (m *AdminMux) handleDshVersionInstall(w http.ResponseWriter, r *http.Request) {
+// handleOpencodeVersionInstall 启动下载并安装某个 opencode 版本（异步，进度经 SSE 推送）。
+func (m *AdminMux) handleOpencodeVersionInstall(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Version string `json:"version"`
 	}
@@ -1788,24 +1807,24 @@ func (m *AdminMux) handleDshVersionInstall(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, map[string]interface{}{"ok": true, "started": true, "version": body.Version})
 }
 
-// handleDshVersionCancel 取消正在进行的 opencode 版本下载/安装，并清除安装目录与下载缓存。
-func (m *AdminMux) handleDshVersionCancel(w http.ResponseWriter, r *http.Request) {
+// handleOpencodeVersionCancel 取消正在进行的 opencode 版本下载/安装，并清除安装目录与下载缓存。
+func (m *AdminMux) handleOpencodeVersionCancel(w http.ResponseWriter, r *http.Request) {
 	cancelled := m.update.server.CancelInstall()
 	writeJSON(w, map[string]interface{}{"ok": true, "cancelled": cancelled})
 }
 
-// handleDshVersionAck 收起「上一次安装的结果」（前端已把成功提示成 toast，或已关闭弹窗）。
+// handleOpencodeVersionAck 收起「上一次安装的结果」（前端已把成功提示成 toast，或已关闭弹窗）。
 //
 // 为什么需要它：安装结果（done / error / cancelled）会作为终态留在内存里给前端显示，
 // 而概览页切走会卸载、切回会重新挂载 —— 状态还在，前端就会把同一条成功提示再弹一次。
 // 前端确认收到后调一次这个接口，终态即被清掉。
-func (m *AdminMux) handleDshVersionAck(w http.ResponseWriter, r *http.Request) {
+func (m *AdminMux) handleOpencodeVersionAck(w http.ResponseWriter, r *http.Request) {
 	m.update.server.clearInstallState()
 	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
-// handleDshVersionDelete 删除一个已安装的 opencode 版本目录（当前选中的版本不允许删除）。
-func (m *AdminMux) handleDshVersionDelete(w http.ResponseWriter, r *http.Request) {
+// handleOpencodeVersionDelete 删除一个已安装的 opencode 版本目录（当前选中的版本不允许删除）。
+func (m *AdminMux) handleOpencodeVersionDelete(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Version string `json:"version"`
 	}
@@ -1820,9 +1839,9 @@ func (m *AdminMux) handleDshVersionDelete(w http.ResponseWriter, r *http.Request
 	writeJSON(w, map[string]interface{}{"ok": true, "deleted": body.Version})
 }
 
-// handleDshVersionSwitch 切换到某个已安装的 opencode 版本：写配置 → 停 opencode → 用新版本启动。
-// 后端不等 opencode 就绪（会话凭据由异步 captureDshSession 换取），前端刷新后即可看到选中标记。
-func (m *AdminMux) handleDshVersionSwitch(w http.ResponseWriter, r *http.Request) {
+// handleOpencodeVersionSwitch 切换到某个已安装的 opencode 版本：写配置 → 停 opencode → 用新版本启动。
+// 后端不等 opencode 就绪（会话凭据由异步 captureOpencodeSession 换取），前端刷新后即可看到选中标记。
+func (m *AdminMux) handleOpencodeVersionSwitch(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Version string `json:"version"`
 	}
@@ -1837,7 +1856,7 @@ func (m *AdminMux) handleDshVersionSwitch(w http.ResponseWriter, r *http.Request
 	writeJSON(w, map[string]interface{}{"ok": true, "switched": body.Version})
 }
 
-// handleDshVersionNotes 返回某个 opencode 版本的更新日志（上游 deepseek-ai/deepseek-harness
+// handleOpencodeVersionNotes 返回某个 opencode 版本的更新日志（上游 deepseek-ai/deepseek-opencode
 // 的 GitHub Release 正文，见 server.go 的 LookupVersionNotes）。
 //
 // 为什么是「点开才查」的独立接口、而不是塞进版本列表快照：日志只在用户点版本号时才要看，
@@ -1846,7 +1865,7 @@ func (m *AdminMux) handleDshVersionSwitch(w http.ResponseWriter, r *http.Request
 //
 // available=false 表示「这次没取到」（断网 / 限流），与「取到了但该版本没有日志」
 // （available=true + 两个 body 都是空串）区分开，前端据此说不同的话。
-func (m *AdminMux) handleDshVersionNotes(w http.ResponseWriter, r *http.Request) {
+func (m *AdminMux) handleOpencodeVersionNotes(w http.ResponseWriter, r *http.Request) {
 	version := r.URL.Query().Get("version")
 	// 版本号会被拼进 GitHub URL 的 tag，一律先过 validVersionArg（与安装/切换共用）。
 	if !validVersionArg(version) {
@@ -1863,7 +1882,7 @@ func (m *AdminMux) handleDshVersionNotes(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// --- 插件市场（dshmarket）API（见 market.go） ---
+// --- 插件市场（opencodemarket）API（见 market.go） ---
 
 // handleMarketInstall 安装插件市场的最新版（异步，进度经 SSE 推送）。
 func (m *AdminMux) handleMarketInstall(w http.ResponseWriter, r *http.Request) {
@@ -1935,9 +1954,9 @@ func (m *AdminMux) handleAdvancedDone(w http.ResponseWriter, r *http.Request) {
 
 // --- opencode 数据备份与恢复 API ---
 
-// handleListDshDataBackups 返回 opencode 数据备份列表（opencode-data-<版本>-<时间戳>.tar.gz）。
-func (m *AdminMux) handleListDshDataBackups(w http.ResponseWriter, r *http.Request) {
-	backups, err := m.update.ListDshDataBackups()
+// handleListOpencodeDataBackups 返回 opencode 数据备份列表（opencode-data-<版本>-<时间戳>.tar.gz）。
+func (m *AdminMux) handleListOpencodeDataBackups(w http.ResponseWriter, r *http.Request) {
+	backups, err := m.update.ListOpencodeDataBackups()
 	if err != nil {
 		writeErrU(w, http.StatusInternalServerError, "err_backup_list_failed", "读取备份列表失败: %s", "detail", err.Error())
 		return
@@ -1945,47 +1964,47 @@ func (m *AdminMux) handleListDshDataBackups(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, map[string]interface{}{"ok": true, "backups": backups})
 }
 
-type delDshDataReq struct {
+type delOpencodeDataReq struct {
 	Name string `json:"name"`
 }
 
-// handleDeleteDshDataBackup 删除一个 opencode 数据备份文件。
-func (m *AdminMux) handleDeleteDshDataBackup(w http.ResponseWriter, r *http.Request) {
-	var body delDshDataReq
+// handleDeleteOpencodeDataBackup 删除一个 opencode 数据备份文件。
+func (m *AdminMux) handleDeleteOpencodeDataBackup(w http.ResponseWriter, r *http.Request) {
+	var body delOpencodeDataReq
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
 		writeErrU(w, http.StatusBadRequest, "err_need_name", "缺少 name")
 		return
 	}
-	if err := m.update.DeleteDshDataBackup(body.Name); err != nil {
+	if err := m.update.DeleteOpencodeDataBackup(body.Name); err != nil {
 		writeErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, map[string]interface{}{"ok": true, "deleted": body.Name})
 }
 
-type dshDataRestoreReq struct {
+type opencodeDataRestoreReq struct {
 	Name string `json:"name"`
 }
 
-// handleDshDataRestore 触发 opencode 数据恢复（异步执行，前端通过 /api/opencode/data-restore/status 轮询）。
-func (m *AdminMux) handleDshDataRestore(w http.ResponseWriter, r *http.Request) {
-	var body dshDataRestoreReq
+// handleOpencodeDataRestore 触发 opencode 数据恢复（异步执行，前端通过 /api/opencode/data-restore/status 轮询）。
+func (m *AdminMux) handleOpencodeDataRestore(w http.ResponseWriter, r *http.Request) {
+	var body opencodeDataRestoreReq
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
 		writeErrU(w, http.StatusBadRequest, "err_need_name", "缺少 name")
 		return
 	}
 	dir := m.update.backupDir()
 	fullPath := filepath.Join(dir, body.Name)
-	if err := m.update.RestoreDshData(fullPath); err != nil {
+	if err := m.update.RestoreOpencodeData(fullPath); err != nil {
 		writeErrOperation(w, err)
 		return
 	}
 	writeJSON(w, map[string]interface{}{"ok": true, "started": true})
 }
 
-// handleDshDataRestoreStatus 返回当前 opencode 数据恢复状态。
-func (m *AdminMux) handleDshDataRestoreStatus(w http.ResponseWriter, r *http.Request) {
-	status := m.update.GetDshRestoreStatus()
+// handleOpencodeDataRestoreStatus 返回当前 opencode 数据恢复状态。
+func (m *AdminMux) handleOpencodeDataRestoreStatus(w http.ResponseWriter, r *http.Request) {
+	status := m.update.GetOpencodeRestoreStatus()
 	writeJSON(w, map[string]interface{}{"ok": true, "status": status})
 }
 

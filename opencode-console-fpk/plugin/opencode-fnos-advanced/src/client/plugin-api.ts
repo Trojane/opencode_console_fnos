@@ -3,7 +3,7 @@
  *
  * Every call targets `/fnos-advanced/*` resolved against `document.baseURI`, so
  * the plugin keeps working under the console's runtime base URL (`<base href>`)
- * and under the dsh sub-path mount — never hardcode an origin or a prefix.
+ * and under the opencode sub-path mount — never hardcode an origin or a prefix.
  */
 import { DEFAULT_SETTINGS, isAuthMode, normalizeBase, type PluginSettings } from '../shared/settings.ts';
 import { AUTH_BASE_KEY } from './constants.ts';
@@ -91,7 +91,7 @@ export function loadConfig(): Promise<PluginConfig> {
           if (data && typeof data === 'object') return data;
         }
       } catch { /* the plugin may be loaded from a static bundle */ }
-      return { appName: 'Harness', authBase: '' };
+      return { appName: 'Opencode', authBase: '' };
     })();
   }
   return configPromise;
@@ -169,7 +169,7 @@ export async function loadSettings(force = false): Promise<PluginSettings> {
 
 /**
  * Persist settings. A missing endpoint means the plugin was upgraded without
- * restarting dsh — say so instead of a bare 404.
+ * restarting opencode — say so instead of a bare 404.
  */
 export async function saveSettings(input: PluginSettings): Promise<PluginSettings> {
   const proxyBase = validateProxyBase(input.proxyBase);
@@ -185,7 +185,7 @@ export async function saveSettings(input: PluginSettings): Promise<PluginSetting
     }),
   });
   if (response.status === 404 || response.status === 405) {
-    throw new Error(t('宿主半侧未提供设置接口，通常是插件升级后没有重启 dsh。请重启 dsh 后再保存设置。'));
+    throw new Error(t('宿主半侧未提供设置接口，通常是插件升级后没有重启 opencode。请重启 opencode 后再保存设置。'));
   }
   const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; settings?: unknown };
   if (!response.ok || !data.ok) {
@@ -354,7 +354,7 @@ export async function isGatewayAccess(appName: string): Promise<boolean> {
 export async function authRouteExists(appName: string): Promise<boolean> {
   try {
     const response = await fetch(
-      `${window.location.origin}/app-auth/pick-user-file?appName=${encodeURIComponent(appName || 'Harness')}&directory=true`,
+      `${window.location.origin}/app-auth/pick-user-file?appName=${encodeURIComponent(appName || 'Opencode')}&directory=true`,
       {
         method: 'GET',
         credentials: 'include',
@@ -390,7 +390,7 @@ export function lanBaseFromSettings(settings: PluginSettings): string {
 
 /** Decide which fnOS entry the web authorization should use. */
 export async function resolveAuthTargets(config: PluginConfig, settings: PluginSettings): Promise<AuthTarget> {
-  const appName = config.appName || 'Harness';
+  const appName = config.appName || 'Opencode';
 
   if (await isGatewayAccess(appName)) {
     return { mode: 'gateway', base: window.location.origin, via: 'gateway' };
@@ -436,7 +436,7 @@ export function resolveAuthBase(): string {
 
   const { origin, pathname, protocol, hostname, port } = window.location;
 
-  // Served through the fnOS gateway (e.g. /app/Harness/dsh): the auth pages
+  // Served through the fnOS gateway (e.g. /app/Opencode/opencode): the auth pages
   // live on the same origin.
   if (/^\/app(?:\/|$)/.test(pathname)) return origin;
 
@@ -444,7 +444,7 @@ export function resolveAuthBase(): string {
   // its own origin as well.
   if (protocol === 'https:' && (port === '' || port === '443')) return origin;
 
-  // Served through the Harness reverse proxy (e.g. :3079): the fnOS gateway is
+  // Served through the Opencode reverse proxy (e.g. :3079): the fnOS gateway is
   // normally on the same host at 5666. An override is available through
   // DSH_FNOS_AUTH_BASE (host) or localStorage (browser).
   if (protocol === 'http:' || protocol === 'https:') {

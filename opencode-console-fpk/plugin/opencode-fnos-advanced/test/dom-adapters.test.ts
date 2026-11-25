@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (file: string): Promise<string> => readFile(path.join(root, 'src/client', file), 'utf8');
 
-test('the workspace menu is dismissed through dsh, never by removing its React-owned node', async () => {
+test('the workspace menu is dismissed through opencode, never by removing its React-owned node', async () => {
   const source = await read('workspace-menu.ts');
   const start = source.indexOf('function closeMenu');
   assert.ok(start >= 0, 'closeMenu exists');
@@ -22,7 +22,7 @@ test('the file-tree action finds the 0.2.2 row wrapper as well as the old direct
   assert.match(source, /:scope > button/);
   assert.match(source, /:scope > div > button/);
   const style = await read('style.ts');
-  assert.match(style, /\.dsh-fnos-file-row > div > button:first-child/);
+  assert.match(style, /\.opencode-fnos-file-row > div > button:first-child/);
 });
 
 test('the file-tree menu reuses the native popup before falling back', async () => {
@@ -48,7 +48,7 @@ test('the native menu adapter re-wires reveal and copy rows', async () => {
   assert.match(source, /adaptCopyItem\(menu\)/);
   assert.match(source, /openPathInFileManager\(id\)/);
   assert.match(source, /copyText\(current\)/);
-  // Only the live menu is augmented; dsh's exit phases are dismiss/replace.
+  // Only the live menu is augmented; opencode's exit phases are dismiss/replace.
   assert.match(source, /isLiveMenuPhase\(menu\.getAttribute\('data-menu-phase'\)\)/);
   // Captured targets are resolved against the owning Session before use.
   assert.match(source, /absoluteTargetPath\(captured, sessionCwd\)/);
@@ -85,12 +85,12 @@ test('the default-app row is taken over instead of duplicated', async () => {
   assert.match(source, /DEFAULT_APP_LABEL_RE/);
   // Only the disabled row is ours; an enabled one carries a resolved app.
   assert.match(source, /const disabled = button\.disabled \|\| button\.getAttribute\('aria-disabled'\) === 'true'/);
-  // The duplicate is hidden by class: dsh's React tree keeps the node.
-  assert.match(source, /classList\.add\('dsh-fnos-menu-hidden'\)/);
+  // The duplicate is hidden by class: opencode's React tree keeps the node.
+  assert.match(source, /classList\.add\('opencode-fnos-menu-hidden'\)/);
   assert.doesNotMatch(source, /openItem\.remove\(\)/);
   assert.match(source, /void openPathInFnos\(current, false\)/);
   const style = await read('style.ts');
-  assert.match(style, /\.dsh-fnos-menu-hidden/);
+  assert.match(style, /\.opencode-fnos-menu-hidden/);
 });
 
 test('native contributions resolve relative paths and fall back on a failed registration', async () => {

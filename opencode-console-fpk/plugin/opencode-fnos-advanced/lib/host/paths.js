@@ -1,15 +1,15 @@
 /**
  * Filesystem locations shared by the host routes.
  *
- * Everything the plugin reads or writes lives under dsh's own home; the location
- * follows `DSH_HOME` because dsh itself does (Harness may run with a home other
- * than `~/.dsh`).
+ * Everything the plugin reads or writes lives under opencode's own home; the location
+ * follows `DSH_HOME` because opencode itself does (Opencode may run with a home other
+ * than `~/.opencode`).
  */
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-/** Resolved dsh home directory. */
-export function dshHome() {
-    return resolve(process.env.DSH_HOME || join(homedir(), '.dsh'));
+/** Resolved opencode home directory. */
+export function opencodeHome() {
+    return resolve(process.env.DSH_HOME || join(homedir(), '.opencode'));
 }
 /** Whether `child` is `parent` or below it (no `..`-free prefix confusion). */
 export function isInsidePath(child, parent) {

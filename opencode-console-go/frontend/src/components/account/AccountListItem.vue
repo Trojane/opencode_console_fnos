@@ -10,7 +10,7 @@ defineProps<{
   label: string
   // 这一行正在切换/移除
   busy?: boolean
-  // 整体不可操作（dsh 未就绪 / 另一行正在处理）
+  // 整体不可操作（opencode 未就绪 / 另一行正在处理）
   disabled?: boolean
   // 当前是否已有生效账号：已退出登录时，这一行的「切换」实际就是「登录」
   signedIn?: boolean

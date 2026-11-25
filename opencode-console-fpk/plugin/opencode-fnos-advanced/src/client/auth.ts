@@ -82,7 +82,7 @@ export async function buildAuthUrl(
 
 /** Open the (blank) authorization popup inside a click task. */
 export function openAuthPopup(): Window | null {
-  const popup = window.open('', `dsh-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
+  const popup = window.open('', `opencode-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
   if (popup) writePopupLoading(popup);
   return popup;
 }
@@ -114,7 +114,7 @@ export interface AuthFrame {
  * Embed the fnOS authorization page in a full-screen iframe.
  *
  * The fnOS App's WebView does not reliably open popups, and the picker dialog
- * that initiated the flow lives in the dsh page — a same-window navigation
+ * that initiated the flow lives in the opencode page — a same-window navigation
  * would destroy it. The iframe keeps that page alive; the callback page posts
  * its result to `window.parent` (see host/callback-page.ts), so requestAuth
  * receives it exactly like a popup's postMessage.
@@ -124,7 +124,7 @@ export function openAuthFrame(): AuthFrame | null {
 
   let closed = false;
   const overlay = document.createElement('div');
-  overlay.setAttribute('data-dsh-fnos-auth-frame', '');
+  overlay.setAttribute('data-opencode-fnos-auth-frame', '');
   overlay.style.cssText = [
     'position:fixed',
     'inset:0',
@@ -158,7 +158,7 @@ export function openAuthFrame(): AuthFrame | null {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
   frame.srcdoc = `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;display:flex;align-items:center;justify-content:center;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",system-ui,sans-serif;color:#6a6f76;background:#f6f7f9}</style><p>${loading}</p>`;
-  // Move focus into the authorization page so dsh's global shortcuts do not
+  // Move focus into the authorization page so opencode's global shortcuts do not
   // keep handling keys behind the overlay. Cross-origin frames (direct-port
   // deployments) throw; the click into the page still focuses them.
   frame.addEventListener('load', () => {
@@ -180,9 +180,9 @@ export function openAuthFrame(): AuthFrame | null {
   }
 
   cancel.addEventListener('click', close);
-  // The dsh picker dialog closes on outside clicks. Events inside the iframe
+  // The opencode picker dialog closes on outside clicks. Events inside the iframe
   // stay in its own document, but clicks on the overlay bar/background would
-  // bubble to dsh and could close the dialog behind the authorization page.
+  // bubble to opencode and could close the dialog behind the authorization page.
   for (const type of ['pointerdown', 'mousedown', 'click', 'touchstart'] as const) {
     overlay.addEventListener(type, (event) => event.stopPropagation());
   }

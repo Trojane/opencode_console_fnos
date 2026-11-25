@@ -1,53 +1,53 @@
 /**
  * Shared constants and DOM anchors for the browser half.
  *
- * The plugin works by observation, not by importing dsh's UI packages, so every
- * selector here is an intentional contract with dsh's rendered markup (or an
+ * The plugin works by observation, not by importing opencode's UI packages, so every
+ * selector here is an intentional contract with opencode's rendered markup (or an
  * attribute the plugin itself adds). Keep the `data-*` names stable: styles,
  * scanners and the uninstall path all look them up.
  */
 
-export const LOG_PREFIX = '[dsh-fnos-advanced]';
+export const LOG_PREFIX = '[opencode-fnos-advanced]';
 
 /** postMessage envelope id used by the authorization callback page. */
-export const MSG_TYPE = 'dsh-fnos-advanced:auth';
+export const MSG_TYPE = 'opencode-fnos-advanced:auth';
 /** localStorage key the callback page writes its result to. */
-export const STORAGE_KEY = 'dsh-fnos-advanced:auth-result';
+export const STORAGE_KEY = 'opencode-fnos-advanced:auth-result';
 /** localStorage key for a browser-side fnOS base URL override. */
-export const AUTH_BASE_KEY = 'dsh-fnos-advanced:auth-base';
+export const AUTH_BASE_KEY = 'opencode-fnos-advanced:auth-base';
 /** Slot key of the plugin-center settings page. */
-export const SETTINGS_SLOT_KEY = 'dsh-fnos-advanced';
+export const SETTINGS_SLOT_KEY = 'opencode-fnos-advanced';
 
 /** Marker on the "select fnOS folder" button (and its uninstall cleanup). */
-export const BUTTON_ATTR = 'data-dsh-fnos-advanced';
+export const BUTTON_ATTR = 'data-opencode-fnos-advanced';
 /** Marker on the injected composer command row. */
-export const PICK_ITEM_ATTR = 'data-dsh-fnos-pick-file';
-/** Marker on the injected file row in dsh's "@" completion menu. */
-export const REF_PICK_ITEM_ATTR = 'data-dsh-fnos-ref-pick';
+export const PICK_ITEM_ATTR = 'data-opencode-fnos-pick-file';
+/** Marker on the injected file row in opencode's "@" completion menu. */
+export const REF_PICK_ITEM_ATTR = 'data-opencode-fnos-ref-pick';
 /** Marker on the per-row file-tree action button. */
-export const FILE_ACTION_ATTR = 'data-dsh-fnos-file-action';
-/** Marker on an action button rendered through a dsh slot (React owns that node). */
-export const SLOT_ACTION_ATTR = 'data-dsh-fnos-slot-action';
+export const FILE_ACTION_ATTR = 'data-opencode-fnos-file-action';
+/** Marker on an action button rendered through a opencode slot (React owns that node). */
+export const SLOT_ACTION_ATTR = 'data-opencode-fnos-slot-action';
 /** Marker on the injected workspace-menu rows. */
-export const OPEN_DIR_ATTR = 'data-dsh-fnos-open-dir';
-export const CHECK_DIR_ATTR = 'data-dsh-fnos-check-dir';
-export const REAUTH_DIR_ATTR = 'data-dsh-fnos-reauth-dir';
-/** Marker on dsh's native "Show in folder" row once fnOS opens it instead. */
-export const REVEAL_ITEM_ATTR = 'data-dsh-fnos-reveal';
-/** Marker on dsh's native "Open in default application" row once fnOS runs it. */
-export const OPEN_ITEM_ATTR = 'data-dsh-fnos-open';
+export const OPEN_DIR_ATTR = 'data-opencode-fnos-open-dir';
+export const CHECK_DIR_ATTR = 'data-opencode-fnos-check-dir';
+export const REAUTH_DIR_ATTR = 'data-opencode-fnos-reauth-dir';
+/** Marker on opencode's native "Show in folder" row once fnOS opens it instead. */
+export const REVEAL_ITEM_ATTR = 'data-opencode-fnos-reveal';
+/** Marker on opencode's native "Open in default application" row once fnOS runs it. */
+export const OPEN_ITEM_ATTR = 'data-opencode-fnos-open';
 /** Marker on the plugin's own row that a re-wired native row makes redundant. */
-export const HIDDEN_ITEM_ATTR = 'data-dsh-fnos-hidden';
+export const HIDDEN_ITEM_ATTR = 'data-opencode-fnos-hidden';
 
-export const STATUS_CLASS = 'dsh-fnos-advanced-status';
-export const STYLE_ID = 'dsh-fnos-advanced-style';
+export const STATUS_CLASS = 'opencode-fnos-advanced-status';
+export const STYLE_ID = 'opencode-fnos-advanced-style';
 
 /** Popup window features; sized for fnOS's authorization page. */
 export const POPUP_FEATURES = 'popup=yes,width=760,height=680,resizable=yes,scrollbars=yes';
 /** How long a web authorization may take before the flow gives up. */
 export const AUTH_TIMEOUT_MS = 5 * 60 * 1000;
 
-// Text probes. The picker is a React dialog owned by dsh, so its identity is
+// Text probes. The picker is a React dialog owned by opencode, so its identity is
 // derived from accessible labels (localized) plus structural fallbacks.
 export const WORKSPACE_TITLE_RE = /workspace|工作区/i;
 export const PATH_LABEL_RE = /(?:^|\b)(?:edit\s*path|path)(?:\b|$)|路径|编辑路径|修改路径/i;

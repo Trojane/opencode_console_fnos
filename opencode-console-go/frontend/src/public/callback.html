@@ -163,7 +163,7 @@
     // 通知原应用页面
     if (window.opener && !window.opener.closed) {
       window.opener.postMessage({
-        type: 'harness:auth-result',
+        type: 'opencode:auth-result',
         result,
       }, window.location.origin)
     }

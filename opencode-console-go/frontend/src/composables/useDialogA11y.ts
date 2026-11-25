@@ -1,7 +1,7 @@
 // useDialogA11y —— 弹窗的键盘/读屏基础能力（角色、焦点、Escape、背景 inert）。
 //
 // 控制台的弹窗都是「Teleport 到 body 的遮罩 + 面板」，此前只有鼠标能用：实测打开
-// dsh 版本弹窗后焦点仍停在触发按钮上、没有 role/aria-modal、按 Escape 不关闭，
+// opencode 版本弹窗后焦点仍停在触发按钮上、没有 role/aria-modal、按 Escape 不关闭，
 // Tab 还能跑到弹窗背后。这里把共性抽出来，各弹窗只需：
 //   1. 在面板上挂 `ref="panel"`、`tabindex="-1"`、`role="dialog"`、`aria-modal="true"`、
 //      `:aria-label="..."`；

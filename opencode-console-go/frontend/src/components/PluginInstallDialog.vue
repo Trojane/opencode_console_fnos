@@ -100,12 +100,12 @@ function submit() {
           <div class="mt-3 rounded-lg border border-line dark:border-[#2A2A32] bg-black/[0.02] dark:bg-white/[0.03] px-3 py-2.5 select-text">
             <p class="text-xs text-ink-faint dark:text-[#8A8A92] mb-1.5">{{ t('plugin_install_forms') }}</p>
             <ul class="space-y-1 font-mono text-xs text-ink-soft dark:text-[#A6A6AD] break-all">
-              <li>dsh-better-sidebar</li>
-              <li>dsh-better-sidebar@0.32.1</li>
+              <li>opencode-better-sidebar</li>
+              <li>opencode-better-sidebar@0.32.1</li>
               <li>github:owner/repo</li>
               <li>https://github.com/owner/repo</li>
               <li>/vol1/1000/plugins/my-plugin</li>
-              <li>dsh plugin add dsh-better-sidebar</li>
+              <li>opencode plugin add opencode-better-sidebar</li>
             </ul>
           </div>
 

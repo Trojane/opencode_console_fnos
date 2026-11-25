@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useDirectoriesStore } from '@/stores/directories'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toast'
-import { useDshBackup } from '@/composables/useDshBackup'
+import { useOpencodeBackup } from '@/composables/useOpencodeBackup'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { api, type WorkspaceInfo } from '@/serverapi'
 import { trimAppReady } from '@/utils/trimApp'
@@ -30,7 +30,7 @@ const { paths, loading, convertedPaths } = storeToRefs(store)
 const toast = useToastStore()
 const { t } = useI18n()
 // 只观察备份是否在跑（页头小转圈）；进度/结果在 BackupDialog 内部。
-const { running: backupRunning, sync: syncBackup } = useDshBackup()
+const { running: backupRunning, sync: syncBackup } = useOpencodeBackup()
 
 // 飞牛 App 内置 WebView 的目录授权按版本分流（见 openPicker）：
 // 1.38.0 之前 App 的宿主桥接 pickUserFile 会按共享授权处理并报鉴权异常，改走平台的
@@ -43,7 +43,7 @@ const { running: backupRunning, sync: syncBackup } = useDshBackup()
 
 // 主目录信息（来自后端 settings API 的 runtime）。主目录固定为本应用的 shares 目录，
 // 不可切换，因此没有「当前主目录 vs 默认主目录」之分。
-const homeDir = ref('') // 主目录（dsh 的 HOME）实际系统路径
+const homeDir = ref('') // 主目录（opencode 的 HOME）实际系统路径
 const homeDirConverted = ref('') // 主目录 sdk 转换后的语义路径
 
 // 备份 / 恢复弹窗的显示开关：进度、列表、恢复轮询都在各自组件内部。
@@ -63,7 +63,7 @@ const removeDirTarget = ref<string | null>(null)
 // 改动只写配置，opencode 的 cwd 在 exec 时就固定了，必须重启才生效（restartRequired）。
 const workspaceInfo = ref<WorkspaceInfo | null>(null)
 const workspaceBusy = ref('') // 正在提交的目录路径（防重复点击）
-const restartingDsh = ref(false)
+const restartingOpencode = ref(false)
 
 async function loadWorkspace() {
   try {
@@ -104,17 +104,17 @@ async function clearWorkspace() {
   }
 }
 
-async function restartDsh() {
-  if (restartingDsh.value) return
-  restartingDsh.value = true
+async function restartOpencode() {
+  if (restartingOpencode.value) return
+  restartingOpencode.value = true
   try {
-    await api.dshRestart()
+    await api.opencodeRestart()
     toast.show(t('directory_workspace_restarted'), 'success')
     await loadWorkspace()
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
-    restartingDsh.value = false
+    restartingOpencode.value = false
   }
 }
 
@@ -206,7 +206,7 @@ function handleFnosAuthReturn() {
 
 function handleAuthCallback(event: MessageEvent) {
   if (event.origin !== window.location.origin) return
-  if (event.data?.type !== 'harness:auth-result') return
+  if (event.data?.type !== 'opencode:auth-result') return
   const result = event.data.result
   // 独立 Web 环境下通过 OAuth 授权页回传的结果
   if (result) {
@@ -358,11 +358,11 @@ onBeforeUnmount(() => {
       <span class="text-xs text-ink-soft dark:text-[#A6A6AD] flex-1 min-w-0">{{ t('directory_workspace_restart_hint') }}</span>
       <button
         class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0"
-        :disabled="restartingDsh"
-        @click="restartDsh"
+        :disabled="restartingOpencode"
+        @click="restartOpencode"
       >
         <span
-          v-if="restartingDsh"
+          v-if="restartingOpencode"
           class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
         ></span>
         {{ t('directory_workspace_restart_now') }}

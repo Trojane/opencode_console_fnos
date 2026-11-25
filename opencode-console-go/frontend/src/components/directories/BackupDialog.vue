@@ -3,13 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { uiText, useI18n } from '@/composables/useI18n'
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock'
 import { useDialogA11y } from '@/composables/useDialogA11y'
-import { useDshBackup } from '@/composables/useDshBackup'
+import { useOpencodeBackup } from '@/composables/useOpencodeBackup'
 import DialogCloseButton from '@/components/DialogCloseButton.vue'
 import { formatBytes } from '@/utils/format'
 
-// 备份当前主目录 ~/.dsh 的弹窗。
+// 备份当前主目录 ~/.opencode 的弹窗。
 //
-// 备份在**服务端**异步执行（见 useDshBackup）：本组件只是观察者 ——
+// 备份在**服务端**异步执行（见 useOpencodeBackup）：本组件只是观察者 ——
 //   · 进行中 → 进度条 + 取消（取消会删掉不完整的备份文件）；
 //   · 关闭（X / 关闭按钮 / 遮罩）都不终止备份，重新打开时先同步后端进度再继续显示；
 //   · 结束时 → 结论（成功 / 已取消 / 失败）。
@@ -27,7 +27,7 @@ const {
   cancel,
   syncForDialog,
   clearResult,
-} = useDshBackup()
+} = useOpencodeBackup()
 
 useBodyScrollLock(() => props.visible)
 
@@ -40,7 +40,7 @@ const backupSyncing = ref(false)
 const backupPercent = computed(() => {
   const st = backupStatus.value
   if (!st || st.totalBytes <= 0) return 0
-  // 打包期间源目录仍可能被 dsh 写入，百分比可能略微超过 100，一律夹取。
+  // 打包期间源目录仍可能被 opencode 写入，百分比可能略微超过 100，一律夹取。
   return Math.min(100, Math.max(0, Math.round((st.bytes / st.totalBytes) * 100)))
 })
 // 总量未知（预扫描失败/空目录）时不显示百分比，交给不确定进度条（.progress-indeterminate）

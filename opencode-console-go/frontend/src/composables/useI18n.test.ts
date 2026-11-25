@@ -19,11 +19,11 @@ describe('i18n', () => {
   it('localizes mirror slugs inside backend-provided params', () => {
     const ref = {
       code: 'msg_install_from_mirror',
-      params: { mirror: 'aliyun', pkg: 'dsh', version: '0.2.2' }
+      params: { mirror: 'aliyun', pkg: 'opencode', version: '0.2.2' }
     }
-    expect(uiText('', ref)).toBe('正在从 阿里云 下载 dsh@0.2.2')
+    expect(uiText('', ref)).toBe('正在从 阿里云 下载 opencode@0.2.2')
     setLocale('en')
-    expect(uiText('', ref)).toBe('Downloading dsh@0.2.2 from Aliyun')
+    expect(uiText('', ref)).toBe('Downloading opencode@0.2.2 from Aliyun')
   })
 
   it('falls back to the backend original text when code is unknown', () => {

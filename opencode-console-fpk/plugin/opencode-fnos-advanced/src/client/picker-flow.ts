@@ -20,7 +20,7 @@ import {
 import { isAuthCancelled, isPickerCancelled } from './cancel.ts';
 import { LOG_PREFIX, POPUP_FEATURES } from './constants.ts';
 import { closePopup, randomId, writePopupLoading } from './dom.ts';
-import { fnosAppNeedsWebDirectoryAuth, isConsoleEmbeddedDsh, isFnosApp } from './env.ts';
+import { fnosAppNeedsWebDirectoryAuth, isConsoleEmbeddedOpencode, isFnosApp } from './env.ts';
 import type { PickFlow } from './flow.ts';
 import { t, translateError } from './i18n.ts';
 import { pickerParams } from './picker.ts';
@@ -43,17 +43,17 @@ interface DirectPickResult {
  * Whether the native picker bridge is unusable and the fnOS web authorization
  * page must be used instead.
  *
- * - The console's embedded dsh (dsh inside the console page's iframe) has no
+ * - The console's embedded opencode (opencode inside the console page's iframe) has no
  *   usable host bridge at all, so
  *   both file and directory picks are browser-like — even inside the fnOS App.
- * - The fnOS App icon entry (direct dsh) keeps the native picker for files.
+ * - The fnOS App icon entry (direct opencode) keeps the native picker for files.
  *   The directory flow used to be switched too, because the app's native
  *   pickUserFile applied shared-folder authorization and failed for personal
  *   folders; 1.38.0 fixes that, so only older/unknown app builds keep the
  *   workaround (see `fnosAppNeedsWebDirectoryAuth`).
  */
 function usesWebPicker(flow: PickFlow): boolean {
-  if (isConsoleEmbeddedDsh()) return true;
+  if (isConsoleEmbeddedOpencode()) return true;
   return flow.directory === true && fnosAppNeedsWebDirectoryAuth();
 }
 
@@ -86,7 +86,7 @@ export async function runPickFlow(button: HTMLButtonElement, flow: PickFlow): Pr
   // iframe surface needs no popup; host environments use the native picker.
   let popup: Window | null = null;
   if (!useFrame && (webPicker || !isHostLikeWindow())) {
-    popup = window.open('', `dsh-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
+    popup = window.open('', `opencode-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
     if (popup) writePopupLoading(popup);
   }
 
@@ -107,7 +107,7 @@ export async function runPickFlow(button: HTMLButtonElement, flow: PickFlow): Pr
     }
 
     const config = await loadConfig();
-    const appName = config.appName || 'Harness';
+    const appName = config.appName || 'Opencode';
     const settings = await loadSettings();
     const target = await resolveAuthTargets(config, settings);
 
@@ -119,7 +119,7 @@ export async function runPickFlow(button: HTMLButtonElement, flow: PickFlow): Pr
 
     if (!useFrame) {
       if (!popup || popup.closed) {
-        popup = window.open('', `dsh-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
+        popup = window.open('', `opencode-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
       }
       if (!popup) throw new Error(t('浏览器拦截了授权窗口，请允许弹窗后重试。'));
     }
@@ -154,7 +154,7 @@ export async function finishPick(flow: PickFlow, paths: string[]): Promise<void>
 
 /**
  * In fnOS desktop the official SDK can open the native picker directly through
- * the host bridge. The console's embedded dsh has no usable bridge; before
+ * the host bridge. The console's embedded opencode has no usable bridge; before
  * 1.38.0 the fnOS App's pickUserFile bridge also applies shared-folder
  * authorization (fails for personal folders), so those flows use the web
  * authorization page. Other bridge features (file details / open /
@@ -226,7 +226,7 @@ export async function startAuthFlow(
     surface = frame.surface;
   } else {
     if (!popup || popup.closed) {
-      popup = window.open('', `dsh-fnos-advanced-auth-${state}`, POPUP_FEATURES);
+      popup = window.open('', `opencode-fnos-advanced-auth-${state}`, POPUP_FEATURES);
     }
     if (!popup) throw new Error(t('浏览器拦截了授权窗口，请允许弹窗后重试。'));
     writePopupLoading(popup);
@@ -294,27 +294,27 @@ export function showAuthChooser(flow: PickFlow, appName: string, choices: AuthCh
   flow.setLabel(t('选择授权入口…'));
 
   const panel = document.createElement('div');
-  panel.className = 'dsh-fnos-advanced-chooser';
+  panel.className = 'opencode-fnos-advanced-chooser';
   panel.setAttribute('role', 'menu');
   panel.setAttribute('aria-label', t('选择授权入口'));
 
   const title = document.createElement('div');
-  title.className = 'dsh-fnos-advanced-chooser-title';
+  title.className = 'opencode-fnos-advanced-chooser-title';
   title.textContent = t('选择授权入口');
   panel.appendChild(title);
 
   for (const choice of choices) {
     const option = document.createElement('button');
     option.type = 'button';
-    option.className = 'dsh-fnos-advanced-chooser-option';
+    option.className = 'opencode-fnos-advanced-chooser-option';
     option.setAttribute('role', 'menuitem');
 
     const label = document.createElement('span');
-    label.className = 'dsh-fnos-advanced-chooser-label';
+    label.className = 'opencode-fnos-advanced-chooser-label';
     label.textContent = choice.label;
 
     const detail = document.createElement('span');
-    detail.className = 'dsh-fnos-advanced-chooser-detail';
+    detail.className = 'opencode-fnos-advanced-chooser-detail';
     detail.textContent = choice.detail;
 
     option.append(label, detail);
@@ -331,7 +331,7 @@ export function showAuthChooser(flow: PickFlow, appName: string, choices: AuthCh
 
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.className = 'dsh-fnos-advanced-chooser-cancel';
+  cancel.className = 'opencode-fnos-advanced-chooser-cancel';
   cancel.textContent = t('取消');
   cancel.addEventListener('click', (event) => {
     event.preventDefault();
@@ -345,5 +345,5 @@ export function showAuthChooser(flow: PickFlow, appName: string, choices: AuthCh
 }
 
 function removeChooser(anchor: Element): void {
-  anchor.querySelectorAll('.dsh-fnos-advanced-chooser').forEach((node) => node.remove());
+  anchor.querySelectorAll('.opencode-fnos-advanced-chooser').forEach((node) => node.remove());
 }

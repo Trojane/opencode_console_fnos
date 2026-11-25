@@ -1,10 +1,10 @@
-// src/composables/useHideAlphaVersions.ts —— dsh 版本弹窗里的「隐藏alpha」开关。
+// src/composables/useHideAlphaVersions.ts —— opencode 版本弹窗里的「隐藏alpha」开关。
 //
 // 与主题 / 语言同一类**纯浏览器偏好**：只写 localStorage，不落后端、不需要点保存，
 // 换浏览器或清缓存就回到默认（显示 alpha）。设置项就在弹窗「刷新」那一行的左侧。
 import { readonly, ref, type Ref } from 'vue'
 
-const STORAGE_KEY = 'dsh-versions-hide-alpha'
+const STORAGE_KEY = 'opencode-versions-hide-alpha'
 
 // localStorage 在隐私模式 / 被禁用的 WebView 里连读都会抛错：读不到就按默认值（显示），
 // 不让一个显示偏好把整个弹窗拖崩。

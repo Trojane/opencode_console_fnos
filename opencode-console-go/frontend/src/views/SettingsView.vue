@@ -6,27 +6,27 @@ import { useToastStore } from '@/stores/toast'
 import { useI18n, setLocale } from '@/composables/useI18n'
 import { useTheme } from '@/composables/useTheme'
 import PageHeader from '@/components/PageHeader.vue'
-import DshEnvDialog from '@/components/DshEnvDialog.vue'
+import OpencodeEnvDialog from '@/components/OpencodeEnvDialog.vue'
 import AboutDialog from '@/components/AboutDialog.vue'
 import { icons } from '@/utils/icons'
 
 // 设置页的字段分**两类**，动之前先看清属于哪一类（新增字段时同样要归到某一类）：
 //
 // ① 即时保存 —— 改动/增删立刻 store.save() 落盘，不需要点「保存配置」：
-//    · 「代理dsh」开关 —— 重启 dsh 生效（代理是 dsh 启动时下发的环境变量）
-//    · 「自动设置」（堆内存）开关 —— 重启 dsh 生效
+//    · 「代理opencode」开关 —— 重启 opencode 生效（代理是 opencode 启动时下发的环境变量）
+//    · 「自动设置」（堆内存）开关 —— 重启 opencode 生效
 //    · 「启用登录鉴权」开关 —— 立即生效
 //    · 控制台设置（主题/语言）—— 只写浏览器 localStorage，连后端都不过
 //    这些项各自弹的提示见下面各 on* 处理函数。
 //
 // ② 需点「保存配置」才落盘 —— 只改本地 config，改动后**不生效也不落盘**：
-//    · 代理地址（proxyAddr）—— 保存后落盘；dsh 需重启才用上新地址
-//    · npm 镜像源（npmRegistry）—— 保存后落盘；dsh / 插件下一次安装、更新与版本检测即用新源
-//    · dsh 端口（dshPort）—— 保存后落盘；dsh 运行中时该输入框禁用（后端保存时保留旧值）
+//    · 代理地址（proxyAddr）—— 保存后落盘；opencode 需重启才用上新地址
+//    · npm 镜像源（npmRegistry）—— 保存后落盘；opencode / 插件下一次安装、更新与版本检测即用新源
+//    · opencode 端口（opencodePort）—— 保存后落盘；opencode 运行中时该输入框禁用（后端保存时保留旧值）
 //    · 反代监听端口（proxyPort）—— 保存时**即时重绑**监听（绑定失败则整次拒绝保存）
-//    · node 堆内存上限（dshMemLimit）—— 保存后落盘；重启 dsh 生效
-//    · 自定义环境变量开关（dshEnvEnabled）—— 保存后落盘；重启 dsh 生效
-//      （变量表本身由弹窗单独加密落盘，见 DshEnvDialog；开关只决定要不要注入）
+//    · node 堆内存上限（opencodeMemLimit）—— 保存后落盘；重启 opencode 生效
+//    · 自定义环境变量开关（opencodeEnvEnabled）—— 保存后落盘；重启 opencode 生效
+//      （变量表本身由弹窗单独加密落盘，见 OpencodeEnvDialog；开关只决定要不要注入）
 //    · 访问密码（password）—— 保存后落盘；下次登录校验用新密码
 //    · 登录有效期（authTTLHours）—— 保存后落盘；立即影响后续签发/校验
 //    这一类统一走 onPendingChange()：改动后在标题栏显示「未保存」，并弹一次「保存后生效」。
@@ -43,15 +43,15 @@ const { locale } = useI18n()
 
 // 「自定义环境变量」弹窗：变量表单独落盘（变量值加密），开关走设置页的「保存配置」
 const envDialogOpen = ref(false)
-function onDshEnvSaved() {
-  store.markDshEnvDirty()
-  if (!config.value.dshEnvEnabled) {
+function onOpencodeEnvSaved() {
+  store.markOpencodeEnvDirty()
+  if (!config.value.opencodeEnvEnabled) {
     // 变量表已落盘，但开关没开 —— 提醒用户还要打开开关并保存
-    toast.show(t('dsh_env_saved_enable'), 'info', 6000)
+    toast.show(t('opencode_env_saved_enable'), 'info', 6000)
   } else if (store.status?.running) {
-    toast.show(t('dsh_env_saved_apply'), 'info', 6000)
+    toast.show(t('opencode_env_saved_apply'), 'info', 6000)
   } else {
-    toast.show(t('dsh_env_saved_plain'), 'success')
+    toast.show(t('opencode_env_saved_plain'), 'success')
   }
 }
 
@@ -100,7 +100,7 @@ function validatePassword(pwd: string): string {
   return ''
 }
 
-// 用户可配置端口（dsh 端口 / 反代监听端口）的取值范围，与后端 config.go 的
+// 用户可配置端口（opencode 端口 / 反代监听端口）的取值范围，与后端 config.go 的
 // minListenPort/maxListenPort 保持一致：下限 1025 是刻意的 —— 应用以自身 uid
 // （非 root）运行，绑定 <1025 的特权端口需要 CAP_NET_BIND_SERVICE，注定失败。
 const PORT_MIN = 1025
@@ -120,7 +120,7 @@ function submit() {
   // 端口校验（后端 handleSaveSettings 有同一套校验，这里先拦一道给出可读提示）：
   // 两个端口都必须落在 1025-65535，且不能相同 —— 相同会争抢同一个 TCP 端口。
   const validPort = (p: unknown) => Number.isInteger(p) && (p as number) >= PORT_MIN && (p as number) <= PORT_MAX
-  if (!validPort(config.value.dshPort)) {
+  if (!validPort(config.value.opencodePort)) {
     toast.show(t('settings_port_invalid', { min: PORT_MIN, max: PORT_MAX }), 'error')
     return
   }
@@ -128,7 +128,7 @@ function submit() {
     toast.show(t('settings_port_invalid', { min: PORT_MIN, max: PORT_MAX }), 'error')
     return
   }
-  if (config.value.proxyPort === config.value.dshPort) {
+  if (config.value.proxyPort === config.value.opencodePort) {
     toast.show(t('settings_port_same'), 'error')
     return
   }
@@ -170,13 +170,13 @@ onMounted(() => store.load())
 // 以下即时保存都要看 store.save() 的返回值：返回 false 表示这次保存被拒绝
 // （如堆内存上限过低）或后端报错，此时不能再弹「已保存」的成功提示。
 
-// 「代理dsh」开关：即时保存，提示需重启 dsh 生效（代理是 dsh 启动时下发的环境变量）
+// 「代理opencode」开关：即时保存，提示需重启 opencode 生效（代理是 opencode 启动时下发的环境变量）
 async function onProxyToggle() {
   if (!(await store.save(false))) return
   toast.show(t('saved_proxy_restart'), 'info', 5000)
 }
 
-// 堆内存「自动设置」开关：即时保存，提示需重启 dsh 生效。
+// 堆内存「自动设置」开关：即时保存，提示需重启 opencode 生效。
 // 注意：保存被拒时（手动值 < MEM_LIMIT_MIN_MB）**不把开关回滚**，与鉴权开关的处理
 // 相反 —— 回滚成「自动设置」会让上面的输入框重新禁用，用户就没法把值改大了。
 async function onMemAutoToggle() {
@@ -193,11 +193,11 @@ async function onMemAutoToggle() {
 // 探测不到（后端返回 0）时显示空，避免让用户以为上限是 0。
 const memLimit = computed<number | string>({
   get: () =>
-    config.value.dshMemAuto
+    config.value.opencodeMemAuto
       ? (runtime.value?.nodeHeapLimitMB || '')
-      : config.value.dshMemLimit,
+      : config.value.opencodeMemLimit,
   set: (v) => {
-    config.value.dshMemLimit = Number(v) || 0
+    config.value.opencodeMemLimit = Number(v) || 0
   }
 })
 
@@ -232,7 +232,7 @@ async function onAuthToggle() {
          桌面固定两列（2×2：控制台设置卡片在桌面隐藏），窄屏沿用 .g-card-grid
          的自适应列数（手机为单列）。 -->
     <div class="g-card-grid g-card-grid-2 g-fade-in">
-      <!-- ① 端口：dsh 端口 / 反代监听端口 -->
+      <!-- ① 端口：opencode 端口 / 反代监听端口 -->
       <section class="g-card g-card-hover p-5 flex flex-col">
         <h2 class="font-display text-base font-semibold text-ink dark:text-white pb-3 mb-4 border-b border-line dark:border-[#2A2A32]">
           {{ t('settings_card_port') }}
@@ -240,9 +240,9 @@ async function onAuthToggle() {
 
         <div class="flex flex-col gap-4">
           <div>
-            <label class="block text-sm text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('settings_dsh_port') }}</label>
+            <label class="block text-sm text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('settings_opencode_port') }}</label>
             <input
-              v-model.number="config.dshPort"
+              v-model.number="config.opencodePort"
               type="number"
               :min="PORT_MIN"
               :max="PORT_MAX"
@@ -251,10 +251,10 @@ async function onAuthToggle() {
               class="g-input disabled:cursor-not-allowed"
               @change="onPendingChange"
             />
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1.5">{{ t('settings_dsh_port_hint') }}</p>
+            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1.5">{{ t('settings_opencode_port_hint') }}</p>
           </div>
 
-          <!-- 反向代理监听端口（外部端口访问）：由 harness 自己监听，保存后即时重绑生效 -->
+          <!-- 反向代理监听端口（外部端口访问）：由 opencode 自己监听，保存后即时重绑生效 -->
           <div>
             <label class="block text-sm text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('settings_proxy_port') }}</label>
             <input
@@ -281,7 +281,7 @@ async function onAuthToggle() {
           <!-- node 堆内存上限（MB，单位已在标签里说明，输入框内不再重复） -->
           <div>
             <label class="block text-sm text-ink-soft dark:text-[#A6A6AD] mb-1.5">
-              {{ t('settings_dsh_mem_limit') }} <span class="text-ink-faint">{{ t('settings_dsh_mem_mb') }}</span>
+              {{ t('settings_opencode_mem_limit') }} <span class="text-ink-faint">{{ t('settings_opencode_mem_mb') }}</span>
             </label>
             <input
               v-model.number="memLimit"
@@ -289,7 +289,7 @@ async function onAuthToggle() {
               min="1"
               max="65536"
               autocomplete="off"
-              :disabled="config.dshMemAuto"
+              :disabled="config.opencodeMemAuto"
               class="g-input disabled:cursor-not-allowed"
               @change="onPendingChange"
             />
@@ -298,19 +298,19 @@ async function onAuthToggle() {
                    （阻止逻辑在 store.save()，后端有同阈值校验兜底）；
                  - 其余情况：自动设置时说明当前上限由系统 node 决定，手动时给一般提示。 -->
             <p v-if="memLimitLevel === 'danger'" class="text-xs text-danger-ink mt-1.5">
-              {{ t('settings_dsh_mem_too_low') }}
+              {{ t('settings_opencode_mem_too_low') }}
             </p>
             <p v-else-if="memLimitLevel === 'warn'" class="text-xs text-warning-ink mt-1.5">
-              {{ t('settings_dsh_mem_warn') }}
+              {{ t('settings_opencode_mem_warn') }}
             </p>
             <p v-else class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1.5">
-              {{ config.dshMemAuto ? t('settings_dsh_mem_auto_hint') : t('settings_dsh_mem_hint') }}
+              {{ config.opencodeMemAuto ? t('settings_opencode_mem_auto_hint') : t('settings_opencode_mem_hint') }}
             </p>
             <!-- 自动设置开关：关闭时传 NODE_OPTIONS，由系统 node 自动分配内存 -->
             <div class="flex items-center justify-between gap-3 mt-3">
-              <span class="text-sm text-ink dark:text-[#EDEDF0]">{{ t('settings_dsh_mem_auto') }}</span>
+              <span class="text-sm text-ink dark:text-[#EDEDF0]">{{ t('settings_opencode_mem_auto') }}</span>
               <label class="relative inline-flex items-center cursor-pointer flex-shrink-0">
-                <input type="checkbox" v-model="config.dshMemAuto" class="sr-only peer" @change="onMemAutoToggle">
+                <input type="checkbox" v-model="config.opencodeMemAuto" class="sr-only peer" @change="onMemAutoToggle">
                 <span class="w-11 h-6 bg-[#E8E8EC] dark:bg-[#2A2A32] rounded-full peer peer-checked:bg-brand transition-colors"></span>
                 <span class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></span>
               </label>
@@ -318,27 +318,27 @@ async function onAuthToggle() {
           </div>
 
           <!-- 自定义环境变量：开关只决定 buildEnv 要不要注入；变量表由齿轮弹窗单独
-               落盘（变量值加密，见 DshEnvDialog）。改完需点「保存配置」并重启 dsh 才生效。 -->
+               落盘（变量值加密，见 OpencodeEnvDialog）。改完需点「保存配置」并重启 opencode 才生效。 -->
           <div class="pt-4 border-t border-line dark:border-[#2A2A32]">
             <div class="flex items-center justify-between gap-3">
-              <span class="text-sm font-medium text-ink dark:text-[#EDEDF0]">{{ t('settings_dsh_env') }}</span>
+              <span class="text-sm font-medium text-ink dark:text-[#EDEDF0]">{{ t('settings_opencode_env') }}</span>
               <div class="flex items-center gap-2 shrink-0">
                 <button
                   class="g-btn-secondary !h-8 !w-8 !p-0"
-                  :title="t('settings_dsh_env_edit')"
-                  :aria-label="t('settings_dsh_env_edit')"
+                  :title="t('settings_opencode_env_edit')"
+                  :aria-label="t('settings_opencode_env_edit')"
                   @click="envDialogOpen = true"
                 >
                   <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
                 <label class="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-                  <input type="checkbox" v-model="config.dshEnvEnabled" class="sr-only peer" :aria-label="t('settings_dsh_env')" @change="onPendingChange">
+                  <input type="checkbox" v-model="config.opencodeEnvEnabled" class="sr-only peer" :aria-label="t('settings_opencode_env')" @change="onPendingChange">
                   <span class="w-11 h-6 bg-[#E8E8EC] dark:bg-[#2A2A32] rounded-full peer peer-checked:bg-brand transition-colors"></span>
                   <span class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></span>
                 </label>
               </div>
             </div>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1.5">{{ t('settings_dsh_env_hint') }}</p>
+            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1.5">{{ t('settings_opencode_env_hint') }}</p>
           </div>
         </div>
       </section>
@@ -406,7 +406,7 @@ async function onAuthToggle() {
         </div>
       </section>
 
-      <!-- ④ 加速设置：「代理dsh」开关 + 代理地址（开启时显示）+ npm 镜像源。
+      <!-- ④ 加速设置：「代理opencode」开关 + 代理地址（开启时显示）+ npm 镜像源。
            位置在「登录鉴权」之后（用户指定的卡片顺序）。 -->
       <section class="g-card g-card-hover p-5 flex flex-col">
         <h2 class="font-display text-base font-semibold text-ink dark:text-white pb-3 mb-4 border-b border-line dark:border-[#2A2A32]">
@@ -423,15 +423,15 @@ async function onAuthToggle() {
         </label>
         <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1.5">{{ t('settings_enable_proxy_hint') }}</p>
 
-        <!-- 代理地址：只在「代理dsh」开启时显示。
-             dsh 版本安装与插件市场安装都是直连 npm 镜像源，不受这个开关影响。 -->
+        <!-- 代理地址：只在「代理opencode」开启时显示。
+             opencode 版本安装与插件市场安装都是直连 npm 镜像源，不受这个开关影响。 -->
         <div v-if="config.proxyEnabled" class="mt-4">
           <label class="block text-sm text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('settings_proxy_addr') }}</label>
           <input v-model="config.proxyAddr" :placeholder="t('settings_proxy_addr')" class="g-input" autocomplete="off" @change="onPendingChange" />
           <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1.5">{{ t('settings_proxy_hint') }}</p>
         </div>
 
-        <!-- npm 镜像源：dsh 服务与两个受管插件（市场 / 增强插件）的安装、更新与版本检测
+        <!-- npm 镜像源：opencode 服务与两个受管插件（市场 / 增强插件）的安装、更新与版本检测
              都使用这里选中的源（只用所选源，失败会提示换源）。改完需点「保存配置」才落盘生效。
              它和代理无关，所以不放在 v-if="config.proxyEnabled" 里面。 -->
         <div class="mt-4">
@@ -477,7 +477,7 @@ async function onAuthToggle() {
     </div>
 
     <!-- 自定义环境变量弹窗：变量表由它自己落盘（变量值加密）；开关仍走设置页的「保存配置」 -->
-    <DshEnvDialog v-model:visible="envDialogOpen" @saved="onDshEnvSaved" />
+    <OpencodeEnvDialog v-model:visible="envDialogOpen" @saved="onOpencodeEnvSaved" />
 
     <!-- 关于弹窗 -->
     <AboutDialog v-model:visible="aboutVisible" />

@@ -5,7 +5,7 @@ import { useBodyScrollLock } from '@/composables/useBodyScrollLock'
 import { useDialogA11y } from '@/composables/useDialogA11y'
 import DialogCloseButton from '@/components/DialogCloseButton.vue'
 
-// ReleaseNotesDialog.vue —— 「某个版本的更新日志」弹窗（dsh 版本列表 / 插件市场共用）。
+// ReleaseNotesDialog.vue —— 「某个版本的更新日志」弹窗（opencode 版本列表 / 插件市场共用）。
 //
 // 结构刻意极简（用户要求）：只有右上角的关闭按钮 + 标题（版本号）+ 正文，**没有任何底部
 // 操作行** —— 它只是一个阅读面板，没有可执行的动作。因此标题行用普通的 .g-dialog-title

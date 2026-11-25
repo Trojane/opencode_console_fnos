@@ -1,13 +1,13 @@
 /**
  * Diagnostics: where the DOM anchors were last seen.
  *
- * The plugin-center settings page is not the conversation page: dsh unmounts the
+ * The plugin-center settings page is not the conversation page: opencode unmounts the
  * conversation (composer and right sidebar) while the plugin page is open, so a
  * live `document.querySelector` there can never find either anchor. The scanners
  * that run on the conversation page record their observation here instead, and
  * the panel reports the last one with its time. That is the difference between
  * "this browser has not opened the conversation yet" and "the composer region is
- * there but its file input is gone" (a dsh markup change).
+ * there but its file input is gone" (a opencode markup change).
  */
 
 export interface AnchorObservation {
@@ -31,7 +31,7 @@ const observations: Record<AnchorName, AnchorObservation | null> = {
 };
 
 /**
- * The composer region must contain dsh's multi-file input; the picker attaches
+ * The composer region must contain opencode's multi-file input; the picker attaches
  * picked paths to exactly that input. No region means "not on the conversation
  * page" and returns null so an earlier observation is kept.
  */
@@ -104,7 +104,7 @@ export function recordAnchorObservations(now: number = Date.now()): void {
     Array.from(document.querySelectorAll('[data-files-root]'), (root) => ({
       rows: root.querySelectorAll('[data-files-entry][data-files-path]').length,
       // Row-shaped elements without the anchors mean the markup changed. `li` is
-      // dsh's row element in every version this plugin has shipped against, but
+      // opencode's row element in every version this plugin has shipped against, but
       // `[data-files-entry]` alone already proves "rows exist" even if the tag
       // changes — without it a renamed element was reported as an empty folder.
       rowLike: root.querySelectorAll('[data-files-entry], li, [role="treeitem"]').length,

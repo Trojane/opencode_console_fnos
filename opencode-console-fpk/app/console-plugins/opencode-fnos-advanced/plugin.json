@@ -1,0 +1,8 @@
+{
+  "id": "opencode-fnos-advanced",
+  "name": "增强插件（目录桥）",
+  "version": "1.0.0",
+  "author": "opencode_console",
+  "description": "给控制台补上「目录」页签：授权飞牛共享目录、在文件管理器里打开、设为 opencode 的工作目录。卸载后页签隐藏。",
+  "features": ["directories"]
+}

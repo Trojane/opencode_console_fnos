@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Compon
 import { storeToRefs } from 'pinia'
 import { usePluginsStore } from '@/stores/plugins'
 import { useSettingsStore } from '@/stores/settings'
+import { useConsolePluginsStore } from '@/stores/consolePlugins'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, uiText, useI18n, type I18nKey } from '@/composables/useI18n'
 import { api, type PluginInfo, type PluginUpdateEntry } from '@/serverapi'
@@ -21,6 +22,76 @@ import { usePluginUpdateChecks } from '@/composables/usePluginUpdateChecks'
 
 const store = usePluginsStore()
 const { plugins, pluginsLoading } = storeToRefs(store)
+
+// ===== 控制台插件（console plugin）=====
+// 与下面的 opencode 插件不是一回事：这里装的是控制台自己的扩展包，装完立刻点亮/隐藏
+// 对应页签（例如增强插件带 features:["directories"] → 侧边栏出现「目录」）。
+const consolePlugins = useConsolePluginsStore()
+const consoleFileInput = ref<HTMLInputElement | null>(null)
+const consoleNasPath = ref('')
+const consoleBusy = ref('')
+const consoleUploading = ref(false)
+
+async function installConsolePlugin(id: string) {
+  if (consoleBusy.value) return
+  consoleBusy.value = id
+  try {
+    await consolePlugins.install(id)
+    toast.show(t('console_plugin_installed'), 'success')
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    consoleBusy.value = ''
+  }
+}
+
+async function uninstallConsolePlugin(id: string) {
+  if (consoleBusy.value) return
+  consoleBusy.value = id
+  try {
+    await consolePlugins.uninstall(id)
+    toast.show(t('console_plugin_removed'), 'success')
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    consoleBusy.value = ''
+  }
+}
+
+function pickConsolePackage() {
+  consoleFileInput.value?.click()
+}
+
+async function onConsoleFilePicked(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  consoleUploading.value = true
+  try {
+    await consolePlugins.upload(file)
+    toast.show(t('console_plugin_installed'), 'success')
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    consoleUploading.value = false
+  }
+}
+
+async function installConsoleFromNas() {
+  const p = consoleNasPath.value.trim()
+  if (!p || consoleBusy.value) return
+  consoleBusy.value = 'nas'
+  try {
+    await consolePlugins.installFromPath(p)
+    consoleNasPath.value = ''
+    toast.show(t('console_plugin_installed'), 'success')
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    consoleBusy.value = ''
+  }
+}
 const settingsStore = useSettingsStore()
 const toast = useToastStore()
 const { t } = useI18n()
@@ -31,14 +102,14 @@ const { t } = useI18n()
 // 文件后面的「检查更新」一节。手动检查的结果存在模块级（见 usePluginUpdateChecks），
 // 切子页面回来仍然有效；后台结果由页面轮询后端缓存补齐。
 //
-// 与官方插件中心一致：只把「比当前版本新、非预发布、未废弃、与当前 dsh 兼容」的版本当作
+// 与官方插件中心一致：只把「比当前版本新、非预发布、未废弃、与当前 opencode 兼容」的版本当作
 // 候选（判定在 backend/plugin_update.go）。手动检查按插件、异步；后台结果来自每小时的
 // 定时检测（内存缓存，页面轮询）。
 // 手动检查的结果存模块级（切子页面不丢），见 usePluginUpdateChecks。
 const { checks: updateChecks } = usePluginUpdateChecks()
 
 // 后台定时检测（每小时）的结果：市场/增强插件之外、其它插件在镜像源上有没有新版本。
-// 页面只轮询这份**内存缓存**（GET /api/plugins/updates，不联网、不起 `dsh plugin list`），
+// 页面只轮询这份**内存缓存**（GET /api/plugins/updates，不联网、不起 `opencode plugin list`），
 // 拿到后直接体现在卡片上；手动点单卡检查的结果优先于它。
 const backgroundUpdates = ref<Record<string, PluginUpdateEntry>>({})
 
@@ -49,7 +120,7 @@ const cardUpdates = computed(() =>
   resolveCardUpdates(plugins.value, updateChecks.value, backgroundUpdates.value)
 )
 
-// --- 顶栏下的分类筛选 + 实时搜索（纯前端过滤已拉取的列表，不再跑 dsh 命令）---
+// --- 顶栏下的分类筛选 + 实时搜索（纯前端过滤已拉取的列表，不再跑 opencode 命令）---
 //
 // 口径（什么算「已停用」、搜索匹配哪个字段）在 utils/pluginFilter.ts，那里有回归测试；
 // 这里只负责状态与渲染。
@@ -68,7 +139,7 @@ function isPluginUpdatable(p: PluginInfo): boolean {
 }
 
 // 计数只在「列表加载结束」的时刻更新：启停 / 卸载 / 重置后的重拉会先清空 store 里的
-// plugins 再置 loading（那条 dsh 命令要 1~3 秒）。直接按当前列表算计数，四个按钮和
+// plugins 再置 loading（那条 opencode 命令要 1~3 秒）。直接按当前列表算计数，四个按钮和
 // 搜索框会在重拉窗口里整个消失再出现；加载中沿用上一次的数量就没有这个闪烁。
 // 「可更新」还跟着更新状态变（手动检查 / 后台轮询），所以把 cardUpdates 也作为依赖。
 const filterCounts = ref<FilterCounts>({ all: 0, enabled: 0, disabled: 0, updatable: 0 })
@@ -106,7 +177,7 @@ const removingPlugin = ref<string | null>(null)
 const resetting = ref(false)
 // 正在切换启停状态的插件名
 const togglingPlugin = ref<string | null>(null)
-// 需重启 dsh 才能生效的插件（列表内联提示条 + 重启生效按钮）
+// 需重启 opencode 才能生效的插件（列表内联提示条 + 重启生效按钮）
 const needsRestartPlugin = ref<string | null>(null)
 const restarting = ref(false)
 const restartDialogVisible = ref(false)
@@ -176,7 +247,7 @@ async function resetPlugins() {
   try {
     const p = await api.resetPlugins()
     if (p.ok) {
-      // 重置请求已返回，后台正在重启 dsh 并触发 node-pty 自动 patch，提示用户
+      // 重置请求已返回，后台正在重启 opencode 并触发 node-pty 自动 patch，提示用户
       toast.show(t('plugin_reset_started'), 'success')
     } else {
       toast.show(uiText(p.error, p, t('plugin_reset_failed')), 'error')
@@ -192,10 +263,10 @@ async function resetPlugins() {
   }
 }
 
-// 切换插件启停状态（按官方 dsh 的包级开关增删 dsh.profile.bundles，依赖保留）。
+// 切换插件启停状态（按官方 opencode 的包级开关增删 opencode.profile.bundles，依赖保留）。
 // 成功后再依据是否需要重启决定提示方式：
 //   - 需要重启（客户端插件/带原生依赖）：不弹 toast，改在列表内联提示 + 重启生效按钮
-//   - 仅需刷新：弹 toast 提示刷新 dsh 页面
+//   - 仅需刷新：弹 toast 提示刷新 opencode 页面
 async function togglePlugin(p: { name: string; disabled?: boolean }) {
   const enable = !!p.disabled
   togglingPlugin.value = p.name
@@ -216,7 +287,7 @@ async function togglePlugin(p: { name: string; disabled?: boolean }) {
         )
       }
       // 命令跑完才重拉列表：滚动快照由 reloadKeepingScroll 在清缓存**之前**拍。
-      // 不能在发命令前拍 —— 那条 `dsh plugin …` 要 1~3 秒，期间用户还在滚，
+      // 不能在发命令前拍 —— 那条 `opencode plugin …` 要 1~3 秒，期间用户还在滚，
       // 还原时会被拽回点击时的位置。
       await reloadKeepingScroll()
     } else {
@@ -231,7 +302,7 @@ async function togglePlugin(p: { name: string; disabled?: boolean }) {
 
 // 点击“重启生效”：与概览页重启按钮一致，先弹二次确认再调用 settings store 的重启逻辑。
 //
-// 「重启生效」就是停 dsh 的入口：插件的安装/卸载在 dsh 进程内持有 profile 写锁，停 dsh 会
+// 「重启生效」就是停 opencode 的入口：插件的安装/卸载在 opencode 进程内持有 profile 写锁，停 opencode 会
 // 把持有者一起带走 —— 安装白做，还留下陈旧锁（之后插件列表与安装会白等 120 秒）。
 // 因此弹窗打开时按需查一次「有没有插件操作在跑」（GET /api/opencode/busy），把代价说清楚；
 // 但**刻意不硬挡**：点它是用户的即时意图。查询不阻塞弹窗（先显示，答案到了再补提示），
@@ -247,13 +318,13 @@ function confirmRestart() {
   restartBusy.value = null
   const req = ++restartBusyReq
   api
-    .dshBusy()
+    .opencodeBusy()
     .then((r) => {
       // 期间用户可能已确认/关闭弹窗：丢弃过期结果
       if (req === restartBusyReq && restartDialogVisible.value) restartBusy.value = r
     })
     .catch(() => {
-      // dsh 不可达等查询失败：不显示提示，也不影响弹窗继续操作
+      // opencode 不可达等查询失败：不显示提示，也不影响弹窗继续操作
       if (req === restartBusyReq) restartBusy.value = null
     })
 }
@@ -264,7 +335,7 @@ const restartBusyText = computed(() => {
   if (!b?.busy) return ''
   const detail = b.detail?.trim() || ''
   return b.source === 'console'
-    ? t('lifecycle_busy_console', { detail: detail || 'dsh plugin …' })
+    ? t('lifecycle_busy_console', { detail: detail || 'opencode plugin …' })
     : t('lifecycle_busy_market', { detail: detail || t('lifecycle_busy_unknown_target') })
 })
 
@@ -273,9 +344,9 @@ async function executeRestart() {
   restartTarget.value = null
   restartDialogVisible.value = false
   try {
-    // restartDsh() 自己会弹错误 toast 并返回 false —— 不要在失败时也把提示条收掉，
+    // restartOpencode() 自己会弹错误 toast 并返回 false —— 不要在失败时也把提示条收掉，
     // 那会让「插件还没生效」看起来像已经生效。
-    if (await settingsStore.restartDsh()) needsRestartPlugin.value = null
+    if (await settingsStore.restartOpencode()) needsRestartPlugin.value = null
   } finally {
     restarting.value = false
   }
@@ -337,10 +408,10 @@ watch(installResult, () => void applyInstallResult(), { immediate: true })
 
 // --- 检查更新（卡片状态右侧的图标按钮）---
 //
-// 与官方插件中心一致：只把「比当前版本新、非预发布、未废弃、与当前 dsh 兼容」的版本当作
+// 与官方插件中心一致：只把「比当前版本新、非预发布、未废弃、与当前 opencode 兼容」的版本当作
 // 候选（判定在 backend/plugin_update.go）。检查是按插件的、异步的：按钮转圈，结果只影响
 // 这张卡片；有更新时版本号右侧显示「→ 新版本」，卸载按钮左侧出现黄色「安装」。
-// 「安装」复用安装任务（dsh plugin add name@version）：先跑插件命令，再按既有流程重拉列表，
+// 「安装」复用安装任务（opencode plugin add name@version）：先跑插件命令，再按既有流程重拉列表，
 // bundle 会挂出「重启生效」提示条。
 const updatingPlugin = ref<string | null>(null)
 
@@ -412,10 +483,11 @@ async function installUpdate(p: PluginInfo) {
 }
 
 onMounted(() => {
+  void consolePlugins.load()
   // 命中缓存则直接使用，避免切换子页面时重复命令拉取
   store.loadPlugins()
   // 后台定时检测的结果（内存缓存）随页面打开同步一次，之后每 5 分钟拉一次：
-  // 接口只读缓存，不会起 `dsh plugin list` 子进程。
+  // 接口只读缓存，不会起 `opencode plugin list` 子进程。
   void loadBackgroundUpdates()
   backgroundTimer = window.setInterval(() => void loadBackgroundUpdates(), BACKGROUND_UPDATE_POLL_MS)
   // 后台可能还有一次安装（切换页面回来 / 刷新页面）：接上进度，并直接把弹窗打开
@@ -460,6 +532,76 @@ onBeforeUnmount(() => {
         {{ t('plugin_reset') }}
       </button>
     </PageHeader>
+
+    <!-- 控制台插件：装完立刻生效（页签出现/消失），不需要重启 opencode -->
+    <section class="g-card p-4 sm:p-5 mb-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('console_plugin_title') }}</h2>
+          <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('console_plugin_desc') }}</p>
+        </div>
+        <div class="flex items-center gap-2 flex-shrink-0">
+          <input ref="consoleFileInput" type="file" accept=".zip" class="hidden" @change="onConsoleFilePicked" />
+          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="consoleUploading" @click="pickConsolePackage">
+            {{ consoleUploading ? t('console_plugin_uploading') : t('console_plugin_upload') }}
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-3 divide-y divide-line dark:divide-[#2A2A32]">
+        <div
+          v-for="p in consolePlugins.plugins"
+          :key="p.id"
+          class="flex flex-wrap items-center justify-between gap-3 py-2.5"
+        >
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium text-ink dark:text-white truncate">{{ p.name }}</span>
+              <span class="font-mono text-[11px] text-ink-faint dark:text-[#8A8A92]">v{{ p.version }}</span>
+              <span v-if="p.installed" class="px-1.5 py-0.5 rounded text-[10px] bg-success-ink/10 text-success-ink">{{ t('console_plugin_installed') }}</span>
+              <span v-else-if="p.builtin" class="px-1.5 py-0.5 rounded text-[10px] bg-brand/10 text-brand">{{ t('console_plugin_builtin') }}</span>
+            </div>
+            <p v-if="p.description" class="text-xs text-ink-faint dark:text-[#8A8A92] mt-0.5">{{ p.description }}</p>
+          </div>
+          <div class="flex items-center gap-2 flex-shrink-0">
+            <button
+              v-if="!p.installed"
+              class="g-btn-secondary h-7 px-2.5 text-[11px]"
+              :disabled="consoleBusy === p.id || !p.builtin"
+              :title="p.builtin ? '' : t('console_plugin_need_package')"
+              @click="installConsolePlugin(p.id)"
+            >{{ t('console_plugin_install') }}</button>
+            <button
+              v-else
+              class="g-btn-danger h-7 px-2.5 text-[11px]"
+              :disabled="consoleBusy === p.id"
+              @click="uninstallConsolePlugin(p.id)"
+            >{{ t('console_plugin_uninstall') }}</button>
+          </div>
+        </div>
+        <div v-if="!consolePlugins.plugins.length" class="py-3 text-xs text-ink-faint dark:text-[#8A8A92]">
+          {{ t('console_plugin_empty') }}
+        </div>
+      </div>
+
+      <!-- 从 NAS 安装：填 zip 或已解压目录的绝对路径（插件页本身就能读 NAS 文件系统） -->
+      <div class="mt-3 pt-3 border-t border-line dark:border-[#2A2A32]">
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            v-model="consoleNasPath"
+            class="g-input h-8 flex-1 min-w-[220px] font-mono text-xs"
+            :placeholder="t('console_plugin_path_ph')"
+            @keyup.enter="installConsoleFromNas"
+          />
+          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="consoleBusy === 'nas' || !consoleNasPath.trim()" @click="installConsoleFromNas">
+            {{ t('console_plugin_from_nas') }}
+          </button>
+        </div>
+        <p class="text-[11px] text-ink-faint dark:text-[#8A8A92] mt-1.5">
+          {{ t('console_plugin_dir') }}<code class="font-mono">{{ consolePlugins.installDir || '—' }}</code>
+        </p>
+      </div>
+    </section>
 
     <!-- 启用需重启的插件后的提示条（右对齐的重启生效按钮）。
          它**贴在顶栏下沿不动**、浮在列表之上：自动刷新已经会保住滚动位置，用户往下翻着
@@ -594,10 +736,10 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <!-- 第二栏：启停开关 + 状态标记（紧邻开关右侧，disabled 状态来自 dsh.profile.bundles）
+          <!-- 第二栏：启停开关 + 状态标记（紧邻开关右侧，disabled 状态来自 opencode.profile.bundles）
                + 卸载按钮（ml-auto 推到最右） -->
           <div class="flex flex-wrap items-center gap-3 mt-auto pt-3 border-t border-line dark:border-[#2A2A32]">
-            <!-- 只有声明了 dsh.bundle 的包才给启停开关：普通依赖不在 dsh.profile.bundles
+            <!-- 只有声明了 opencode.bundle 的包才给启停开关：普通依赖不在 opencode.profile.bundles
                  里，后端会以 err_plugin_not_bundle 拒绝，给开关等于给一个点下去必失败的按钮。 -->
             <template v-if="p.bundle">
               <button

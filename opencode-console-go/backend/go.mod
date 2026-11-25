@@ -1,4 +1,4 @@
-module harness-app/backend
+module opencode-console/backend
 
 require (
 	github.com/creack/pty v1.1.24

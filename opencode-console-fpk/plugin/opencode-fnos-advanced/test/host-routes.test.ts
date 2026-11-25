@@ -134,15 +134,15 @@ test('serves config, callback, health and a JSON 404', async () => {
   await withServer(async (base) => {
     const config = await json<ConfigResponse>(await fetch(`${base}/fnos-advanced/config`));
     assert.equal(config.ok, true);
-    assert.equal(config.appName, process.env.TRIM_APPNAME || 'Harness');
+    assert.equal(config.appName, process.env.TRIM_APPNAME || 'Opencode');
     assert.equal(typeof config.version, 'string');
 
     const callback = await fetch(
-      `${base}/fnos-advanced/auth-callback.html?status=success&method=pickUserFile&appName=Harness&state=s1&path=%5B%22%2Fvol1%2F1000%2Fworkspace%22%5D`,
+      `${base}/fnos-advanced/auth-callback.html?status=success&method=pickUserFile&appName=Opencode&state=s1&path=%5B%22%2Fvol1%2F1000%2Fworkspace%22%5D`,
     );
     assert.equal(callback.status, 200);
     const html = await callback.text();
-    assert.match(html, /dsh-fnos-advanced:auth-result/);
+    assert.match(html, /opencode-fnos-advanced:auth-result/);
     assert.match(html, /auth-result/);
     assert.match(html, /window\.close\(\)/);
     assert.match(html, /status/);
@@ -150,7 +150,7 @@ test('serves config, callback, health and a JSON 404', async () => {
     const health = await json<HealthResponse>(await fetch(`${base}/fnos-advanced/health`));
     assert.equal(health.ok, true);
 
-    const search = '?status=success&method=pickUserFile&appName=Harness&state=s2&path=%5B%22%2Fvol1%2F1000%2Fworkspace%22%5D';
+    const search = '?status=success&method=pickUserFile&appName=Opencode&state=s2&path=%5B%22%2Fvol1%2F1000%2Fworkspace%22%5D';
     const posted = await fetch(`${base}/fnos-advanced/auth-result`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -176,7 +176,7 @@ test('rejects non-GET methods', async () => {
 });
 
 test('looks up a workspace path from the storage registry', async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-workspaces-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-workspaces-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const id = '11111111-1111-4111-8111-111111111111';
@@ -216,7 +216,7 @@ test('looks up a workspace path from the storage registry', async () => {
 });
 
 test('persists and validates settings under DSH_HOME', async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-settings-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-settings-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   try {
@@ -258,9 +258,9 @@ test('persists and validates settings under DSH_HOME', async () => {
 });
 
 test('lists workspaces and reports metadata-only access health', async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-health-home-'));
-  const good = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-health-good-'));
-  const readonly = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-health-ro-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-health-home-'));
+  const good = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-health-good-'));
+  const readonly = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-health-ro-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const ids = {
@@ -339,8 +339,8 @@ test('lists workspaces and reports metadata-only access health', async () => {
 });
 
 test('serves a picked image through a one-time token', async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-home-'));
-  const photos = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-photos-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-home-'));
+  const photos = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-photos-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const image = path.join(photos, 'photo.png');
@@ -382,8 +382,8 @@ test('serves a picked image through a one-time token', async () => {
 });
 
 test('rejects non-images, hidden paths, DSH_HOME and cross-origin token requests', async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-home-'));
-  const photos = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-photos-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-home-'));
+  const photos = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-photos-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   try {
@@ -420,11 +420,11 @@ test('rejects non-images, hidden paths, DSH_HOME and cross-origin token requests
       assert.equal((await ask({ path: large })).status, 413);
       assert.equal((await ask({ path: path.join(photos, 'photo.png') }, { Origin: 'https://evil.example' })).status, 403);
 
-      // Harness' reverse proxy rewrites Host/Origin to the dsh upstream but
+      // Opencode' reverse proxy rewrites Host/Origin to the opencode upstream but
       // leaves Referer on the public origin; X-Forwarded-Host bridges them.
       const proxied = await ask({ path: okImage }, {
         Origin: base,
-        Referer: 'https://fnos.example/app/Harness/dsh/',
+        Referer: 'https://fnos.example/app/Opencode/opencode/',
         'X-Forwarded-Host': 'fnos.example',
       });
       assert.equal(proxied.status, 200);
@@ -438,8 +438,8 @@ test('rejects non-images, hidden paths, DSH_HOME and cross-origin token requests
 });
 
 test('honours the imageRead setting', async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-home-'));
-  const photos = await mkdtemp(path.join(os.tmpdir(), 'dsh-fnos-photos-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-home-'));
+  const photos = await mkdtemp(path.join(os.tmpdir(), 'opencode-fnos-photos-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const image = path.join(photos, 'photo.png');

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 概览页「连接信息」卡片：替代 Harness 留下的「DeepSeek 账号」。
+// 概览页「连接信息」卡片：替代 Opencode 留下的「DeepSeek 账号」。
 // 展示局域网直连地址、固定用户名与服务密码（控制台从 opencode 启动日志捕获）。
 // 反代会自动注入 Basic 凭据，所以从控制台/网关打开 opencode 不需要再登录；
 // 其他设备直接用这里的地址 + 密码接入。

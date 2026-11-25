@@ -9,7 +9,7 @@ package main
 //
 // 安装方式就是 opencode 官方的 npm 安装方式（`npm install --prefix <版本目录> @opencode/cli`），
 // 于是目录结构与「本机 npm 装的 opencode」完全一致：换版本 = 换一个版本目录，控制台把该
-// 目录的 node_modules/.bin 前置到 opencode 的 PATH（见 DshManager.buildEnv）。没有压缩包
+// 目录的 node_modules/.bin 前置到 opencode 的 PATH（见 OpencodeManager.buildEnv）。没有压缩包
 // 备份、没有整目录替换、没有回滚 —— 旧版本目录留着就是「回退」。
 //
 // 几条硬约束（每条都对应一个真实约束/踩过的坑）：
@@ -50,26 +50,26 @@ import (
 )
 
 const (
-	// dshPackageName 是 opencode 在 npm 上的包名。
-	dshPackageName = "@opencode/cli"
-	// dshMinVersion 是控制台允许下载/切换的最低 opencode 版本：**列表里更早的版本一律隐藏**
-	// （锚定 0.2.0-rc.1 及更新版本，见 filterDshVersions）。
+	// opencodePackageName 是 opencode 在 npm 上的包名。
+	opencodePackageName = "@opencode/cli"
+	// opencodeMinVersion 是控制台允许下载/切换的最低 opencode 版本：**列表里更早的版本一律隐藏**
+	// （锚定 0.2.0-rc.1 及更新版本，见 filterOpencodeVersions）。
 	// 技术背景：0.1.7-alpha.1 起 opencode 前端才全部走文档相对路径（靠 <base href="./"> 自己
 	// 拼出挂载前缀），更早的版本在控制台的子路径挂载（<AdminBaseURL>/opencode）下必然
 	// 404；这条线现在抬到 0.2.0-rc.1 —— 0.2.0 之前的客户端
 	// 已不再维护（当年针对它们的反代兼容代码也随 opencode 上游自修陆续移除，见 README
 	// 「反代对 opencode 产物的改写（已全部移除）」），控制台只对 0.2.0-rc.1 及更新的版本负责。
-	dshMinVersion = "1.0.0"
-	// dshMirrorTimeout 是单次镜像源请求的超时（「5 秒没反应就判这次失败」）。
-	dshMirrorTimeout = 5 * time.Second
-	// dshInstallCancelGrace 是取消安装时先 SIGTERM、再 SIGKILL 的宽限时间。
-	dshInstallCancelGrace = 3 * time.Second
-	// dshVersionVerifyTimeout 是安装完成后执行 `<版本>/node_modules/.bin/opencode -V` 的上限。
-	dshVersionVerifyTimeout = 60 * time.Second
-	// dshMaxPackument 是版本元数据响应的读取上限（opencode 的 packument 约 1~3MB）。
-	dshMaxPackument = 16 << 20
-	// dshInstallLogTail 是保留的 npm 输出尾行长度上限（只用于展示）。
-	dshInstallLogTail = 400
+	opencodeMinVersion = "1.0.0"
+	// opencodeMirrorTimeout 是单次镜像源请求的超时（「5 秒没反应就判这次失败」）。
+	opencodeMirrorTimeout = 5 * time.Second
+	// opencodeInstallCancelGrace 是取消安装时先 SIGTERM、再 SIGKILL 的宽限时间。
+	opencodeInstallCancelGrace = 3 * time.Second
+	// opencodeVersionVerifyTimeout 是安装完成后执行 `<版本>/node_modules/.bin/opencode -V` 的上限。
+	opencodeVersionVerifyTimeout = 60 * time.Second
+	// opencodeMaxPackument 是版本元数据响应的读取上限（opencode 的 packument 约 1~3MB）。
+	opencodeMaxPackument = 16 << 20
+	// opencodeInstallLogTail 是保留的 npm 输出尾行长度上限（只用于展示）。
+	opencodeInstallLogTail = 400
 )
 
 // npmMirror 是一个 npm 镜像源。
@@ -78,7 +78,7 @@ const (
 //   - Name 中文显示名：仅供后端内部/测试使用（界面文案一律下发 slug，由前端按界面
 //     语言翻译，见 useI18n 的 tr()）；
 //   - Slug 英文标识：进日志与错误链（日志一律英文，见 AGENTS 第 4 节规则 7），同时是
-//     界面进度文案与 DshInstallState.Mirror 的取值。
+//     界面进度文案与 OpencodeInstallState.Mirror 的取值。
 //
 // 为什么错误链也用 Slug 而不是中文名：这些错误会被 `logError(..., err)` 原样打进日志
 // （插件市场操作失败那条就是），中文名一旦混进去，日志里就又出现了中文镜像名。
@@ -173,7 +173,7 @@ func validVersionArg(v string) bool {
 
 // --- server 目录路径 ---
 //
-// 「opencode 各版本装在哪」只有下面两个函数一个入口：DshManager（PATH 注入、启动）与
+// 「opencode 各版本装在哪」只有下面两个函数一个入口：OpencodeManager（PATH 注入、启动）与
 // ServerManager（列表/安装/删除/切换）共用，避免两处各拼一次路径而漂移。
 
 // serverRootFor 返回 opencode 版本根目录：统一数据目录下的 server/
@@ -198,64 +198,64 @@ func versionBinDirFor(renv *RuntimeEnv, version string) string {
 	return filepath.Join(versionDirFor(renv, version), "node_modules", ".bin")
 }
 
-// versionDshBinFor 返回某个 opencode 版本里 opencode 可执行文件的路径。
+// versionOpencodeBinFor 返回某个 opencode 版本里 opencode 可执行文件的路径。
 //
-// 必须是**绝对路径**：`exec.Command("opencode")` 的 LookPath 走的是 harness 自己的 PATH，
+// 必须是**绝对路径**：`exec.Command("opencode")` 的 LookPath 走的是 opencode 自己的 PATH，
 // 而不是我们要下发给子进程的 PATH —— 旧代码依赖 fpk 注入的
 // `/var/apps/OpenCode/target/server/node_modules/.bin`，那条路径在新形态下已不存在。
-func versionDshBinFor(renv *RuntimeEnv, version string) string {
+func versionOpencodeBinFor(renv *RuntimeEnv, version string) string {
 	return filepath.Join(versionBinDirFor(renv, version), "opencode")
 }
 
-// dshVersionInstalled 判断某个版本目录里是否有一份可用的 opencode 可执行文件。
-func dshVersionInstalled(dir string) bool {
+// opencodeVersionInstalled 判断某个版本目录里是否有一份可用的 opencode 可执行文件。
+func opencodeVersionInstalled(dir string) bool {
 	fi, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", "opencode"))
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// selectedDshVersionFor 返回「配置里选中、且确实装着」的版本号，否则空串。
-// DshManager 与稳定入口 shim 共用这一份判定，避免「哪个版本算选中」出现两套口径。
-func selectedDshVersionFor(renv *RuntimeEnv) string {
-	v := strings.TrimSpace(GetConfig().DshVersion)
+// selectedOpencodeVersionFor 返回「配置里选中、且确实装着」的版本号，否则空串。
+// OpencodeManager 与稳定入口 shim 共用这一份判定，避免「哪个版本算选中」出现两套口径。
+func selectedOpencodeVersionFor(renv *RuntimeEnv) string {
+	v := strings.TrimSpace(GetConfig().OpencodeVersion)
 	if v == "" || !validVersionArg(v) {
 		return ""
 	}
-	if !dshVersionInstalled(versionDirFor(renv, v)) {
+	if !opencodeVersionInstalled(versionDirFor(renv, v)) {
 		return ""
 	}
 	return v
 }
 
-// dshShimDirName 是版本根目录下放稳定入口的隐藏目录。
+// opencodeShimDirName 是版本根目录下放稳定入口的隐藏目录。
 //
 // 刻意叫 ".bin" 并放在 server/ 里：它和每个版本的 <版本>/node_modules/.bin 一样，
 // 是「一条放进 PATH 的 bin 目录」。以 "." 开头的目录不可能被当成版本号
 // （validVersionArg 拒绝），因此 installedVersions / snapshot 不会把它列成版本。
-const dshShimDirName = ".bin"
+const opencodeShimDirName = ".bin"
 
 // serverShimDirFor 返回稳定入口目录：${数据目录}/server/.bin。
 // 终端把它前置到 PATH，切换版本时只改里面的 opencode 符号链接，路径本身不变。
 func serverShimDirFor(renv *RuntimeEnv) string {
-	return filepath.Join(serverRootFor(renv), dshShimDirName)
+	return filepath.Join(serverRootFor(renv), opencodeShimDirName)
 }
 
-// serverShimDshFor 返回稳定入口的 opencode 路径：${数据目录}/server/.bin/opencode。
-func serverShimDshFor(renv *RuntimeEnv) string {
+// serverShimOpencodeFor 返回稳定入口的 opencode 路径：${数据目录}/server/.bin/opencode。
+func serverShimOpencodeFor(renv *RuntimeEnv) string {
 	return filepath.Join(serverShimDirFor(renv), "opencode")
 }
 
-// syncDshShim 把稳定入口 ${数据目录}/server/.bin/opencode 指向当前选中版本的 opencode。
+// syncOpencodeShim 把稳定入口 ${数据目录}/server/.bin/opencode 指向当前选中版本的 opencode。
 //
-// 为什么需要它：终端的 PATH 来自 harness **启动时**的 os.Environ（见 terminalEnv），
+// 为什么需要它：终端的 PATH 来自 opencode **启动时**的 os.Environ（见 terminalEnv），
 // 不会随「切换 opencode 版本」重算。旧形态下 PATH 里是平台注入的固定 bin 目录；多版本后
 // 每个版本各有自己的 node_modules/.bin，旧目录被删掉终端里就再没有 opencode 命令。稳定
 // 入口让终端 PATH 里那条目录恒定存在，切换只改它指向的版本。
 //
 // 没有选中版本（未安装 / 目录被外部删掉）时删除链接，避免终端调用一个已不存在的
 // 可执行文件。新建临时链接再 rename，保证终端读到的永远是完整链接（不会看到空窗）。
-func syncDshShim(renv *RuntimeEnv) error {
-	shim := serverShimDshFor(renv)
-	version := selectedDshVersionFor(renv)
+func syncOpencodeShim(renv *RuntimeEnv) error {
+	shim := serverShimOpencodeFor(renv)
+	version := selectedOpencodeVersionFor(renv)
 	if version == "" {
 		if err := os.Remove(shim); err != nil && !os.IsNotExist(err) {
 			return err
@@ -267,7 +267,7 @@ func syncDshShim(renv *RuntimeEnv) error {
 	}
 	tmp := shim + ".tmp"
 	_ = os.Remove(tmp)
-	if err := os.Symlink(versionDshBinFor(renv, version), tmp); err != nil {
+	if err := os.Symlink(versionOpencodeBinFor(renv, version), tmp); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, shim); err != nil {
@@ -279,9 +279,9 @@ func syncDshShim(renv *RuntimeEnv) error {
 
 // --- 版本元数据 ---
 
-// DshVersionEntry 是版本列表里的一行（镜像源上的一个版本，或本地已安装但镜像上
+// OpencodeVersionEntry 是版本列表里的一行（镜像源上的一个版本，或本地已安装但镜像上
 // 已下架的版本）。
-type DshVersionEntry struct {
+type OpencodeVersionEntry struct {
 	Version string `json:"version"`
 	// Tags 是该版本命中的 npm dist-tag（latest / alpha / next …，可能多个）。
 	Tags []string `json:"tags,omitempty"`
@@ -289,15 +289,15 @@ type DshVersionEntry struct {
 	Installed bool `json:"installed,omitempty"`
 	// Active 表示它正是当前选中的版本。
 	Active bool `json:"active,omitempty"`
-	// Deprecated 表示这一版低于控制台锚定的最低版本（dshMinVersion），已停止维护。
+	// Deprecated 表示这一版低于控制台锚定的最低版本（opencodeMinVersion），已停止维护。
 	// 只有「本地已安装」的老版本才会带着它出现在列表里（前端据此把它们排在列表底部，
 	// 只给「删除」与「切到更新版本」两个动作），**不允许切回这一版**（见 Switch）。
 	Deprecated bool `json:"deprecated,omitempty"`
 }
 
-// DshInstallState 描述一次「下载并安装某个 opencode 版本」的进行中状态。
+// OpencodeInstallState 描述一次「下载并安装某个 opencode 版本」的进行中状态。
 // 同一时刻只允许一个安装（见 applying），因此整份状态是单槽的。
-type DshInstallState struct {
+type OpencodeInstallState struct {
 	Version string `json:"version"`
 	// Mirror 是当前正在使用的镜像源 **slug**（aliyun / tencent / huawei / npmjs）。
 	// 这里刻意不下发中文显示名：界面文案要能随语言切换，前端把 slug 翻成对应名称
@@ -332,9 +332,9 @@ type ServerVersions struct {
 	// Installed 是本地已安装的版本（版本号降序）。删掉选中版本之外的任何一个都可以。
 	Installed []string `json:"installed"`
 	// Versions 是可选版本列表（镜像源 + 本地独有版本，版本号降序，已过滤 0.1.7-alpha.1 之前）。
-	Versions []DshVersionEntry `json:"versions"`
+	Versions []OpencodeVersionEntry `json:"versions"`
 	// Latest 是列表里**版本号最高**的一版（= 界面上的「最新版本」与红点判定基准；
-	// 刻意不看 dist-tags，见 refreshDshStatus）。
+	// 刻意不看 dist-tags，见 refreshOpencodeStatus）。
 	Latest string `json:"latest,omitempty"`
 	// Tags 是镜像源的 dist-tags（原样透出，前端可用作诊断）。
 	Tags      map[string]string `json:"tags,omitempty"`
@@ -342,27 +342,27 @@ type ServerVersions struct {
 	// Error 是最近一次版本列表拉取失败的原因（为空表示正常）。
 	Error string `json:"error,omitempty"`
 	// Install 非空表示有安装正在进行（或刚结束但状态未被下一次操作覆盖）。
-	Install *DshInstallState `json:"install,omitempty"`
+	Install *OpencodeInstallState `json:"install,omitempty"`
 }
 
 // ServerManager 管理 opencode 各版本的列表、安装、删除与切换。
 type ServerManager struct {
 	renv *RuntimeEnv
-	opencode  *DshManager
+	opencode  *OpencodeManager
 	upd  *UpdateManager
 
 	// mu 保护下面的缓存字段与 install 状态。
 	mu       sync.Mutex
-	versions []DshVersionEntry
+	versions []OpencodeVersionEntry
 	tags     map[string]string
 	// newest 是列表里版本号最高的一版（红点与「最新版本」的唯一基准）。
 	newest string
 	// latestTag 是镜像源的 dist-tags.latest，**只用于日志诊断**，不参与任何判定：
-	// 标签可能滞后或指向另一条线（见 refreshDshStatus 的说明）。
+	// 标签可能滞后或指向另一条线（见 refreshOpencodeStatus 的说明）。
 	latestTag string
 	checkedAt time.Time
 	verErr    string
-	install   *DshInstallState
+	install   *OpencodeInstallState
 
 	// applying 串行化「安装 / 删除 / 切换」三类会改盘或停 opencode 的操作。
 	applying sync.Mutex
@@ -372,7 +372,7 @@ type ServerManager struct {
 	// installDone 在安装 goroutine 结束时关闭（安装收尾要清理目录/缓存，
 	// 取消后前端刷新要能看到「已取消」而不是又看到半成品）。
 	installDone chan struct{}
-	// installSeq 是安装序号（每次 Install 自增，写进 DshInstallState.Seq 供前端去重）。
+	// installSeq 是安装序号（每次 Install 自增，写进 OpencodeInstallState.Seq 供前端去重）。
 	installSeq int64
 
 	// 节流 SSE 推送：npm 输出很密，逐行推送只会把连接刷满。
@@ -380,19 +380,19 @@ type ServerManager struct {
 	lastNotify time.Time
 }
 
-func newServerManager(renv *RuntimeEnv, opencode *DshManager, upd *UpdateManager) *ServerManager {
+func newServerManager(renv *RuntimeEnv, opencode *OpencodeManager, upd *UpdateManager) *ServerManager {
 	return &ServerManager{renv: renv, opencode: opencode, upd: upd}
 }
 
-// LookupVersionNotes 取某个 opencode 版本的更新日志（来自上游 deepseek-ai/deepseek-harness
+// LookupVersionNotes 取某个 opencode 版本的更新日志（来自上游 deepseek-ai/deepseek-opencode
 // 的 GitHub Release，tag 形如 `opencode-v0.2.1-alpha.2`）。第二个返回值为 false 表示
 // **这次没取到**（断网 / 限流）—— 与「取到了但该版本没有日志」（true + 空）区分开，
 // 前端据此决定说「暂时取不到，稍后重试」还是「该版本没有更新日志」。
 func (m *ServerManager) LookupVersionNotes(version string) (releaseNotes, bool) {
-	if m.upd == nil || m.upd.dshNotes == nil {
+	if m.upd == nil || m.upd.opencodeNotes == nil {
 		return releaseNotes{}, false
 	}
-	return m.upd.dshNotes.Lookup(version)
+	return m.upd.opencodeNotes.Lookup(version)
 }
 
 // notify 广播一次状态变更（默认节流 300ms；phase 变化等关键节点用 force=true）。
@@ -422,7 +422,7 @@ func (m *ServerManager) installedVersions() []string {
 		if !e.IsDir() || !validVersionArg(e.Name()) {
 			continue
 		}
-		if dshVersionInstalled(filepath.Join(m.serverRoot(), e.Name())) {
+		if opencodeVersionInstalled(filepath.Join(m.serverRoot(), e.Name())) {
 			out = append(out, e.Name())
 		}
 	}
@@ -433,11 +433,11 @@ func (m *ServerManager) installedVersions() []string {
 // selectedVersion 返回当前选中的版本：配置里的版本号必须**确实装着**才算数
 // （目录被外部删掉时退回空串 = 未安装），避免控制台显示一个跑不起来的版本号。
 func (m *ServerManager) selectedVersion() string {
-	v := strings.TrimSpace(GetConfig().DshVersion)
+	v := strings.TrimSpace(GetConfig().OpencodeVersion)
 	if v == "" || !validVersionArg(v) {
 		return ""
 	}
-	if !dshVersionInstalled(filepath.Join(m.serverRoot(), v)) {
+	if !opencodeVersionInstalled(filepath.Join(m.serverRoot(), v)) {
 		return ""
 	}
 	return v
@@ -446,7 +446,7 @@ func (m *ServerManager) selectedVersion() string {
 // snapshot 组装一份版本快照（纯读盘 + 读内存，不联网）。
 func (m *ServerManager) snapshot() ServerVersions {
 	m.mu.Lock()
-	versions := append([]DshVersionEntry(nil), m.versions...)
+	versions := append([]OpencodeVersionEntry(nil), m.versions...)
 	tags := make(map[string]string, len(m.tags))
 	for k, v := range m.tags {
 		tags[k] = v
@@ -474,15 +474,15 @@ func (m *ServerManager) snapshot() ServerVersions {
 	// 镜像源已下架、但本地装着的版本也要出现在列表里：否则用户既看不到它、也没法
 	// 删掉它（磁盘会一直占着 500MB）。
 	//
-	// 低于 dshMinVersion 的老版本同样只从这里补进来（版本列表本身已把它们滤掉），并标
+	// 低于 opencodeMinVersion 的老版本同样只从这里补进来（版本列表本身已把它们滤掉），并标
 	// Deprecated —— 它们已停止维护，只留「删除」与「切到更新版本」两条路，不允许切回。
 	for _, v := range installed {
 		if seen[v] {
 			continue
 		}
-		versions = append(versions, DshVersionEntry{
+		versions = append(versions, OpencodeVersionEntry{
 			Version: v, Installed: true, Active: selected == v,
-			Deprecated: compareVersion(v, dshMinVersion) < 0,
+			Deprecated: compareVersion(v, opencodeMinVersion) < 0,
 		})
 	}
 	// 排序：停止维护的旧版一律沉到列表底部（组内仍按版本号降序），其余按版本号降序。
@@ -534,7 +534,7 @@ func (m *ServerManager) npmCacheDir() string {
 // 刻意直连、不走「代理opencode」开关：那个开关只作用于 opencode 进程自身的出网，
 // 国内镜像源经代理反而更慢或不可达。
 func mirrorClient() *http.Client {
-	return &http.Client{Timeout: dshMirrorTimeout}
+	return &http.Client{Timeout: opencodeMirrorTimeout}
 }
 
 // fetchMirrorPackument 从某个镜像源读取指定包的版本元数据（versions + dist-tags）。
@@ -545,7 +545,7 @@ func fetchMirrorPackument(client *http.Client, registry, pkg string) (map[string
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("User-Agent", "harness-console")
+	req.Header.Set("User-Agent", "opencode-console")
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -555,7 +555,7 @@ func fetchMirrorPackument(client *http.Client, registry, pkg string) (map[string
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, dshMaxPackument))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, opencodeMaxPackument))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -573,22 +573,22 @@ func fetchMirrorPackument(client *http.Client, registry, pkg string) (map[string
 	return doc.Versions, doc.DistTags, nil
 }
 
-// filterDshVersions 把镜像源上的版本号过滤成可用列表（隐藏 dshMinVersion 之前的，降序）。
-// 列表里的**最高版本**就是「最新版本」与红点的判定基准（见 refreshDshStatus）。
-func filterDshVersions(versions map[string]json.RawMessage, tags map[string]string) []DshVersionEntry {
+// filterOpencodeVersions 把镜像源上的版本号过滤成可用列表（隐藏 opencodeMinVersion 之前的，降序）。
+// 列表里的**最高版本**就是「最新版本」与红点的判定基准（见 refreshOpencodeStatus）。
+func filterOpencodeVersions(versions map[string]json.RawMessage, tags map[string]string) []OpencodeVersionEntry {
 	byVersion := make(map[string][]string)
 	for tag, ver := range tags {
 		byVersion[ver] = append(byVersion[ver], tag)
 	}
-	out := make([]DshVersionEntry, 0, len(versions))
+	out := make([]OpencodeVersionEntry, 0, len(versions))
 	for v := range versions {
 		if !validVersionArg(v) {
 			continue
 		}
-		if compareVersion(v, dshMinVersion) < 0 {
+		if compareVersion(v, opencodeMinVersion) < 0 {
 			continue
 		}
-		entry := DshVersionEntry{Version: v}
+		entry := OpencodeVersionEntry{Version: v}
 		if ts := byVersion[v]; len(ts) > 0 {
 			sort.Strings(ts)
 			entry.Tags = ts
@@ -603,7 +603,7 @@ func filterDshVersions(versions map[string]json.RawMessage, tags map[string]stri
 
 // newestOf 取已过滤版本列表里**版本号最高**的一版（空列表返回空串）。
 // 逐项比较，不依赖调用方是否排过序。
-func newestOf(list []DshVersionEntry) string {
+func newestOf(list []OpencodeVersionEntry) string {
 	best := ""
 	for _, e := range list {
 		if best == "" || compareVersion(e.Version, best) > 0 {
@@ -657,18 +657,18 @@ func (m *ServerManager) refreshVersions(force bool) error {
 	}
 
 	mirror := selectedNpmMirror()
-	versions, tags, err := fetchMirrorPackument(mirrorClient(), mirror.URL, dshPackageName)
+	versions, tags, err := fetchMirrorPackument(mirrorClient(), mirror.URL, opencodePackageName)
 	if err != nil {
 		logWarn("[opencode] version list from %s failed: %v", mirror.mirrorLogName(), err)
 		m.mu.Lock()
 		m.verErr = fmt.Sprintf("获取 opencode 版本列表失败（镜像源：%s）: %v", mirror.mirrorLogName(), err)
 		m.checkedAt = time.Now()
 		m.mu.Unlock()
-		m.refreshDshStatus()
+		m.refreshOpencodeStatus()
 		m.notify(true)
 		return fmt.Errorf("%s: %w", mirror.mirrorLogName(), err)
 	}
-	list := filterDshVersions(versions, tags)
+	list := filterOpencodeVersions(versions, tags)
 	newest := newestOf(list)
 	latestTag := tags["latest"]
 	m.mu.Lock()
@@ -676,19 +676,19 @@ func (m *ServerManager) refreshVersions(force bool) error {
 	m.mu.Unlock()
 	logInfo("[opencode] version list updated from %s: %d available versions, newest=%s (dist-tags.latest=%s)",
 		mirror.mirrorLogName(), len(list), newest, latestTag)
-	m.refreshDshStatus()
+	m.refreshOpencodeStatus()
 	m.notify(true)
 	return nil
 }
 
-// refreshDshStatus 把「选中的版本 + 列表里最高的一版」写进 opencode 更新状态，
+// refreshOpencodeStatus 把「选中的版本 + 列表里最高的一版」写进 opencode 更新状态，
 // 供概览页版本行显示与红点判定。
 //
 // 红点**只按版本号大小**判：列表里最高的一版比当前选中的高就亮，不区分 dist-tags
 // （用户要求）。理由是标签只是发布者手动移动的元数据 —— 用它当基准会出现
 // 「明明有更高版本却不提示」（标签滞后）或「换了条线就不提示」（标签指向另一条线）；
 // 而标签仍然照常展示在版本列表里（latest / alpha / next…），只是不参与判定。
-func (m *ServerManager) refreshDshStatus() {
+func (m *ServerManager) refreshOpencodeStatus() {
 	if m.upd == nil {
 		return
 	}
@@ -696,8 +696,8 @@ func (m *ServerManager) refreshDshStatus() {
 	newest, verErr := m.newest, m.verErr
 	m.mu.Unlock()
 	selected := m.selectedVersion()
-	m.upd.updateStatus(updateKindDsh, func(st *UpdateStatus) {
-		st.Kind = updateKindDsh
+	m.upd.updateStatus(updateKindOpencode, func(st *UpdateStatus) {
+		st.Kind = updateKindOpencode
 		st.LocalVersion = selected
 		st.CheckedAt = time.Now()
 		st.LatestVersion = newest
@@ -716,7 +716,7 @@ func (m *ServerManager) refreshDshStatus() {
 // 已经结束的终态，它们留在状态里只是为了给前端显示结果（成功提示、"已取消"），不该
 // 再把后续安装挡在门外 —— 早期版本正是这么写的，表现为「装好一个版本之后再也装不了
 // 别的版本，一直提示『已有 opencode 版本正在安装』」。
-func installInProgress(st *DshInstallState) bool {
+func installInProgress(st *OpencodeInstallState) bool {
 	if st == nil {
 		return false
 	}
@@ -736,11 +736,11 @@ func (m *ServerManager) Install(version string) error {
 	if !validVersionArg(version) {
 		return uiErr("err_version_invalid", "非法的版本号: %s", "version", version)
 	}
-	// 低于 dshMinVersion 的版本在列表里根本不展示；直接调 API 也必须拒绝 ——
-	// 更早的 opencode 前端不做文档相对路径，在控制台的子路径挂载下必然 404（见 dshMinVersion），
+	// 低于 opencodeMinVersion 的版本在列表里根本不展示；直接调 API 也必须拒绝 ——
+	// 更早的 opencode 前端不做文档相对路径，在控制台的子路径挂载下必然 404（见 opencodeMinVersion），
 	// 装出来只会是一个「装上了但打不开」的版本。
-	if compareVersion(version, dshMinVersion) < 0 {
-		return uiErr("err_version_below_min", "opencode %s 低于控制台支持的最低版本 %s", "version", version, "min", dshMinVersion)
+	if compareVersion(version, opencodeMinVersion) < 0 {
+		return uiErr("err_version_below_min", "opencode %s 低于控制台支持的最低版本 %s", "version", version, "min", opencodeMinVersion)
 	}
 	m.mu.Lock()
 	if installInProgress(m.install) {
@@ -750,7 +750,7 @@ func (m *ServerManager) Install(version string) error {
 	}
 	m.mu.Unlock()
 
-	if dshVersionInstalled(m.versionDir(version)) {
+	if opencodeVersionInstalled(m.versionDir(version)) {
 		return uiErr("err_version_installed", "opencode %s 已安装，无需重复下载", "version", version)
 	}
 	if !m.applying.TryLock() {
@@ -763,14 +763,14 @@ func (m *ServerManager) Install(version string) error {
 	m.cancelInstall = cancel
 	m.installDone = done
 	m.installSeq++
-	m.install = &DshInstallState{
+	m.install = &OpencodeInstallState{
 		Version: version,
 		Phase:   "downloading",
 		Mirror:  selectedNpmMirror().Slug,
 		Seq:     m.installSeq,
 	}
 	m.mu.Unlock()
-	m.refreshDshStatus()
+	m.refreshOpencodeStatus()
 	m.notify(true)
 
 	go func() {
@@ -792,27 +792,27 @@ func (m *ServerManager) Install(version string) error {
 		case st.Phase == "done":
 		case err == nil:
 		case errors.Is(err, errUpdateCancelled) || ctx.Err() != nil:
-			m.updateInstall(func(s *DshInstallState) {
+			m.updateInstall(func(s *OpencodeInstallState) {
 				s.Phase = ""
 				setErrFields(&s.Error, &s.ErrorRef, nil)
 				s.Cancelled = true
 				setMsgFields(&s.Message, &s.MessageRef, "", "")
 			})
 		default:
-			m.updateInstall(func(s *DshInstallState) {
+			m.updateInstall(func(s *OpencodeInstallState) {
 				s.Phase = "error"
 				setErrFields(&s.Error, &s.ErrorRef, err)
 			})
 		}
 		// 本地已安装版本集合变了（新装成功 / 失败清理），状态跟着刷。
-		m.refreshDshStatus()
+		m.refreshOpencodeStatus()
 		m.notify(true)
 	}()
 	return nil
 }
 
 // updateInstall 就地修改安装状态并推送。
-func (m *ServerManager) updateInstall(f func(*DshInstallState)) {
+func (m *ServerManager) updateInstall(f func(*OpencodeInstallState)) {
 	m.mu.Lock()
 	if m.install != nil {
 		f(m.install)
@@ -887,13 +887,13 @@ func (m *ServerManager) doInstall(ctx context.Context, version string) error {
 	}
 
 	mirror := selectedNpmMirror()
-	m.updateInstall(func(s *DshInstallState) {
+	m.updateInstall(func(s *OpencodeInstallState) {
 		// 界面文案只给 slug（前端翻成当前语言的名称）；日志一律用下面的
 		// mirrorLogName()（英文标识）。
 		s.Mirror = mirror.Slug
 		s.Phase = "downloading"
 		setMsgFields(&s.Message, &s.MessageRef, "msg_install_from_mirror",
-			"正在从 %s 下载 %s@%s", "mirror", mirror.Slug, "pkg", dshPackageName, "version", version)
+			"正在从 %s 下载 %s@%s", "mirror", mirror.Slug, "pkg", opencodePackageName, "version", version)
 	})
 	logInfo("[opencode] installing %s from %s", version, mirror.mirrorLogName())
 
@@ -921,14 +921,14 @@ func (m *ServerManager) doInstall(ctx context.Context, version string) error {
 				"从 %s 安装 opencode %s 失败（请检查网络，或在设置页切换 npm 镜像源后重试）: %s。安装日志：%s",
 				"mirror", mirror.Slug, "version", version, "detail", verr.Error(), "log", m.installLogPath(version))
 		}
-		m.updateInstall(func(s *DshInstallState) {
+		m.updateInstall(func(s *OpencodeInstallState) {
 			s.Phase = "done"
 			setErrFields(&s.Error, &s.ErrorRef, nil)
 			s.Cancelled = false
 			setMsgFields(&s.Message, &s.MessageRef, "msg_install_done", "opencode %s 安装完成", "version", version)
 		})
 		logInfo("[opencode] %s installed to %s (%s)", version, dir, mirror.mirrorLogName())
-		m.refreshDshStatus()
+		m.refreshOpencodeStatus()
 		return nil
 	}
 	logWarn("[opencode] install %s from %s failed: %v", version, mirror.mirrorLogName(), err)
@@ -997,7 +997,7 @@ func (m *ServerManager) runNpmInstall(ctx context.Context, dir, version string, 
 	args := []string{
 		"install",
 		"--prefix", dir,
-		dshPackageName + "@" + version,
+		opencodePackageName + "@" + version,
 		platformPkg + "@" + version,
 		"--registry=" + mirror.URL,
 		// 只装当前平台的二进制包：launcher 的 optionalDependencies 把全部平台变体
@@ -1011,7 +1011,7 @@ func (m *ServerManager) runNpmInstall(ctx context.Context, dir, version string, 
 		"--ignore-scripts",
 		"--no-save",
 		// 「单次请求 60 秒没响应就判这次安装失败」：opencode 的二进制包有 263MB，
-		// 经代理/镜像下载时 socket 空闲超过 5 秒很常见 —— 5 秒阈值是给 harness
+		// 经代理/镜像下载时 socket 空闲超过 5 秒很常见 —— 5 秒阈值是给 opencode
 		// 那种纯 JS 依赖树调的，用在这里会把正常的慢速下载判死。
 		"--fetch-timeout=60000",
 		"--fetch-retries=2",
@@ -1049,7 +1049,7 @@ func (m *ServerManager) runNpmInstall(ctx context.Context, dir, version string, 
 	go func() {
 		select {
 		case <-ctx.Done():
-			m.killProcessGroup(cmd, dshInstallCancelGrace)
+			m.killProcessGroup(cmd, opencodeInstallCancelGrace)
 		case <-killed:
 		}
 	}()
@@ -1216,25 +1216,25 @@ func (m *ServerManager) consumeNpmOutput(r io.Reader, logFile *os.File) {
 		if logFile != nil {
 			_, _ = logFile.WriteString(line + "\n")
 		}
-		if len(line) > dshInstallLogTail {
-			line = line[:dshInstallLogTail] + "…"
+		if len(line) > opencodeInstallLogTail {
+			line = line[:opencodeInstallLogTail] + "…"
 		}
 		switch {
 		case npmFetchRe.MatchString(line):
-			m.updateInstall(func(s *DshInstallState) {
+			m.updateInstall(func(s *OpencodeInstallState) {
 				s.Phase = "downloading"
 				s.Fetched++
 				setMsgFields(&s.Message, &s.MessageRef, "", line)
 			})
 		case npmBuildRe.MatchString(line):
-			m.updateInstall(func(s *DshInstallState) {
+			m.updateInstall(func(s *OpencodeInstallState) {
 				s.Phase = "installing"
 				setMsgFields(&s.Message, &s.MessageRef, "", line)
 			})
 		default:
 			// 其它行（npm notice / warn / error）只更新尾行，不改阶段：npm 的
 			// 告警没有可靠的阶段含义，用它们推断阶段只会误导。
-			m.updateInstall(func(s *DshInstallState) { setMsgFields(&s.Message, &s.MessageRef, "", line) })
+			m.updateInstall(func(s *OpencodeInstallState) { setMsgFields(&s.Message, &s.MessageRef, "", line) })
 		}
 	}
 }
@@ -1289,11 +1289,11 @@ func (m *ServerManager) installEnv() []string {
 
 // verifyInstall 校验刚装好的版本确实能跑，并补上 fnOS 需要的补丁。
 func (m *ServerManager) verifyInstall(ctx context.Context, version string) error {
-	bin := versionDshBinFor(m.renv, version)
+	bin := versionOpencodeBinFor(m.renv, version)
 	if fi, err := os.Stat(bin); err != nil || !fi.Mode().IsRegular() {
 		return uiErr("err_verify_no_binary", "no runnable opencode binary in the version dir (%s)", "path", bin)
 	}
-	m.updateInstall(func(s *DshInstallState) {
+	m.updateInstall(func(s *OpencodeInstallState) {
 		s.Phase = "verifying"
 		setMsgFields(&s.Message, &s.MessageRef, "msg_verifying", "正在校验安装并应用兼容补丁")
 	})
@@ -1310,7 +1310,7 @@ func (m *ServerManager) verifyInstall(ctx context.Context, version string) error
 		}
 	}
 	// 2. 确认可执行文件真的能跑（node 缺失、prebuilds 架构不符等问题都在这一步暴露）。
-	vctx, cancel := context.WithTimeout(ctx, dshVersionVerifyTimeout)
+	vctx, cancel := context.WithTimeout(ctx, opencodeVersionVerifyTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(vctx, bin, "--version").Output()
 	if err != nil {
@@ -1471,7 +1471,7 @@ func (m *ServerManager) Delete(version string) error {
 	// 删完把这一轮的安装状态清掉：否则前端会看到「上一轮 done」和「这个版本没了」并存。
 	m.clearInstallState()
 	logInfo("[opencode] version %s removed from %s", version, dir)
-	m.refreshDshStatus()
+	m.refreshOpencodeStatus()
 	m.notify(true)
 	return nil
 }
@@ -1482,12 +1482,12 @@ func (m *ServerManager) Switch(version string) error {
 		return uiErr("err_version_invalid", "非法的版本号: %s", "version", version)
 	}
 	// 停止维护的老版本一律拒绝切换（包括从别的新版本「切回去」）：控制台只对
-	// dshMinVersion 及更新的版本负责，切过去只会得到一个没人维护、也没法回退的状态。
+	// opencodeMinVersion 及更新的版本负责，切过去只会得到一个没人维护、也没法回退的状态。
 	// 已装在盘上的老版本仍会出现在列表底部，但那里只给「删除」与「切到更新版本」。
-	if compareVersion(version, dshMinVersion) < 0 {
-		return uiErr("err_version_deprecated", "opencode %s 已停止维护（低于控制台支持的最低版本 %s），不能切换", "version", version, "min", dshMinVersion)
+	if compareVersion(version, opencodeMinVersion) < 0 {
+		return uiErr("err_version_deprecated", "opencode %s 已停止维护（低于控制台支持的最低版本 %s），不能切换", "version", version, "min", opencodeMinVersion)
 	}
-	if !dshVersionInstalled(m.versionDir(version)) {
+	if !opencodeVersionInstalled(m.versionDir(version)) {
 		return uiErr("err_version_not_installed", "opencode %s 尚未安装，请先下载", "version", version)
 	}
 	if m.selectedVersion() == version {
@@ -1507,14 +1507,14 @@ func (m *ServerManager) Switch(version string) error {
 	}
 
 	cfg := GetConfig()
-	prev := strings.TrimSpace(cfg.DshVersion)
-	cfg.DshVersion = version
+	prev := strings.TrimSpace(cfg.OpencodeVersion)
+	cfg.OpencodeVersion = version
 	if err := SaveConfig(m.renv, &cfg, false); err != nil {
 		return fmt.Errorf("保存 opencode 版本配置失败: %w", err)
 	}
 	// 终端里的 opencode 走稳定入口（${数据目录}/server/.bin/opencode）：切换后立刻改指向。
 	// 已经开着的终端会话不会重算 PATH，只有链接变了它们才会用上新版本。
-	if err := syncDshShim(m.renv); err != nil {
+	if err := syncOpencodeShim(m.renv); err != nil {
 		logWarn("[opencode] failed to update terminal opencode shim: %v", err)
 	}
 	logInfo("[opencode] switching version %s -> %s", prev, version)
@@ -1526,20 +1526,20 @@ func (m *ServerManager) Switch(version string) error {
 		m.upd.clearPagePluginUpdates()
 	}
 
-	// 停旧、起新：停机与启动都走统一钩子（dshStopFn / startDshCapturedFn），与
-	// 「市场变更后重启 opencode」一致 —— 启动后必须经 captureDshSession 换取本代会话凭据，
+	// 停旧、起新：停机与启动都走统一钩子（opencodeStopFn / startOpencodeCapturedFn），与
+	// 「市场变更后重启 opencode」一致 —— 启动后必须经 captureOpencodeSession 换取本代会话凭据，
 	// 否则反代永远停在等待页（见 AGENTS 的启动门禁一节）。
 	if m.upd != nil {
-		if err := dshStopFn(m.upd); err != nil {
+		if err := opencodeStopFn(m.upd); err != nil {
 			logWarn("[opencode] stop failed during version switch: %v", err)
 		}
-		dshPortFreeFn(m.upd, 30*time.Second)
+		opencodePortFreeFn(m.upd, 30*time.Second)
 	}
-	m.refreshDshStatus()
+	m.refreshOpencodeStatus()
 	m.notify(true)
 	if m.upd != nil {
 		go func() {
-			if err := startDshCapturedFn(m.upd); err != nil {
+			if err := startOpencodeCapturedFn(m.upd); err != nil {
 				logWarn("[opencode] start failed after version switch: %v", err)
 				return
 			}
@@ -1547,8 +1547,8 @@ func (m *ServerManager) Switch(version string) error {
 			// （opencode 压根没起来），这里一起补上；需要重建依赖时会再重启一次 opencode。
 			m.upd.ensureNodePtyAfterBoot()
 			// 换版本前若因「没装 opencode」而查不到市场版本（界面「—」），换完之后必须重查一次，
-			// 否则「—」会一直挂着（见 RefreshMarketAfterDshStart）。
-			m.upd.RefreshMarketAfterDshStart()
+			// 否则「—」会一直挂着（见 RefreshMarketAfterOpencodeStart）。
+			m.upd.RefreshMarketAfterOpencodeStart()
 		}()
 	}
 	return nil

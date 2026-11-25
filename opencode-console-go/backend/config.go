@@ -15,9 +15,9 @@ import (
 
 // AppConfig holds the settings editable from the frontend.
 type AppConfig struct {
-	DshPort int `json:"dshPort"`
+	OpencodePort int `json:"opencodePort"`
 	// ProxyPort 是反向代理（TCP 根挂载）的监听端口，默认 3079，随配置持久化。
-	// 它只决定 harness 自身监听哪个端口对外提供 opencode 界面，不再是
+	// 它只决定 opencode 自身监听哪个端口对外提供 opencode 界面，不再是
 	// 「opencode 端口」的对偶（opencode 只监听本机，由反代转发），因此改端口只影响反代自身：
 	// 保存后立即重新绑定（见 rebindProxyPort），不需要重启 opencode 或控制台。
 	ProxyPort int `json:"proxyPort"`
@@ -40,20 +40,20 @@ type AppConfig struct {
 	// 未设置（0，首次启动或旧配置缺字段）时由 detectNodeHeapLimitMB 取当前 node
 	// 自身的堆上限（`v8.getHeapStatistics().heap_size_limit` 折算为 MB）兜底，
 	// 不再写死一个与机器无关的 2048。
-	// DshMemAuto 为 true（默认）时由系统 node 自动分配内存，不传 NODE_OPTIONS。
-	DshMemLimit int  `json:"dshMemLimit"`
-	DshMemAuto  bool `json:"dshMemAuto"`
-	// DshEnvEnabled 是设置页「运行环境」卡片里的「自定义环境变量」开关（默认关闭）。
-	// 打开后 DshManager.buildEnv 会把数据目录下 opencode-env.json 里的变量注入 opencode 进程；
-	// 变量值加密落盘（见 dsh_env.go）。保存配置后仍需重启 opencode 才生效。
-	DshEnvEnabled bool `json:"dshEnvEnabled"`
-	// DshVersion 是**当前选中的 opencode 服务版本**，即 `${TRIM_PKGVAR}/server/<版本>`
+	// OpencodeMemAuto 为 true（默认）时由系统 node 自动分配内存，不传 NODE_OPTIONS。
+	OpencodeMemLimit int  `json:"opencodeMemLimit"`
+	OpencodeMemAuto  bool `json:"opencodeMemAuto"`
+	// OpencodeEnvEnabled 是设置页「运行环境」卡片里的「自定义环境变量」开关（默认关闭）。
+	// 打开后 OpencodeManager.buildEnv 会把数据目录下 opencode-env.json 里的变量注入 opencode 进程；
+	// 变量值加密落盘（见 opencode_env.go）。保存配置后仍需重启 opencode 才生效。
+	OpencodeEnvEnabled bool `json:"opencodeEnvEnabled"`
+	// OpencodeVersion 是**当前选中的 opencode 服务版本**，即 `${TRIM_PKGVAR}/server/<版本>`
 	// 的那个目录名（如 "0.2.0-rc.2"）。空串表示未选中任何版本：控制台版本行显示
 	// 「未安装」，opencode 也无法启动（见 server.go）。
 	//
 	// 这是本应用唯一的 opencode 版本来源 —— 不再有「server 包内置在 fpk 里」这一形态，
 	// 也没有压缩包备份/回退：换版本 = 换一个已安装的版本目录（见 SwitchVersion）。
-	DshVersion string `json:"dshVersion,omitempty"`
+	OpencodeVersion string `json:"opencodeVersion,omitempty"`
 	// Workspace 是 opencode 的**工作目录**（进程的 cwd，`opencode serve` 的实例目录），
 	// 默认空串表示用应用安装目录（TRIMAppDest）。
 	//
@@ -83,7 +83,7 @@ type AppConfig struct {
 	// 保证重启后地址不变。它是「秘密地址」，不要泄露。
 	RemoteRoute string `json:"remoteRoute,omitempty"`
 	// 主目录（opencode 的 HOME）**不可配置**：它恒为本应用的 shares 目录
-	// （/var/apps/<AppName>/shares/<AppName> 的实际路径），见 DshManager.effectiveHome。
+	// （/var/apps/<AppName>/shares/<AppName> 的实际路径），见 OpencodeManager.effectiveHome。
 	// 曾经存在的 homeDir 配置项与资源页的「设置为主目录」功能已整体移除 —— 目标目录的
 	// 平台权限模型（飞牛共享目录的 ACL / `system.trim_acl` 扩展属性）会让 opencode 的 profile
 	// 文件对应用用户不可读，插件安装直接崩，风险不可控。
@@ -102,44 +102,44 @@ type AppConfig struct {
 //
 // 所有「后端自己产生的文件」都统一落在 DataDir 下（见 dataDirFromEnv）：
 // 日志、PID、配置文件、会话密钥、终端会话镜像与 opencode 数据备份。单独设置这些
-// 路径的环境变量（HARNESS_CONFIG_FILE / HARNESS_LOG_FILE / HARNESS_PID_FILE /
-// HARNESS_DSH_PID_FILE / HARNESS_QUICK_CMDS_FILE / HARNESS_SESSION_DIR /
-// HARNESS_SESSION_KEY_FILE）已移除，要换位置就换 DataDir。
+// 路径的环境变量（OPENCODE_CONFIG_FILE / OPENCODE_LOG_FILE / OPENCODE_PID_FILE /
+// OPENCODE_SERVICE_PID_FILE / OPENCODE_QUICK_CMDS_FILE / OPENCODE_SESSION_DIR /
+// OPENCODE_SESSION_KEY_FILE）已移除，要换位置就换 DataDir。
 // 例外：pnpm 目录由 PNPM_HOME 单独指定，不在数据目录下。
 type RuntimeEnv struct {
-	// DataDir 是统一的后端数据目录（HARNESS_DATA_DIR，默认取平台变量 TRIM_PKGVAR）。
+	// DataDir 是统一的后端数据目录（OPENCODE_DATA_DIR，默认取平台变量 TRIM_PKGVAR）。
 	DataDir      string
 	ConfigFile   string // DataDir/config.json
 	AdminSock    string
 	AdminBaseURL string
-	LogFile      string // DataDir/harness.log
-	// PidFile 是 harness 控制台自身的 PID 文件路径（DataDir/harness.pid）；
-	// DshPidFile 是 opencode 服务进程的 PID 文件路径（DataDir/opencode.pid）。二者用途不同：
+	LogFile      string // DataDir/opencode.log
+	// PidFile 是控制台自身的 PID 文件路径（DataDir/opencode-console.pid）；
+	// OpencodePidFile 是 opencode 服务进程的 PID 文件路径（DataDir/opencode.pid）。二者用途不同：
 	// 前者标识控制台进程，opencode 装插件自重启等场景下保持不变；后者跟随 opencode 实时
 	// PID，opencode 停止时移除。
-	PidFile      string
-	DshPidFile   string
-	TRIMApiToken string
-	TRIMAppDest  string
-	TRIMAppName  string
-	Path         string
-	Home         string
-	// DshHome 是 opencode 的**数据根**（`$DSH_HOME`，opencode 自己解析为「显式配置 > $DSH_HOME >
-	// ~/.opencode」，见 @opencode/cli-home-paths 的 resolveDshHome）。平台启动脚本会注入它
+	PidFile         string
+	OpencodePidFile string
+	TRIMApiToken    string
+	TRIMAppDest     string
+	TRIMAppName     string
+	Path            string
+	Home            string
+	// OpencodeHome 是 opencode 的**数据根**（`$DSH_HOME`，opencode 自己解析为「显式配置 > $DSH_HOME >
+	// ~/.opencode」，见 @opencode/cli-home-paths 的 resolveOpencodeHome）。平台启动脚本会注入它
 	// （实测本机为 $HOME/.opencode），控制台里只有凭据文件按它定位（见 accountCredentialsPath）——
 	// 凭据必须写在 opencode 真正读的那个文件上，否则登录会「成功但 opencode 说没登录」。
 	// 其余 `<home>/.opencode/...`（profiles、备份包）仍按 Home 拼：备份包的条目名就是 `.opencode`，
 	// 改它等于改备份格式，目前没有理由动。为空时调用方回退 `<Home>/.opencode`。
-	DshHome       string
+	OpencodeHome  string
 	PnpmHome      string
 	Lang          string
 	QuickCmdsFile string // 终端快捷指令持久化文件路径（DataDir/quickcmds.json）
 	SessionDir    string // 终端会话临时镜像目录（DataDir/terminal-sessions，停止时整目录清除）
-	// DshEnvFile 是设置页「自定义环境变量」的持久化文件（DataDir/opencode-env.json：
-	// 变量名明文，变量值逐条 AES-256-GCM 密文，见 dsh_env.go）。
-	DshEnvFile string
+	// OpencodeEnvFile 是设置页「自定义环境变量」的持久化文件（DataDir/opencode-env.json：
+	// 变量名明文，变量值逐条 AES-256-GCM 密文，见 opencode_env.go）。
+	OpencodeEnvFile string
 	// MasterKey / MasterKeyFile：快捷指令「命令内容」加密用的主密钥（见 secret.go）。
-	// MasterKey 来自 HARNESS_MASTER_KEY（外部注入，优先），它不是路径而是密钥本身——
+	// MasterKey 来自 OPENCODE_MASTER_KEY（外部注入，优先），它不是路径而是密钥本身——
 	// 「不让密钥与密文同放」靠它；MasterKeyFile 恒为 DataDir/master.key（缺失时自动生成 0600），
 	// 与其它后端自产文件一样只跟着 DataDir 走（AGENTS.md 规则 2）。
 	MasterKey     string
@@ -158,14 +158,14 @@ func envOr(k, def string) string {
 	return def
 }
 
-// dataDirFromEnv 解析统一的后端数据目录：HARNESS_DATA_DIR 优先，其次平台变量
+// dataDirFromEnv 解析统一的后端数据目录：OPENCODE_DATA_DIR 优先，其次平台变量
 // TRIM_PKGVAR；两者都没有（开发/测试环境）时退回当前工作目录 —— 派生出的文件名
 // 于是仍是相对路径，与历史行为一致。
 //
 // 每个调用都会重读环境变量（单测用 t.Setenv 注入临时目录），因此不要在进程中途
 // 改这两个变量：路径会跟着漂移。
 func dataDirFromEnv() string {
-	if v := os.Getenv("HARNESS_DATA_DIR"); v != "" {
+	if v := os.Getenv("OPENCODE_DATA_DIR"); v != "" {
 		return v
 	}
 	if v := os.Getenv("TRIM_PKGVAR"); v != "" {
@@ -188,9 +188,9 @@ func loadRuntimeEnv() RuntimeEnv {
 	home := os.Getenv("HOME")
 	// opencode 数据根：$DSH_HOME 优先，否则 <HOME>/.opencode；主目录也拿不到时留空（由调用方处理，
 	// 绝不能拼出 ".opencode" 这种**相对**路径 —— 那会落到进程当前工作目录）。
-	dshHome := os.Getenv("DSH_HOME")
-	if dshHome == "" && home != "" {
-		dshHome = filepath.Join(home, ".opencode")
+	opencodeHome := os.Getenv("DSH_HOME")
+	if opencodeHome == "" && home != "" {
+		opencodeHome = filepath.Join(home, ".opencode")
 	}
 	// 快捷指令与终端会话目录都属于终端功能：无终端构建（-tags noterminal）里两者都是
 	// 空串，启动/退出流程因此不会创建或删除会话目录（见 terminal_enabled.go /
@@ -198,40 +198,40 @@ func loadRuntimeEnv() RuntimeEnv {
 	quickCmdsFile := quickCmdsFileFor(dataDir)
 	sessionDir := sessionDirFor(dataDir)
 	return RuntimeEnv{
-		DataDir:       dataDir,
-		ConfigFile:    filepath.Join(dataDir, "config.json"),
-		AdminSock:     envOr("HARNESS_ADMIN_SOCK", filepath.Join(appDest, "app.sock")),
-		AdminBaseURL:  envOr("HARNESS_ADMIN_BASEURL", "/app/OpenCode"),
-		LogFile:       filepath.Join(dataDir, "harness.log"),
-		PidFile:       filepath.Join(dataDir, "harness.pid"),
-		DshPidFile:    filepath.Join(dataDir, "opencode.pid"),
-		TRIMApiToken:  os.Getenv("TRIM_API_TOKEN"),
-		TRIMAppDest:   appDest,
-		TRIMAppName:   appName,
-		Path:          os.Getenv("PATH"),
-		Home:          home,
-		DshHome:       dshHome,
-		PnpmHome:      os.Getenv("PNPM_HOME"),
-		Lang:          os.Getenv("TRIM_SYS_LANGUAGE"),
-		QuickCmdsFile: quickCmdsFile,
-		SessionDir:    sessionDir,
-		DshEnvFile:    filepath.Join(dataDir, dshEnvFileName),
-		// 主密钥：优先 HARNESS_MASTER_KEY（外部注入的 32 字节 base64/hex），
+		DataDir:         dataDir,
+		ConfigFile:      filepath.Join(dataDir, "config.json"),
+		AdminSock:       envOr("OPENCODE_ADMIN_SOCK", filepath.Join(appDest, "app.sock")),
+		AdminBaseURL:    envOr("OPENCODE_ADMIN_BASEURL", "/app/OpenCode"),
+		LogFile:         filepath.Join(dataDir, "opencode.log"),
+		PidFile:         filepath.Join(dataDir, "opencode-console.pid"),
+		OpencodePidFile: filepath.Join(dataDir, "opencode.pid"),
+		TRIMApiToken:    os.Getenv("TRIM_API_TOKEN"),
+		TRIMAppDest:     appDest,
+		TRIMAppName:     appName,
+		Path:            os.Getenv("PATH"),
+		Home:            home,
+		OpencodeHome:    opencodeHome,
+		PnpmHome:        os.Getenv("PNPM_HOME"),
+		Lang:            os.Getenv("TRIM_SYS_LANGUAGE"),
+		QuickCmdsFile:   quickCmdsFile,
+		SessionDir:      sessionDir,
+		OpencodeEnvFile: filepath.Join(dataDir, opencodeEnvFileName),
+		// 主密钥：优先 OPENCODE_MASTER_KEY（外部注入的 32 字节 base64/hex），
 		// 否则用数据目录里的 master.key（缺失时自动生成 0600）。
-		MasterKey:     os.Getenv("HARNESS_MASTER_KEY"),
+		MasterKey:     os.Getenv("OPENCODE_MASTER_KEY"),
 		MasterKeyFile: filepath.Join(dataDir, masterKeyFileName),
 	}
 }
 
 func defaultConfig() AppConfig {
-	dshPort := atoi(envOr("dsh_port", envOr("TARGET_PORT", "13080")))
+	opencodePort := atoi(envOr("opencode_port", envOr("TARGET_PORT", "13080")))
 	// 反代端口：优先平台注入的服务端口（FPK manifest service_port → TRIM_SERVICE_PORT），
 	// 没有平台注入时用默认 3079；保存后随 config.json 持久化。
 	proxyPort := atoi(envOr("TRIM_SERVICE_PORT", strconv.Itoa(defaultProxyPort)))
 	authEnabled := envBool(envOr("auth_mode", envOr("PROXY_AUTH", "true")))
 	proxyEnabled := os.Getenv("proxy_mode") == "1"
 	return AppConfig{
-		DshPort:      dshPort,
+		OpencodePort: opencodePort,
 		ProxyPort:    proxyPort,
 		ProxyEnabled: proxyEnabled,
 		ProxyAddr:    envOr("proxy_addr", "http://127.0.0.1:7890"),
@@ -240,9 +240,9 @@ func defaultConfig() AppConfig {
 		AuthEnabled:  authEnabled,
 		Password:     os.Getenv("password"),
 		AuthTTLHours: envOrInt("auth_ttl_hours", 4),
-		// DshMemLimit 不在此写死：留 0 表示「未设置」，由 LoadConfig 按当前 node
+		// OpencodeMemLimit 不在此写死：留 0 表示「未设置」，由 LoadConfig 按当前 node
 		// 的实际堆上限补齐（见 detectNodeHeapLimitMB）。
-		DshMemAuto: true,
+		OpencodeMemAuto: true,
 	}
 }
 
@@ -364,10 +364,10 @@ func bytesToMB(b int64) int {
 	return int((b + mb/2) / mb)
 }
 
-// defaultDshMemLimit 在内存限制未设置（cur <= 0）时返回探测到的 node 堆上限（MB）；
+// defaultOpencodeMemLimit 在内存限制未设置（cur <= 0）时返回探测到的 node 堆上限（MB）；
 // 已设置则原样返回。探测不到（宿主机没有 node）时同样原样返回 0，语义是「交给 node
 // 自己决定」，buildEnv 会因此不下发 NODE_OPTIONS。
-func defaultDshMemLimit(cur int) int {
+func defaultOpencodeMemLimit(cur int) int {
 	if cur > 0 {
 		return cur
 	}
@@ -377,12 +377,12 @@ func defaultDshMemLimit(cur int) int {
 	return cur
 }
 
-// minDshMemLimitMB 是「手动设置」时 node 堆内存上限（dshMemLimit）的下限（MB）：
+// minOpencodeMemLimitMB 是「手动设置」时 node 堆内存上限（opencodeMemLimit）的下限（MB）：
 // 低于它整次保存被拒绝（handleSaveSettings），前端同阈值给红字提示并阻止提交
 // （见 frontend/src/stores/settings.ts 的 MEM_LIMIT_MIN_MB）。这个量级下 opencode 起来
-// 就会频繁 GC、随时 OOM。仅在「自动设置」（DshMemAuto）关闭时校验 —— 自动模式不
+// 就会频繁 GC、随时 OOM。仅在「自动设置」（OpencodeMemAuto）关闭时校验 —— 自动模式不
 // 使用这个持久化值，它可能是历史遗留的小数值。
-const minDshMemLimitMB = 500
+const minOpencodeMemLimitMB = 500
 
 // LoadConfig reads the JSON config file; falls back to defaults if missing.
 func LoadConfig(renv *RuntimeEnv) AppConfig {
@@ -391,7 +391,7 @@ func LoadConfig(renv *RuntimeEnv) AppConfig {
 		return *c
 	}
 	// 没有配置文件（首次启动）：内存限制同样按当前 node 的堆上限补齐。
-	def.DshMemLimit = defaultDshMemLimit(def.DshMemLimit)
+	def.OpencodeMemLimit = defaultOpencodeMemLimit(def.OpencodeMemLimit)
 	return def
 }
 
@@ -401,7 +401,7 @@ func loadJSONFile(path string, def *AppConfig) *AppConfig {
 		return def
 	}
 	// 先用默认值播种，再反序列化覆盖：文件里缺失的字段保留默认值。
-	// 例如旧配置没有 dshMemAuto 时仍保持默认 true（由系统 node 自动分配内存）。
+	// 例如旧配置没有 opencodeMemAuto 时仍保持默认 true（由系统 node 自动分配内存）。
 	v := *def
 	if err := json.Unmarshal(data, &v); err != nil {
 		// 解析失败不能静默：调用方会退回默认配置（AuthEnabled 默认 true 但密码通常
@@ -409,13 +409,32 @@ func loadJSONFile(path string, def *AppConfig) *AppConfig {
 		logError("[config] failed to parse %s, falling back to defaults: %v", path, err)
 		return def
 	}
+	// 兼容 2.0 之前的配置键：那时字段名是 dshPort / dshMemLimit / dshMemAuto /
+	// dshEnvEnabled / dshVersion（见 legacyConfigKeys）。不迁移的话，升级后端口、内存上限、
+	// 已选版本全会掉回默认值，用户会以为「设置丢了」。
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) == nil {
+		migrate := func(newKey, oldKey string, dst interface{}) {
+			if _, ok := raw[newKey]; ok {
+				return
+			}
+			if b, ok := raw[oldKey]; ok {
+				_ = json.Unmarshal(b, dst)
+			}
+		}
+		migrate("opencodePort", "dshPort", &v.OpencodePort)
+		migrate("opencodeMemLimit", "dshMemLimit", &v.OpencodeMemLimit)
+		migrate("opencodeMemAuto", "dshMemAuto", &v.OpencodeMemAuto)
+		migrate("opencodeEnvEnabled", "dshEnvEnabled", &v.OpencodeEnvEnabled)
+		migrate("opencodeVersion", "dshVersion", &v.OpencodeVersion)
+	}
 	// 旧配置文件中可能没有这些字段，回退到默认值
 	if v.AuthTTLHours <= 0 {
 		v.AuthTTLHours = 4
 	}
 	// 内存限制缺失/为 0（旧配置没有该字段）时，用 PATH 中 node 自身的堆上限兜底，
 	// 不再写死 2048 —— 不同机器上的默认上限并不相同。
-	v.DshMemLimit = defaultDshMemLimit(v.DshMemLimit)
+	v.OpencodeMemLimit = defaultOpencodeMemLimit(v.OpencodeMemLimit)
 	// 旧配置文件（反代端口还来自 PROXY_PORT 环境变量）没有 proxyPort 字段，
 	// 回退到默认 3079 并随下次保存落盘。
 	v.ProxyPort = normalizeProxyPort(v.ProxyPort)
@@ -430,12 +449,12 @@ func loadJSONFile(path string, def *AppConfig) *AppConfig {
 	}
 	// opencode 端口：只在**配置文件里显式写了非法值**时回退（历史上保存过 0/超范围的值会
 	// 让 opencode 起不来、反代常驻等待页）。字段缺失时保留 def 的值 —— 平台可能通过
-	// dsh_port/TARGET_PORT 环境变量播种它，不能在这里改写平台的决定。
-	if !validListenPort(v.DshPort) {
-		if hasJSONField(data, "dshPort") {
-			logWarn("[config] persisted dshPort %d is out of range (%d-%d), falling back to %d",
-				v.DshPort, minListenPort, maxListenPort, def.DshPort)
-			v.DshPort = def.DshPort
+	// opencode_port/TARGET_PORT 环境变量播种它，不能在这里改写平台的决定。
+	if !validListenPort(v.OpencodePort) {
+		if hasJSONField(data, "opencodePort") {
+			logWarn("[config] persisted opencodePort %d is out of range (%d-%d), falling back to %d",
+				v.OpencodePort, minListenPort, maxListenPort, def.OpencodePort)
+			v.OpencodePort = def.OpencodePort
 		}
 	}
 	return &v
@@ -473,7 +492,7 @@ func SaveConfig(renv *RuntimeEnv, next *AppConfig, lockedPorts bool) error {
 	if lockedPorts {
 		// 只锁定 opencode 端口：opencode 运行中不可改（端口由 opencode 进程持有）；
 		// 反代端口可随时改，保存后即时重绑。
-		next.DshPort = cfg.DshPort
+		next.OpencodePort = cfg.OpencodePort
 	}
 	cfg = *next
 	data, err := json.MarshalIndent(*next, "", "  ")

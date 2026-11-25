@@ -41,7 +41,7 @@ test('isCancellationText: 已知取消文案', () => {
     '取消',
     '已取消',
     '用户取消',
-    '授权已取消，请回到 DeepSeek Harness 重试。',
+    '授权已取消，请回到 DeepSeek Opencode 重试。',
   ]) {
     assert.equal(isCancellationText(text), true, text);
   }

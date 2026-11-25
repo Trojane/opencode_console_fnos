@@ -1,7 +1,7 @@
-// money.ts —— 余额展示：规则照抄 dsh 自己的账号面板（`dsh-client-ui-settings-account`
-// 的 `formatBalance` / 调用点），否则同一个账号在 dsh 与控制台里会显示成两个数。
+// money.ts —— 余额展示：规则照抄 opencode 自己的账号面板（`opencode-client-ui-settings-account`
+// 的 `formatBalance` / 调用点），否则同一个账号在 opencode 与控制台里会显示成两个数。
 //
-// dsh 的规则（原实现基于 Big.js）：
+// opencode 的规则（原实现基于 Big.js）：
 //   0            → `¥0.00`
 //   < 0 且 > -0.01 → `-¥0.01`（欠款保底显示，不显示成 -0.00）
 //   < 0 其余     → `-¥12.34`
@@ -13,7 +13,7 @@
 //   1. 「是否 0 / 正负 / 是否小于 0.01」用 Number 判断 —— 这三个判断与浮点误差无关
 //      （`Number('0.01') < 0.01` 为 false，边界稳定），不值得为此手写十进制比较器；
 //   2. **输出**一律走字符串截断 + 手工千分位：`toFixed(2)` 会把 12.345 变成 12.35，
-//      而 dsh 用 Big.roundDown（截断），两边金额对不上账；`toLocaleString` 又依赖运行时
+//      而 opencode 用 Big.roundDown（截断），两边金额对不上账；`toLocaleString` 又依赖运行时
 //      区域设置（服务端渲染/老浏览器上未必存在），所以千分位自己插。
 
 export interface WalletView {
@@ -21,7 +21,7 @@ export interface WalletView {
   balance: string
 }
 
-/** 货币符号：与 dsh 的调用点一致（CNY → ¥，其余 → $）。 */
+/** 货币符号：与 opencode 的调用点一致（CNY → ¥，其余 → $）。 */
 export function currencySymbol(currency: string): string {
   return currency === 'CNY' ? '¥' : '$'
 }
@@ -62,7 +62,7 @@ export function formatBalance(amount: string, currency: string): string {
 }
 
 /**
- * 一行展示多个钱包：dsh 用 ` + ` 连接（CSS `:before{content:" + "}`），这里保持同一形态。
+ * 一行展示多个钱包：opencode 用 ` + ` 连接（CSS `:before{content:" + "}`），这里保持同一形态。
  * 空列表返回空串，调用方据此回退到「已登录」这类文案。
  */
 export function formatWallets(wallets?: WalletView[] | null): string {

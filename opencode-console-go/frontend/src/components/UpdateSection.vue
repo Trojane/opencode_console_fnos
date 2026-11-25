@@ -33,12 +33,12 @@ const ManagedPluginDialog = defineAsyncComponent({
   }
 })
 
-// 概览页「部署版本」卡片：三个版本（dsh 服务 / 插件市场 / 增强插件）的当前版本、检查更新
+// 概览页「部署版本」卡片：三个版本（opencode 服务 / 插件市场 / 增强插件）的当前版本、检查更新
 // 入口与各自的弹窗。
 //
 // 控制台自身的版本不在这里展示，也不支持就地自我更新：升级只走 fpk 安装包。
 // 三条链路的形态：
-//   - dsh 服务：本机多版本（npm install 到 `<数据目录>/server/<版本>`，可下载/删除/切换）
+//   - opencode 服务：本机多版本（npm install 到 `<数据目录>/server/<版本>`，可下载/删除/切换）
 //     —— 弹窗见 ServerVersionsDialog.vue；
 //   - 插件市场 / 增强插件：同一形态的普通 profile 插件（未安装 → 安装最新版，已安装 →
 //     更新/卸载），共用 ManagedPluginDialog.vue。
@@ -51,22 +51,22 @@ const toast = useToastStore()
 const pluginsStore = usePluginsStore()
 const { t } = useI18n()
 
-// 后端推送的更新状态（dsh 服务 / 插件市场 / 增强插件 各一份）。本地版本号由
+// 后端推送的更新状态（opencode 服务 / 插件市场 / 增强插件 各一份）。本地版本号由
 // `/api/update/status` 统一提供。
-const dshStatus = ref<UpdateStatus>({ kind: 'dsh', localVersion: '', latestVersion: '', hasUpdate: false, checkedAt: '', releaseNotes: '' })
-// 受管插件（dshmarket / dsh-fnos-advanced）：普通 profile 插件，localVersion 为空即
+const opencodeStatus = ref<UpdateStatus>({ kind: 'opencode', localVersion: '', latestVersion: '', hasUpdate: false, checkedAt: '', releaseNotes: '' })
+// 受管插件（opencodemarket / opencode-fnos-advanced）：普通 profile 插件，localVersion 为空即
 // 「未安装」；unavailable 为真表示「这次查不到」，不能当成未安装。
 const marketStatus = ref<UpdateStatus>({ kind: 'market', localVersion: '', latestVersion: '', hasUpdate: false, checkedAt: '' })
 const advancedStatus = ref<UpdateStatus>({ kind: 'advanced', localVersion: '', latestVersion: '', hasUpdate: false, checkedAt: '' })
-// dsh 服务版本快照（可选版本列表 + 已安装 + 选中 + 安装进度）。
+// opencode 服务版本快照（可选版本列表 + 已安装 + 选中 + 安装进度）。
 const serverVersions = ref<ServerVersions | null>(null)
 
 // 各目标是否正在“检查更新”
-const checking = ref<Record<UpdateKind, boolean>>({ dsh: false, market: false, advanced: false })
+const checking = ref<Record<UpdateKind, boolean>>({ opencode: false, market: false, advanced: false })
 
 // 按 kind 取对应的状态对象：三条链路的字段完全一致，只有数据来源不同。
 function statusOf(kind: UpdateKind): UpdateStatus {
-  if (kind === 'dsh') return dshStatus.value
+  if (kind === 'opencode') return opencodeStatus.value
   if (kind === 'advanced') return advancedStatus.value
   return marketStatus.value
 }
@@ -166,7 +166,7 @@ function handleManagedResult(kind: ManagedPluginKind) {
         : t('plugin_dialog_toast_done_generic', { name: managedName(kind) }),
       'success'
     )
-    // 与 dsh 版本安装同一条约定：成功只提示一次，立刻收起后端那份终态。
+    // 与 opencode 版本安装同一条约定：成功只提示一次，立刻收起后端那份终态。
     api.pluginDone(kind).catch(() => { /* 忽略：只是清状态 */ })
   } else if (st.error) {
     announcedManagedOp[kind] = sig
@@ -180,7 +180,7 @@ for (const kind of managedKinds) {
   watch(() => managedOpSig(kind), () => handleManagedResult(kind))
 }
 
-// --- dsh 服务版本弹窗 ---
+// --- opencode 服务版本弹窗 ---
 const serverDialogVisible = ref(false)
 const serverDialogMounted = ref(false)
 const serverLoading = ref(false)
@@ -192,7 +192,7 @@ function hasServerVersions(): boolean {
   return (serverVersions.value?.versions?.length ?? 0) > 0
 }
 
-// openServerDialog 打开 dsh 版本列表：先用后端快照兜底显示，再拉一次（避免显示别人
+// openServerDialog 打开 opencode 版本列表：先用后端快照兜底显示，再拉一次（避免显示别人
 // 刷新前的旧列表）；加载期间按钮禁用，不阻塞已装版本的切换/删除。
 async function openServerDialog() {
   serverDialogMounted.value = true
@@ -210,9 +210,9 @@ async function openServerDialog() {
 async function refreshServerVersions(force: boolean) {
   serverLoading.value = true
   try {
-    const res = await api.dshVersions(force)
+    const res = await api.opencodeVersions(force)
     serverVersions.value = res.server
-    // dsh 版本与选中状态同时影响版本行与红点，这里顺带同步一次状态。
+    // opencode 版本与选中状态同时影响版本行与红点，这里顺带同步一次状态。
     const snap = await api.updateStatus()
     merge(snap)
   } catch (e) {
@@ -226,7 +226,7 @@ async function refreshServerVersions(force: boolean) {
 // 意图：这里只负责调接口 + 提示，实际状态变化由后端 SSE 推回 serverVersions。
 async function onInstallVersion(version: string) {
   try {
-    await api.dshVersionInstall(version)
+    await api.opencodeVersionInstall(version)
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   }
@@ -234,8 +234,8 @@ async function onInstallVersion(version: string) {
 
 async function onCancelVersion() {
   try {
-    await api.dshVersionCancel()
-    toast.show(t('dsh_ver_cancelled'), 'info')
+    await api.opencodeVersionCancel()
+    toast.show(t('opencode_ver_cancelled'), 'info')
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   }
@@ -248,14 +248,14 @@ function closeServerDialog() {
   const ph = serverVersions.value?.install?.phase || ''
   const cancelled = serverVersions.value?.install?.cancelled
   if (ph === 'done' || ph === 'error' || cancelled) {
-    api.dshVersionAck().catch(() => { /* 只是清状态，失败不影响用户 */ })
+    api.opencodeVersionAck().catch(() => { /* 只是清状态，失败不影响用户 */ })
   }
 }
 
 async function onRemoveVersion(version: string) {
   try {
-    await api.dshVersionDelete(version)
-    toast.show(t('dsh_ver_deleted', { v: version }), 'success')
+    await api.opencodeVersionDelete(version)
+    toast.show(t('opencode_ver_deleted', { v: version }), 'success')
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   }
@@ -263,11 +263,11 @@ async function onRemoveVersion(version: string) {
 
 async function onSwitchVersion(version: string) {
   try {
-    await api.dshVersionSwitch(version)
-    // 不同 dsh 版本的插件可用性不同，插件页缓存一并作废（它会重新跑 dsh plugin list）。
+    await api.opencodeVersionSwitch(version)
+    // 不同 opencode 版本的插件可用性不同，插件页缓存一并作废（它会重新跑 opencode plugin list）。
     pluginsStore.clearPluginsCache()
-    toast.show(t('dsh_ver_switched', { v: version }), 'success')
-    // 切换会停 dsh 并用新版本重启：稍等片刻再刷新，避免刷新出启动等待页。
+    toast.show(t('opencode_ver_switched', { v: version }), 'success')
+    // 切换会停 opencode 并用新版本重启：稍等片刻再刷新，避免刷新出启动等待页。
     setTimeout(() => window.location.reload(), 3000)
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
@@ -275,9 +275,9 @@ async function onSwitchVersion(version: string) {
 }
 
 // 从后端快照合并到本地响应式状态（允许只带部分 kind 的快照）
-function merge(snap: { dsh?: UpdateStatus; market?: UpdateStatus; advanced?: UpdateStatus; server?: ServerVersions }) {
-  if (snap.dsh) {
-    dshStatus.value = { ...snap.dsh, localVersion: snap.dsh.localVersion || '' }
+function merge(snap: { opencode?: UpdateStatus; market?: UpdateStatus; advanced?: UpdateStatus; server?: ServerVersions }) {
+  if (snap.opencode) {
+    opencodeStatus.value = { ...snap.opencode, localVersion: snap.opencode.localVersion || '' }
   }
   if (snap.market) {
     marketStatus.value = { ...snap.market, localVersion: snap.market.localVersion || '' }
@@ -285,7 +285,7 @@ function merge(snap: { dsh?: UpdateStatus; market?: UpdateStatus; advanced?: Upd
   if (snap.advanced) {
     advancedStatus.value = { ...snap.advanced, localVersion: snap.advanced.localVersion || '' }
   }
-  // dsh 版本快照（列表 + 安装进度）也随同一条 SSE 推送更新 —— 版本弹窗里那一行的
+  // opencode 版本快照（列表 + 安装进度）也随同一条 SSE 推送更新 —— 版本弹窗里那一行的
   // 下载/包处理进度就来自这里，不需要额外开一条通道。
   if (snap.server) {
     serverVersions.value = snap.server
@@ -297,9 +297,9 @@ function hasUpdateDot(kind: UpdateKind): boolean {
   return statusOf(kind).hasUpdate
 }
 // 版本行的显示文本。空版本号有两种含义，必须分开：
-//   - 「查不了」（unavailable，只有两个受管插件会置位：dsh 服务未就绪 / 没选中版本 /
-//     `dsh plugin list` 报错）→ 显示「—」：这时我们**不知道**装没装，写「未安装」
-//     就是在说假话（dsh 还没起来时最容易看到）；
+//   - 「查不了」（unavailable，只有两个受管插件会置位：opencode 服务未就绪 / 没选中版本 /
+//     `opencode plugin list` 报错）→ 显示「—」：这时我们**不知道**装没装，写「未安装」
+//     就是在说假话（opencode 还没起来时最容易看到）；
 //   - 明确查到了、只是没装 → 「未安装」。
 function versionLabel(kind: UpdateKind): string {
   const st = statusOf(kind)
@@ -312,8 +312,8 @@ function versionLabel(kind: UpdateKind): string {
 // 后会自动重连；重连成功时后端立刻补发一份初始快照，安装进度随即追平。
 const updateStream = useEventStream(() => sseUrl('/api/update/stream'), {
   update: (data) => {
-    const d = data as { dsh?: UpdateStatus; market?: UpdateStatus; advanced?: UpdateStatus; server?: ServerVersions }
-    if (d && (d.dsh || d.market || d.advanced || d.server)) merge(d)
+    const d = data as { opencode?: UpdateStatus; market?: UpdateStatus; advanced?: UpdateStatus; server?: ServerVersions }
+    if (d && (d.opencode || d.market || d.advanced || d.server)) merge(d)
   }
 })
 
@@ -321,7 +321,7 @@ const updateStream = useEventStream(() => sseUrl('/api/update/stream'), {
 async function doCheck(kind: UpdateKind) {
   checking.value[kind] = true
   try {
-    // 后端同步执行检测并返回最新结果（含 dsh 版本列表快照）
+    // 后端同步执行检测并返回最新结果（含 opencode 版本列表快照）
     const snap = await api.updateCheck()
     merge(snap)
     const st = statusOf(kind)
@@ -337,9 +337,9 @@ async function doCheck(kind: UpdateKind) {
   }
 }
 
-// 打开对应目标的弹窗：dsh 用版本列表弹窗；插件市场与增强插件共用受管插件弹窗。
+// 打开对应目标的弹窗：opencode 用版本列表弹窗；插件市场与增强插件共用受管插件弹窗。
 function openDialog(kind: UpdateKind) {
-  if (kind === 'dsh') {
+  if (kind === 'opencode') {
     openServerDialog()
     return
   }
@@ -353,7 +353,7 @@ function openDialog(kind: UpdateKind) {
 // 完成或失败都以 toast 提示一次（成功不再常驻在弹窗里）。
 //
 // 只提示一次的机制有两层：①组件内按「签名」去重，SSE 重复推同一份快照不会重复弹；
-// ②成功提示发出后立刻调 `dshVersionAck` 把后端那份终态收起 —— 概览页切走会卸载、切回会
+// ②成功提示发出后立刻调 `opencodeVersionAck` 把后端那份终态收起 —— 概览页切走会卸载、切回会
 // 重新挂载，状态留着就会把同一条成功提示再弹一次。失败不清（错误详情要留在弹窗里）。
 //
 // 签名里必须带**后端给的运行序号**（install.seq / 插件的 op seq）：只按 version+phase 去重时，
@@ -373,9 +373,9 @@ watch(serverInstallSig, () => {
   if (sig === announcedServerInstall) return
   if (st.phase === 'done') {
     announcedServerInstall = sig
-    toast.show(t('dsh_ver_toast_done', { v: st.version }), 'success')
+    toast.show(t('opencode_ver_toast_done', { v: st.version }), 'success')
     // 成功只提示一次：立刻把后端那份终态收起，避免切回概览页又弹一次。
-    api.dshVersionAck().catch(() => { /* 忽略：只是清状态 */ })
+    api.opencodeVersionAck().catch(() => { /* 忽略：只是清状态 */ })
   } else if (st.phase === 'error' && st.error) {
     announcedServerInstall = sig
     toast.show(uiText(st.error, st.errorRef), 'error')
@@ -384,7 +384,7 @@ watch(serverInstallSig, () => {
 })
 
 onMounted(() => {
-  // 拉取一次后端状态快照作为初始值（含 dsh 版本快照），随后交给 SSE 增量更新
+  // 拉取一次后端状态快照作为初始值（含 opencode 版本快照），随后交给 SSE 增量更新
   api.updateStatus().then(merge).catch(() => {})
   updateStream.start()
 })
@@ -396,65 +396,31 @@ onMounted(() => {
     <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 mb-3">{{ t('overview_versions_hint') }}</p>
 
     <div class="divide-y divide-line dark:divide-[#2A2A32]">
-      <!-- dsh 服务版本 -->
+      <!-- opencode 服务版本 -->
       <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
-        <span class="text-xs text-ink-soft dark:text-[#A6A6AD]">{{ t('update_dsh_ver') }}</span>
+        <span class="text-xs text-ink-soft dark:text-[#A6A6AD]">{{ t('update_opencode_ver') }}</span>
         <div class="flex items-center gap-3 min-w-0">
-          <!-- 版本号：点击打开 dsh 版本列表（下载 / 删除 / 切换）。「未安装」时同样
+          <!-- 版本号：点击打开 opencode 版本列表（下载 / 删除 / 切换）。「未安装」时同样
                可点 —— 那正是用户需要去装一个版本的入口。 -->
-          <!-- 版本号可能很长（例如本地开发装的 `link:../../…/dsh-fnos-advanced`）：一律
+          <!-- 版本号可能很长（例如本地开发装的 `link:../../…/opencode-fnos-advanced`）：一律
                单行截断省略、绝不撑出卡片。min-w-0 让按钮能被压缩，内层 span 负责截断；
                红点留在按钮外侧的间隙里，不参与截断（否则会被 overflow 裁掉）。 -->
           <button
             class="relative min-w-0 text-left font-mono text-sm font-semibold text-ink dark:text-white underline underline-offset-4 decoration-ink-soft/50 dark:decoration-[#A6A6AD]/50"
-            :title="versionLabel('dsh')"
-            @click="openDialog('dsh')"
+            :title="versionLabel('opencode')"
+            @click="openDialog('opencode')"
           >
-            <span class="block truncate">{{ versionLabel('dsh') }}</span>
-            <span v-if="hasUpdateDot('dsh')" class="absolute -top-1.5 -right-2.5 h-2.5 w-2.5 rounded-full bg-[#EF4444] shadow"></span>
+            <span class="block truncate">{{ versionLabel('opencode') }}</span>
+            <span v-if="hasUpdateDot('opencode')" class="absolute -top-1.5 -right-2.5 h-2.5 w-2.5 rounded-full bg-[#EF4444] shadow"></span>
           </button>
-          <!-- 检查更新：与 dsh 回退图标成对（见 CheckUpdateButton.vue） -->
-          <CheckUpdateButton :checking="checking.dsh" :label="t('update_check')" @check="doCheck('dsh')" />
+          <!-- 检查更新：与 opencode 回退图标成对（见 CheckUpdateButton.vue） -->
+          <CheckUpdateButton :checking="checking.opencode" :label="t('update_check')" @check="doCheck('opencode')" />
         </div>
       </div>
 
-      <!-- 插件市场版本（dshmarket）：普通 profile 插件，未安装时可在这里装上 -->
-      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
-        <span class="text-xs text-ink-soft dark:text-[#A6A6AD]">{{ t('update_market_ver') }}</span>
-        <div class="flex items-center gap-3 min-w-0">
-          <!-- 版本号：点击打开市场弹窗（未安装 → 安装最新版；已安装 → 更新 / 卸载）。
-               dsh 未就绪时查不到装没装，显示「—」（见 versionLabel）—— 那不是「未安装」。 -->
-          <button
-            class="relative min-w-0 text-left font-mono text-sm font-semibold underline underline-offset-4 decoration-ink-soft/50 dark:decoration-[#A6A6AD]/50 text-ink dark:text-white"
-            :title="versionLabel('market')"
-            @click="openDialog('market')"
-          >
-            <span class="block truncate">{{ versionLabel('market') }}</span>
-            <span v-if="hasUpdateDot('market')" class="absolute -top-1.5 -right-2.5 h-2.5 w-2.5 rounded-full bg-[#EF4444] shadow"></span>
-          </button>
-          <CheckUpdateButton :checking="checking.market" :label="t('update_check')" @check="doCheck('market')" />
-        </div>
-      </div>
-
-      <!-- 增强插件版本（dsh-fnos-advanced）：与插件市场同形态（普通 profile 插件），
-           未安装时可在这里装上；弹窗样式与安装流程复用市场那一套。 -->
-      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
-        <span class="text-xs text-ink-soft dark:text-[#A6A6AD]">{{ t('update_advanced_ver') }}</span>
-        <div class="flex items-center gap-3 min-w-0">
-          <button
-            class="relative min-w-0 text-left font-mono text-sm font-semibold underline underline-offset-4 decoration-ink-soft/50 dark:decoration-[#A6A6AD]/50 text-ink dark:text-white"
-            :title="versionLabel('advanced')"
-            @click="openDialog('advanced')"
-          >
-            <span class="block truncate">{{ versionLabel('advanced') }}</span>
-            <span v-if="hasUpdateDot('advanced')" class="absolute -top-1.5 -right-2.5 h-2.5 w-2.5 rounded-full bg-[#EF4444] shadow"></span>
-          </button>
-          <CheckUpdateButton :checking="checking.advanced" :label="t('update_check')" @check="doCheck('advanced')" />
-        </div>
-      </div>
     </div>
 
-    <!-- dsh 服务版本列表弹窗（下载 / 删除 / 切换，行内显示下载与包处理进度）。
+    <!-- opencode 服务版本列表弹窗（下载 / 删除 / 切换，行内显示下载与包处理进度）。
          首次打开才挂载异步组件（加载 chunk），之后保持挂载：关闭时仍能播 Transition。 -->
     <ServerVersionsDialog
       v-if="serverDialogMounted"

@@ -1,8 +1,8 @@
 /**
- * Add "从飞牛选择" to dsh's composer command menu (the "+" menu: 文件 / 目标 /
+ * Add "从飞牛选择" to opencode's composer command menu (the "+" menu: 文件 / 目标 /
  * 计划 / …) instead of adding a standalone toolbar button.
  *
- * A separate button would compete with dsh's own tool row layout on narrow
+ * A separate button would compete with opencode's own tool row layout on narrow
  * screens; the command menu already owns a stable list surface. The menu is the
  * input-trigger popup (`[data-trigger-menu]` + `role="listbox"` +
  * `button[role="option"]`), identified by the English command aliases
@@ -119,7 +119,7 @@ function buildPickItem(
 export async function handlePickFiles(button: HTMLButtonElement): Promise<void> {
   const active = findActiveComposerInput();
   if (!active) {
-    showToast(t('没有找到对话的文件输入框，当前 dsh 版本可能不支持。'));
+    showToast(t('没有找到对话的文件输入框，当前 opencode 版本可能不支持。'));
     return;
   }
   const { input, region } = active;

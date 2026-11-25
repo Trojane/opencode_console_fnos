@@ -3,7 +3,7 @@
  *
  * The plugin deliberately imports no `@deepseek-ai/*` package (host or client):
  * it only relies on the stable `ctx.inject(...)` / `ctx.effect(...)` surface and
- * the services below. Every field is optional so an older dsh that does not
+ * the services below. Every field is optional so an older opencode that does not
  * provide one degrades instead of throwing at load time.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';

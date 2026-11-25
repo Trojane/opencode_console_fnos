@@ -76,9 +76,9 @@ func (m *AdminMux) handleVisitorsStream(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// handleDshStream 每秒推送一次 opencode 状态（运行状态、CPU 使用率、内存占用等），
+// handleOpencodeStream 每秒推送一次 opencode 状态（运行状态、CPU 使用率、内存占用等），
 // 供概览页实时刷新 CPU / 内存占用，取代客户端轮询。
-func (m *AdminMux) handleDshStream(w http.ResponseWriter, r *http.Request) {
+func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) {
 	setSSEHeaders(w)
 	ctx := r.Context()
 

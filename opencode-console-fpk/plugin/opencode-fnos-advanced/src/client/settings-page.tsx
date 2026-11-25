@@ -1,11 +1,11 @@
 /**
  * Plugin-center settings page.
  *
- * Registered on dsh's `plugins.bundle.config` slot so it renders directly on the
+ * Registered on opencode's `plugins.bundle.config` slot so it renders directly on the
  * package page. Only `react` is imported (from the loader module table); all
- * styling is inline with dsh's `--dsw-alias-*` custom properties and neutral
+ * styling is inline with opencode's `--dsw-alias-*` custom properties and neutral
  * fallbacks, so the page follows the active theme without shipping CSS that
- * would depend on dsh's CSS-module class names.
+ * would depend on opencode's CSS-module class names.
  */
 import * as React from 'react';
 import { DEFAULT_SETTINGS, normalizeBase, type AuthMode } from '../shared/settings.ts';
@@ -190,14 +190,14 @@ function SettingsPage(): React.ReactElement {
     const sdk = getSdk();
     sdk.ready().then(() => {
       // `!sdk.isStandaloneWeb` 会把**任何 iframe** 都当成宿主（包括桌面浏览器里的
-      // 控制台内嵌 dsh）—— 而那条入口没有可用的宿主桥接，目录授权走网页授权。
+      // 控制台内嵌 opencode）—— 而那条入口没有可用的宿主桥接，目录授权走网页授权。
       // isFnosHost() 已经排除了它，与实际的 pick 分支判断保持一致。
       if (alive) setEmbedded(isFnosHost());
     }).catch(() => { /* no host bridge */ });
 
     if (!/^\/app(?:\/|$)/.test(window.location.pathname)) {
       loadConfig()
-        .then((config) => authRouteExists(config.appName || 'Harness'))
+        .then((config) => authRouteExists(config.appName || 'Opencode'))
         .then((ok) => { if (alive) setGatewayAccess(ok); })
         .catch(() => { /* keep path-based result */ });
     }
@@ -237,11 +237,11 @@ function SettingsPage(): React.ReactElement {
   const hostWarning = hostReady
     ? ''
     : hostOutdated
-      ? t('宿主半侧版本 {host}，客户端 {client}。请重启 dsh 后再保存设置。', { host: hostVersion, client: VERSION })
+      ? t('宿主半侧版本 {host}，客户端 {client}。请重启 opencode 后再保存设置。', { host: hostVersion, client: VERSION })
       : hostState === 'missing'
-        ? t('宿主半侧未提供设置接口，通常是插件升级后没有重启 dsh。请重启 dsh 后再保存设置。')
+        ? t('宿主半侧未提供设置接口，通常是插件升级后没有重启 opencode。请重启 opencode 后再保存设置。')
         : hostState === 'error'
-          ? t('无法读取宿主设置接口，请确认 dsh 运行正常。')
+          ? t('无法读取宿主设置接口，请确认 opencode 运行正常。')
           : '';
   const disabled = loading || saving || !hostReady;
   const buttonStyle: React.CSSProperties = {
@@ -260,14 +260,14 @@ function SettingsPage(): React.ReactElement {
   };
 
   // 三档要分开说：App 内的目录授权按入口与版本分流（图标直连 + 1.38.0 起走原生
-  // 选择器；控制台内嵌 dsh 没有宿主桥接、更早或版本未知仍走网页授权）；桌面的宿主
+  // 选择器；控制台内嵌 opencode 没有宿主桥接、更早或版本未知仍走网页授权）；桌面的宿主
   // 仍然直接调原生选择器。
   const appVersion = isFnosApp() ? fnosAppVersion() : null;
   const appEmbedded = isFnosAppEmbedded();
   const appNativeDirectory = !appEmbedded && isFnosAppAtLeast(FNOS_APP_NATIVE_DIRECTORY_FIX);
   const accessNote = isFnosApp()
     ? appEmbedded
-      ? t('当前运行在飞牛 App 的控制台内嵌 dsh：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。')
+      ? t('当前运行在飞牛 App 的控制台内嵌 opencode：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。')
       : appNativeDirectory
         ? t('当前运行在飞牛 App {version}：目录授权直接调用飞牛原生选择器，不再打开网页授权。', { version: appVersion || '?' })
         : t('当前运行在飞牛 App：目录授权打开平台的网页授权页（原生目录选择器自 1.38.0 起才可用），文件详情/在飞牛中打开仍走宿主桥接。')
@@ -289,7 +289,7 @@ function SettingsPage(): React.ReactElement {
     }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <div style={{ fontSize: 15, fontWeight: 600 }}>{t('飞牛目录授权')}</div>
-        <p style={hintStyle}>{t('配置非网关访问时使用的飞牛授权入口；设置保存在当前 dsh 数据目录。')}</p>
+        <p style={hintStyle}>{t('配置非网关访问时使用的飞牛授权入口；设置保存在当前 opencode 数据目录。')}</p>
       </div>
 
       <CollapsibleSection
@@ -390,7 +390,7 @@ function SettingsPage(): React.ReactElement {
 
       <CollapsibleSection
         title={t('工作区目录权限')}
-        description={t('检查 dsh 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，dsh 会读不到这些目录。')}
+        description={t('检查 opencode 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，opencode 会读不到这些目录。')}
         defaultOpen
       >
         <WorkspaceHealthSection disabled={disabled} />
@@ -398,7 +398,7 @@ function SettingsPage(): React.ReactElement {
 
       <CollapsibleSection
         title={t('诊断')}
-        description={t('检查 dsh 版本、DOM 锚点和飞牛地址连通性。')}
+        description={t('检查 opencode 版本、DOM 锚点和飞牛地址连通性。')}
         defaultOpen={false}
       >
         <DiagnosticsSection
@@ -434,7 +434,7 @@ function DiagnosticsSection({ settings, hostVersion, hostState, embedded, gatewa
   const [copyMessage, setCopyMessage] = React.useState<boolean | null>(null);
   const [health, setHealth] = React.useState<PluginHealth | null>(null);
   const [tick, setTick] = React.useState(0);
-  const [appName, setAppName] = React.useState('Harness');
+  const [appName, setAppName] = React.useState('Opencode');
 
   const loadHealth = React.useCallback(() => {
     fetchPluginHealth()
@@ -467,7 +467,7 @@ function DiagnosticsSection({ settings, hostVersion, hostState, embedded, gatewa
     return t('可连接（{ms}ms）', { ms: status.ms ?? 0 });
   };
 
-  // Not a live query: dsh unmounts the conversation (composer + right sidebar)
+  // Not a live query: opencode unmounts the conversation (composer + right sidebar)
   // while the plugin page is open, so these come from the scanners that run on
   // the page which actually renders the anchors. See `anchor-status.ts`.
   const composerAnchor = anchorObservation('composer');
@@ -524,7 +524,7 @@ function DiagnosticsSection({ settings, hostVersion, hostState, embedded, gatewa
   };
 
   // 运行环境要按「有没有可用宿主桥接」说，而不是「在不在 iframe 里」：
-  // 控制台内嵌 dsh 在桌面浏览器与 App 里都没有宿主桥接（见 isFnosHost）。
+  // 控制台内嵌 opencode 在桌面浏览器与 App 里都没有宿主桥接（见 isFnosHost）。
   // App 版本一并带出：目录授权走原生还是网页授权就取决于它（1.38.0 分界）。
   const appVersion = isFnosApp() ? fnosAppVersion() : null;
   const runtime = isFnosApp()
@@ -533,7 +533,7 @@ function DiagnosticsSection({ settings, hostVersion, hostState, embedded, gatewa
   const hostStateText = hostState === 'ok'
     ? t('正常')
     : hostState === 'missing'
-      ? t('缺失（需重启 dsh）')
+      ? t('缺失（需重启 opencode）')
       : hostState === 'error' ? t('读取失败') : t('未检测');
   const imageReadText = health && health.features
     ? (health.features.imageRead ? t('开') : t('关'))
@@ -544,7 +544,7 @@ function DiagnosticsSection({ settings, hostVersion, hostState, embedded, gatewa
 
   const copyDiagnostics = async () => {
     const lines = [
-      `dsh-fnos-advanced ${VERSION}`,
+      `opencode-fnos-advanced ${VERSION}`,
       `${t('客户端')}: ${VERSION}`,
       `${t('宿主')}: ${hostVersion || '?'} (${hostStateText})`,
       `${t('运行环境')}: ${runtime}`,

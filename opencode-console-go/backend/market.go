@@ -1,18 +1,18 @@
 package main
 
-// market.go —— 受管插件（插件市场 dshmarket / 增强插件 opencode-fnos-advanced）的检测、
+// market.go —— 受管插件（插件市场 opencodemarket / 增强插件 opencode-fnos-advanced）的检测、
 // 安装、更新与卸载。
 //
-// **形态变了**：过去 dshmarket 是被 CI 写进 opencode server 包 dependencies 的「内置
+// **形态变了**：过去 opencodemarket 是被 CI 写进 opencode server 包 dependencies 的「内置
 // bundle」（见 .github/workflows/server-build.yaml），控制台能做的是「就地把 server
-// 目录里那份 dshmarket 换成 npm 上的最新版」。现在 opencode 由控制台从镜像源
+// 目录里那份 opencodemarket 换成 npm 上的最新版」。现在 opencode 由控制台从镜像源
 // `npm install` 官方包（见 server.go），**里面不含任何预置插件市场**，于是市场退化
 // 成一个再普通不过的 profile 插件，四种操作全部经 opencode 自己的插件命令完成：
 //
-//	检测：`opencode plugin --profile web list` 的输出里有没有 dshmarket
-//	安装：`opencode plugin --profile web add dshmarket@<最新版本号> --registry=<镜像源>`
+//	检测：`opencode plugin --profile web list` 的输出里有没有 opencodemarket
+//	安装：`opencode plugin --profile web add opencodemarket@<最新版本号> --registry=<镜像源>`
 //	更新：同安装（再 add 一次最新版本号）
-//	卸载：`opencode plugin --profile web remove dshmarket`
+//	卸载：`opencode plugin --profile web remove opencodemarket`
 //
 // 增强插件 opencode-fnos-advanced（飞牛目录选择器）是**同一形态的第二个受管插件**：它同样
 // 发布在 npm、同样由 `opencode plugin add|remove` 安装卸载，因此这里用 managedPlugin 把
@@ -48,7 +48,7 @@ import (
 
 const (
 	// marketPackageName 是插件市场的 npm 包名（与 profile bundles 里的名字一致）。
-	marketPackageName = "dshmarket"
+	marketPackageName = "opencodemarket"
 	// advancedPackageName 是增强插件（飞牛目录选择器）的 npm 包名。
 	advancedPackageName = "opencode-fnos-advanced"
 	// marketProfile 是控制台管理的 opencode profile 名（与 `opencode web` 用的那个一致）。
@@ -164,7 +164,7 @@ type pluginList struct {
 // 不该允许它挂 10 分钟，否则忙守卫会被一次卡住的检测长期占住。
 func (m *UpdateManager) readPluginList() pluginList {
 	if m.opencode == nil {
-		return pluginList{err: uiErr("err_dsh_manager_unavailable", "opencode 管理器不可用")}
+		return pluginList{err: uiErr("err_opencode_manager_unavailable", "opencode 管理器不可用")}
 	}
 	// 直接读 opencode 的全局配置，而不是 `opencode plugin list`：
 	// 那条子命令会尝试连接/拉起 opencode 的后台 service（私有端口），在控制台已经
@@ -321,8 +321,8 @@ func snapshotFromPluginList(p managedPlugin, list pluginList) marketLocalSnapsho
 		// 「本机没有选中的 opencode 版本」是最常见的失败原因，而且它的内部错误文本是英文的
 		// （会被日志打印，见 AGENTS 规则 7）—— 这里换成中文话术，用户才看得懂该去做什么。
 		// 这条错误只进界面（弹窗诊断），不进日志。
-		if errors.Is(err, errNoDshVersion) {
-			err = uiErr("err_no_dsh_version", "未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」")
+		if errors.Is(err, errNoOpencodeVersion) {
+			err = uiErr("err_no_opencode_version", "未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」")
 		} else {
 			// 命令整体失败（opencode 未安装 / pnpm 缺失 / profile 目录不存在等）：
 			// 把原因带上，前端在弹窗里能直接看到「为什么检测不到」。
@@ -377,7 +377,7 @@ type marketLocalSnapshot struct {
 // 多得多（弹窗打开、诊断接口、状态重算），每次都跑一遍既慢又容易和 profile 写锁打架。
 //
 // 重跑的入口（force=true）：插件安装/卸载完成（结果变了，必须重查）、后台自动检测、
-// 手动「检查更新」，以及「opencode 刚就绪」的时刻（见 RefreshMarketAfterDshStart）。
+// 手动「检查更新」，以及「opencode 刚就绪」的时刻（见 RefreshMarketAfterOpencodeStart）。
 func (m *UpdateManager) detectPluginLocal(p managedPlugin, force bool) marketLocalSnapshot {
 	if !force {
 		m.marketLocalMu.Lock()
@@ -678,7 +678,7 @@ func (m *UpdateManager) marketInfo() map[string]interface{} {
 
 // marketCommand 组装 `opencode plugin <args…>`（不含 registry 参数）。
 //
-// opencode 的 plugin 子命令没有 `--profile`（见 DshManager.runPluginCmd 的说明）。
+// opencode 的 plugin 子命令没有 `--profile`（见 OpencodeManager.runPluginCmd 的说明）。
 func marketCommand(args []string) []string {
 	return append([]string{"plugin"}, args...)
 }
@@ -885,7 +885,7 @@ func (m *UpdateManager) runPluginOp(p managedPlugin, phase, actionLog string, ru
 		if err == nil {
 			// 插件命令成功：bundle 选择已经落盘（安装会默认启用新 bundle），但正在跑的
 			// opencode 进程不会凭空装配它 —— 重启一次让它生效。
-			err = m.restartDshForPlugin(p)
+			err = m.restartOpencodeForPlugin(p)
 		}
 		if err != nil {
 			logError("%s %s failed: %s", updateLogTag(p.kind), actionLog, pluginOpLogText(err))
@@ -932,12 +932,12 @@ func (m *UpdateManager) donePlugin(p managedPlugin) {
 	})
 }
 
-// restartDshForPlugin 重启 opencode 让受管插件的安装/卸载生效。
+// restartOpencodeForPlugin 重启 opencode 让受管插件的安装/卸载生效。
 //
 // 顺序要点：插件命令已经跑完（profile 写锁已释放），此时才停 opencode；停之前仍过一次忙
 // 守卫，因为可能正好有市场面板发起的另一次插件操作在跑（那一次会被停机连带杀掉，
 // 并留下陈旧锁）。
-func (m *UpdateManager) restartDshForPlugin(p managedPlugin) error {
+func (m *UpdateManager) restartOpencodeForPlugin(p managedPlugin) error {
 	m.updateStatus(p.kind, func(st *UpdateStatus) {
 		setMsgFields(&st.Message, &st.MessageRef, "msg_plugin_restarting",
 			"正在重启 opencode 服务以使插件变更生效（%s）", "pkg", p.pkg)
@@ -945,11 +945,11 @@ func (m *UpdateManager) restartDshForPlugin(p managedPlugin) error {
 	if err := m.replaceBusyGuard("重启 opencode 服务"); err != nil {
 		return err
 	}
-	if err := dshStopFn(m); err != nil {
+	if err := opencodeStopFn(m); err != nil {
 		logWarn("%s failed to stop opencode before restart: %v", updateLogTag(p.kind), err)
 	}
-	dshPortFreeFn(m, 30*time.Second)
-	if err := startDshCapturedFn(m); err != nil {
+	opencodePortFreeFn(m, 30*time.Second)
+	if err := startOpencodeCapturedFn(m); err != nil {
 		return uiErr("err_plugin_restart_failed",
 			"重启 opencode 服务失败（插件变更已落盘，重启控制台后生效）: %s", "detail", err.Error())
 	}
@@ -966,25 +966,25 @@ func (m *UpdateManager) restartDshForPlugin(p managedPlugin) error {
 	}
 }
 
-// restartDshForMarket 是插件市场的重启入口（保留给既有测试与调用方）。
-func (m *UpdateManager) restartDshForMarket() error {
-	return m.restartDshForPlugin(marketPlugin)
+// restartOpencodeForMarket 是插件市场的重启入口（保留给既有测试与调用方）。
+func (m *UpdateManager) restartOpencodeForMarket() error {
+	return m.restartOpencodeForPlugin(marketPlugin)
 }
 
 // --- 可注入的 opencode 启停钩子（便于对插件操作做单元测试） ---
 //
-// 生产实现直接调用既有方法：Stop 走精准 PID/进程组终止，start 走 startDshCaptured
+// 生产实现直接调用既有方法：Stop 走精准 PID/进程组终止，start 走 startOpencodeCaptured
 // （它内部异步 WaitToken + ExchangeToken，即「拉起服务后换 token」这一步）。
 var (
-	dshStopFn = func(m *UpdateManager) error { return m.opencode.Stop() }
-	// startDshCapturedFn 拉起 opencode 并异步换取会话凭据。所有「重启/换版本后必须重新拿
+	opencodeStopFn = func(m *UpdateManager) error { return m.opencode.Stop() }
+	// startOpencodeCapturedFn 拉起 opencode 并异步换取会话凭据。所有「重启/换版本后必须重新拿
 	// 凭据」的路径都经它（插件变更生效、opencode 版本切换），变量形式便于单测注入。
-	startDshCapturedFn = func(m *UpdateManager) error { return m.startDshCaptured() }
+	startOpencodeCapturedFn = func(m *UpdateManager) error { return m.startOpencodeCaptured() }
 	marketReadyFn      = func(m *UpdateManager, max time.Duration) marketWaitResult {
-		return waitMarketDsh(m, max)
+		return waitMarketOpencode(m, max)
 	}
-	dshPortFreeFn = func(m *UpdateManager, max time.Duration) {
-		checker := newBackendChecker(GetConfig().DshPort)
+	opencodePortFreeFn = func(m *UpdateManager, max time.Duration) {
+		checker := newBackendChecker(GetConfig().OpencodePort)
 		deadline := time.Now().Add(max)
 		for time.Now().Before(deadline) {
 			if !checker.quick(300 * time.Millisecond) {
@@ -1008,9 +1008,9 @@ const (
 	marketWaitExited
 )
 
-// waitMarketDsh 等 opencode 重新监听端口：端口开放后确认一小段仍存活；进程已退出则立即判失败。
-func waitMarketDsh(m *UpdateManager, max time.Duration) marketWaitResult {
-	checker := newBackendChecker(GetConfig().DshPort)
+// waitMarketOpencode 等 opencode 重新监听端口：端口开放后确认一小段仍存活；进程已退出则立即判失败。
+func waitMarketOpencode(m *UpdateManager, max time.Duration) marketWaitResult {
+	checker := newBackendChecker(GetConfig().OpencodePort)
 	deadline := time.Now().Add(max)
 	for time.Now().Before(deadline) {
 		if checker.quick(500 * time.Millisecond) {
@@ -1040,10 +1040,10 @@ func waitMarketDsh(m *UpdateManager, max time.Duration) marketWaitResult {
 // 变量形式便于测试注入。
 var marketBusyFn = func(m *UpdateManager) (bool, string) {
 	cfg := GetConfig()
-	if cfg.DshPort <= 0 {
+	if cfg.OpencodePort <= 0 {
 		return false, ""
 	}
-	url := fmt.Sprintf("http://127.0.0.1:%d/opencode-market/status", cfg.DshPort)
+	url := fmt.Sprintf("http://127.0.0.1:%d/opencode-market/status", cfg.OpencodePort)
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
@@ -1082,14 +1082,14 @@ var marketBusyFn = func(m *UpdateManager) (bool, string) {
 // 为什么必须挡（线上故障的根因）：插件的安装/卸载会在 opencode 进程内持有 plugin-manager
 // 的 profile 写锁（`profiles/web/package.json.lock`）。那把锁只在正常收尾时删除，
 // 且 opencode 侧**不清理陈旧锁**、等待上限 120 秒 —— 一旦持有者被杀，之后所有插件操作
-// （含插件列表）都会白等 120 秒再失败。而「更新 harness / 切换 opencode 版本 / 恢复 opencode 数据
+// （含插件列表）都会白等 120 秒再失败。而「更新 opencode / 切换 opencode 版本 / 恢复 opencode 数据
 // / 重启 opencode 让插件变更生效」都必须停 opencode（并连带终止它的进程组），正好会杀掉这些持有者。
 // 因此动手前先确认没有在跑的操作。
 //
 // 两个来源互补：
 //   - 市场面板内的安装 → 它 spawn 的 `opencode plugin …` 子进程 → 查市场的 /opencode-market/status；
 //   - 控制台自己的插件命令（插件页的列表/卸载、市场与增强插件的安装/卸载）→
-//     查 DshManager 的命令计数。
+//     查 OpencodeManager 的命令计数。
 func (m *UpdateManager) replaceBusyGuard(action string) error {
 	if m.opencode != nil && m.opencode.PluginCmdRunning() {
 		return busyf("err_plugin_cmd_running", "控制台正在执行插件命令（opencode plugin …）。需要停止 opencode 的操作"+
@@ -1108,19 +1108,19 @@ func (m *UpdateManager) replaceBusyGuard(action string) error {
 		"（之后插件列表/安装都会失败）；请等它完成或先在市场里取消，再重试", "detail", detail)
 }
 
-// stopDshForReplacement 为「替换 opencode 产物」停 opencode：先过忙守卫（拒绝时不产生任何停机），
+// stopOpencodeForReplacement 为「替换 opencode 产物」停 opencode：先过忙守卫（拒绝时不产生任何停机），
 // 再停止并等端口释放。用于恢复 opencode 数据前的停机。
 //
 // kind 是本次动作的目标 —— 日志按目标打标签（AGENTS 第 3 节）。
-func (m *UpdateManager) stopDshForReplacement(action string, kind updateKind) error {
+func (m *UpdateManager) stopOpencodeForReplacement(action string, kind updateKind) error {
 	if err := m.replaceBusyGuard(action); err != nil {
 		return err
 	}
-	if err := dshStopFn(m); err != nil {
+	if err := opencodeStopFn(m); err != nil {
 		// 与旧行为一致：停止失败也继续，但后面必须确认它真的停了。
 		logWarn("%s failed to stop opencode (continuing): %v", updateLogTag(kind), err)
 	}
-	dshPortFreeFn(m, 30*time.Second)
+	opencodePortFreeFn(m, 30*time.Second)
 	return nil
 }
 

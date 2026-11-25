@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 概览页「DeepSeek 账号」卡片：官方账号的头像、余额与多账号管理都在这里。
 //
-// 之前账号只是「DeepSeek Harness」卡片右上角的一个小头像（点开一个什么都有的大弹窗）；
+// 之前账号只是「DeepSeek Opencode」卡片右上角的一个小头像（点开一个什么都有的大弹窗）；
 // 独立成卡片后职责拆成三块：
 //   - 本卡片：当前账号概览（头像 / 名称 / 联系方式 / 余额）+ 账号列表（切换 / 移除 / 退出）；
 //   - AddAccountDialog：只负责登录流程（发起授权 → 打开链接 → 粘回回调链接）；
@@ -89,7 +89,7 @@ onMounted(() => {
     </div>
 
     <template v-else>
-      <!-- 读不到 dsh 的账号状态（未就绪 / 已停止）：说明原因并给一个重试入口。
+      <!-- 读不到 opencode 的账号状态（未就绪 / 已停止）：说明原因并给一个重试入口。
            此时不渲染「未登录」——读不到状态不等于没登录；账号列表仍来自控制台自己的
            账号库，照常显示（切换/移除按钮禁用）。 -->
       <div v-if="account.unavailable" class="flex items-start justify-between gap-3">

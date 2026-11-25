@@ -3,7 +3,7 @@
  *
  * Like the host half, the browser half imports no `@deepseek-ai/*` package: the
  * only contracts are `ctx.inject(...)`, `ctx.effect(...)` and the services
- * below, all optional so an older dsh degrades instead of throwing.
+ * below, all optional so an older opencode degrades instead of throwing.
  */
 export type Disposer = () => void;
 
@@ -46,7 +46,7 @@ export interface SlotsServiceLike {
   ): unknown;
 }
 
-/** One action contributed to dsh's native context menu. */
+/** One action contributed to opencode's native context menu. */
 export interface NativeMenuActionLike {
   id: string;
   label: string;
@@ -56,7 +56,7 @@ export interface NativeMenuActionLike {
 }
 
 /**
- * dsh 0.2.2's `contextMenus` service, typed structurally.
+ * opencode 0.2.2's `contextMenus` service, typed structurally.
  *
  * Only the members this plugin uses are declared: register file/directory
  * contributions, open the shared popup for an explicit target, and read the

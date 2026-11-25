@@ -10,13 +10,13 @@ import GithubIconLink from '@/components/GithubIconLink.vue'
 import MarkdownText from '@/components/MarkdownText.vue'
 import { repoSlugs, repoURL } from '@/constants/repos'
 
-// 受管插件弹窗（插件市场 dshmarket / 增强插件 dsh-fnos-advanced）：未安装 → 安装最新版；
+// 受管插件弹窗（插件市场 opencodemarket / 增强插件 opencode-fnos-advanced）：未安装 → 安装最新版；
 // 已安装 → 更新 / 卸载。
 //
-// 两个插件是**同一形态**的普通 profile 插件（不再是 dsh server 包自带的 bundle），因此
+// 两个插件是**同一形态**的普通 profile 插件（不再是 opencode server 包自带的 bundle），因此
 // 弹窗、状态机与动作流程共用这一份实现，只在插件名 / 说明文案 / 仓库图标上按
-// `plugin` 区分。动作经 dsh 的插件命令完成（见后端 market.go），安装/卸载成功后后端会
-// 重启 dsh。
+// `plugin` 区分。动作经 opencode 的插件命令完成（见后端 market.go），安装/卸载成功后后端会
+// 重启 opencode。
 //
 // 同样遵循「props 进来、事件出去」：状态由父组件（UpdateSection 的 SSE 快照）持有。
 const props = defineProps<{
@@ -54,7 +54,7 @@ const removeConfirmMsg = computed(() =>
 const installed = computed(() => !!props.status.localVersion)
 const latest = computed(() => props.status.latestVersion || '')
 const hasUpdate = computed(() => props.status.hasUpdate)
-// 「查不了」：dsh 服务未就绪（启动中 / 已停止 / 没选中版本）时 `dsh plugin list` 跑不了，
+// 「查不了」：opencode 服务未就绪（启动中 / 已停止 / 没选中版本）时 `opencode plugin list` 跑不了，
 // 这时 localVersion 为空**不等于「未安装」**—— 弹窗只能说「暂时查不到」，也不能给安装入口
 // （装过没装过都不知道）。见后端 UpdateStatus.Unavailable。
 const unknown = computed(() => !!props.status.unavailable)
@@ -76,8 +76,8 @@ function confirmRemove() {
 }
 
 function close() {
-  // 关掉弹窗**不会**中断安装/卸载（插件命令在 dsh 侧继续跑，结果由 toast 通知），
-  // 因此 busy 时也允许关闭 —— 与 dsh 版本弹窗保持一致。
+  // 关掉弹窗**不会**中断安装/卸载（插件命令在 opencode 侧继续跑，结果由 toast 通知），
+  // 因此 busy 时也允许关闭 —— 与 opencode 版本弹窗保持一致。
   // 若停在终态（成功已提示过、失败详情已看过）就收起它，避免切回概览页重复提示。
   if (phase.value === 'done' || phase.value === 'error') emit('ack')
   emit('close')
@@ -113,13 +113,13 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
           <!-- 标题 + 对应仓库的 GitHub 裸图标外链，紧靠标题；右侧留出 X 的位置。
-               与 dsh 版本弹窗同一形态。 -->
+               与 opencode 版本弹窗同一形态。 -->
           <div class="flex items-center gap-2 pr-11 mb-3">
             <h3 class="g-dialog-title !pr-0">{{ targetName }}</h3>
             <GithubIconLink :href="repoURL(repoSlug)" :label="repoSlug" />
           </div>
 
-          <!-- 进行中：安装/卸载都在跑插件命令，成功后会重启 dsh 让新 bundle 生效 -->
+          <!-- 进行中：安装/卸载都在跑插件命令，成功后会重启 opencode 让新 bundle 生效 -->
           <div v-if="busy" class="py-4">
             <div class="flex items-center gap-3">
               <span class="inline-block animate-spin h-5 w-5 border-2 border-brand border-t-transparent rounded-full"></span>
@@ -163,8 +163,8 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
             </div>
             <!-- 未安装 / 查不到：说明用正文档（text-sm + ink-soft，见 style.css 的弹窗字号约定），
                  要装的版本号是元信息，用 text-xs + ink-faint。 -->
-            <!-- 查不到（dsh 未就绪）：不能断言「未安装」，也不给安装入口 —— 只说清原因，
-                 等 dsh 起来后后端会自动重查（见 RefreshMarketAfterDshStart）。 -->
+            <!-- 查不到（opencode 未就绪）：不能断言「未安装」，也不给安装入口 —— 只说清原因，
+                 等 opencode 起来后后端会自动重查（见 RefreshMarketAfterOpencodeStart）。 -->
             <p v-else-if="unknown" class="text-sm leading-relaxed text-ink-soft dark:text-[#A6A6AD]">
               {{ t('plugin_dialog_detect_unavailable', { name: targetName }) }}
             </p>
@@ -178,7 +178,7 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
               {{ t('plugin_dialog_latest_unknown') }}
             </p>
 
-            <!-- 更新内容（release 正文，不含标题）：与 dsh 版本弹窗**同一套显示逻辑**
+            <!-- 更新内容（release 正文，不含标题）：与 opencode 版本弹窗**同一套显示逻辑**
                  ——正文由后端在状态里给（只取要装的那一版，见 market.go 的 refreshPluginStatus），
                  这里 Markdown 渲染、超长可滚动、不撑破弹窗，字号与其它弹窗正文同档。
                  没有正文时整块不渲染。 -->
@@ -196,7 +196,7 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
             >{{ uiText(status.error, status.errorRef) }}</div>
 
             <!-- 检测诊断：已安装但查不到更新信息（镜像源失败）、或本地检测本身查不了
-                 （dsh 未就绪）时，给出去不掉的原因。 -->
+                 （opencode 未就绪）时，给出去不掉的原因。 -->
             <div
               v-if="!status.error && status.marketDir && (unknown || (installed && !latest))"
               class="mt-3 rounded-lg px-3 py-2 text-xs break-words select-text bg-black/5 dark:bg-white/5 border border-line dark:border-[#2A2A32] text-ink-soft dark:text-[#A6A6AD]"

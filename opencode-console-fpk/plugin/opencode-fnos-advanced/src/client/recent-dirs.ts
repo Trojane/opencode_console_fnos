@@ -4,10 +4,10 @@
  * The list is a convenience for the directory picker: the same NAS folder is
  * usually chosen again and again, and the native picker remembers nothing.
  * It holds absolute paths only and never stores authorization results, so a
- * stale entry can only pre-fill a path — dsh still needs the folder to be
+ * stale entry can only pre-fill a path — opencode still needs the folder to be
  * readable (the ACL is granted to the app, not to this list).
  */
-const STORAGE_KEY = 'dsh-fnos-advanced:recent-dirs';
+const STORAGE_KEY = 'opencode-fnos-advanced:recent-dirs';
 
 /** How many folders the picker shows. */
 export const MAX_RECENT_DIRS = 8;

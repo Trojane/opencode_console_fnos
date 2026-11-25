@@ -178,24 +178,75 @@ const MAX_LINES = 2000
 
 // 日志行着色。行格式与后端 logging.go 的约定一致：
 //   - `[OpenCode] <时间> [LEVEL] message` → INFO 用日志区域的默认前景色 / WARN 黄 / ERROR 红；
-//   - 其余行（没有 [OpenCode] 前缀）是 dsh 子进程的原样输出 → 固定黄色，
+//   - 其余行（没有 [OpenCode] 前缀）是 opencode 子进程的原样输出 → 固定黄色，
 //     内容不做任何加工（后端也是原样透传的）。
 // 具体颜色写在 style.css 的 .log-* 里（浅色主题用深一档的语义色），这样底色与行色
 // 都跟随主题；这里只给类名，不再写死十六进制颜色。
-const OPENCODE_LINE = /^\[OpenCode\] \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} \[(INFO|WARN|ERROR)\]/
+const OPENCODE_LINE = /^\[OpenCode\] \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} \[(INFO|WARN|ERROR)\] (.*)$/
+
+// 日志分级 / 分类：
+//   - 级别：INFO / WARN / ERROR 来自控制台自己的日志行；opencode 子进程的原样输出
+//     没有级别，归为「原始」。
+//   - 分类：控制台日志、其中的「[selfcheck] 网络自检」、以及 opencode 服务输出。
+// 两者独立筛选（级别 × 分类），便于在大日志里只看错误或只看某一类。
+type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'RAW'
+type LogSource = 'console' | 'selfcheck' | 'opencode'
+
+const LEVELS: LogLevel[] = ['INFO', 'WARN', 'ERROR', 'RAW']
+const SOURCES: LogSource[] = ['console', 'selfcheck', 'opencode']
+// 显式映射（不要用字符串拼接），t() 的键是字面量联合类型，拼出来的 string 过不了类型检查
+const SOURCE_LABEL = {
+  console: 'log_source_console',
+  selfcheck: 'log_source_selfcheck',
+  opencode: 'log_source_opencode'
+} as const
+
 const LEVEL_CLASS: Record<string, string> = {
   INFO: '', // 继承 .log-viewer 的主题前景色
   WARN: 'log-line-warn',
   ERROR: 'log-line-error'
 }
-const DSH_CLASS = 'log-line-dsh'
+const RAW_CLASS = 'log-line-opencode'
 
-const logLines = computed(() => {
+const levelOn = ref<Record<LogLevel, boolean>>({ INFO: true, WARN: true, ERROR: true, RAW: true })
+const sourceOn = ref<Record<LogSource, boolean>>({ console: true, selfcheck: true, opencode: true })
+
+function toggleLevel(lv: LogLevel) {
+  levelOn.value = { ...levelOn.value, [lv]: !levelOn.value[lv] }
+}
+function toggleSource(src: LogSource) {
+  sourceOn.value = { ...sourceOn.value, [src]: !sourceOn.value[src] }
+}
+
+interface ParsedLine {
+  text: string
+  cls: string
+  level: LogLevel
+  source: LogSource
+}
+
+function parseLine(text: string): ParsedLine {
+  const m = OPENCODE_LINE.exec(text)
+  if (m) {
+    const level = m[1] as 'INFO' | 'WARN' | 'ERROR'
+    const body = m[2] || ''
+    return {
+      text,
+      cls: LEVEL_CLASS[level] ?? '',
+      level,
+      source: body.startsWith('[selfcheck]') ? 'selfcheck' : 'console'
+    }
+  }
+  return { text, cls: RAW_CLASS, level: 'RAW', source: 'opencode' }
+}
+
+// 解析 + 计数（计数用于筛选按钮上的数字，避免为了看有没有 ERROR 去逐条翻）
+const parsed = computed(() => {
   let c = logContent.value.slice(hiddenBefore.value)
   let truncated = false
   if (c.length > MAX_LEN) {
     c = c.slice(-MAX_LEN)
-    // 从行首开始，避免首行被截成半截（会被误判成 dsh 输出）
+    // 从行首开始，避免首行被截成半截（会被误判成 opencode 输出）
     const nl = c.indexOf('\n')
     if (nl >= 0) c = c.slice(nl + 1)
     truncated = true
@@ -205,13 +256,30 @@ const logLines = computed(() => {
     ls = ls.slice(-MAX_LINES)
     truncated = true
   }
+  const counts: Record<LogLevel, number> = { INFO: 0, WARN: 0, ERROR: 0, RAW: 0 }
+  const sourceCounts: Record<LogSource, number> = { console: 0, selfcheck: 0, opencode: 0 }
+  const lines: ParsedLine[] = []
+  for (const text of ls) {
+    if (!text) {
+      lines.push({ text, cls: '', level: 'INFO', source: 'console' })
+      continue
+    }
+    const p = parseLine(text)
+    counts[p.level]++
+    sourceCounts[p.source]++
+    lines.push(p)
+  }
+  return { truncated, lines, counts, sourceCounts }
+})
+
+// 筛选后仍保留原始 text / cls；空行保持空行（不参与筛选）
+const logLines = computed(() => {
+  const { truncated, lines, counts, sourceCounts } = parsed.value
   return {
     truncated,
-    lines: ls.map((text) => {
-      if (!text) return { text, cls: '' }
-      const m = OPENCODE_LINE.exec(text)
-      return { text, cls: m ? LEVEL_CLASS[m[1]] ?? LEVEL_CLASS.INFO : DSH_CLASS }
-    })
+    lines: lines.filter((l) => !l.text || (levelOn.value[l.level] && sourceOn.value[l.source])),
+    counts,
+    sourceCounts
   }
 })
 
@@ -380,8 +448,36 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+      <!-- 筛选：级别 × 分类两组独立开关。按钮上的数字是当前内容里的条数，
+           方便直接看出「有没有 ERROR」，不用先切到全量再翻。 -->
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 border-b border-line dark:border-[#2A2A32] shrink-0">
+        <div class="flex items-center gap-1 flex-wrap">
+          <span class="text-[11px] text-ink-faint dark:text-[#8A8A92] mr-1">{{ t('log_level') }}</span>
+          <button
+            v-for="lv in LEVELS"
+            :key="lv"
+            class="px-2 h-6 rounded-md text-[11px] font-mono border transition-colors"
+            :class="levelOn[lv]
+              ? 'border-brand/50 bg-brand/10 text-brand'
+              : 'border-line dark:border-[#2A2A32] text-ink-faint dark:text-[#8A8A92] line-through'"
+            @click="toggleLevel(lv)"
+          >{{ lv === 'RAW' ? t('log_level_raw') : lv }} {{ logLines.counts[lv] }}</button>
+        </div>
+        <div class="flex items-center gap-1 flex-wrap">
+          <span class="text-[11px] text-ink-faint dark:text-[#8A8A92] mr-1">{{ t('log_source') }}</span>
+          <button
+            v-for="src in SOURCES"
+            :key="src"
+            class="px-2 h-6 rounded-md text-[11px] border transition-colors"
+            :class="sourceOn[src]
+              ? 'border-brand/50 bg-brand/10 text-brand'
+              : 'border-line dark:border-[#2A2A32] text-ink-faint dark:text-[#8A8A92] line-through'"
+            @click="toggleSource(src)"
+          >{{ t(SOURCE_LABEL[src]) }} {{ logLines.sourceCounts[src] }}</button>
+        </div>
+      </div>
       <!-- 日志内容（只有这一块允许拖选复制；上面的日志路径与「自动滚动」状态刻意不放）。
-           逐行着色：等级见 logLines；dsh 子进程输出固定黄色。
+           逐行着色：等级见 logLines；opencode 子进程输出固定黄色。
            底色与行色都由 style.css 的 .log-viewer / .log-line-* 提供，跟随主题
            （浅色主题浅底深字，暗色主题深底浅字）；截断提示沿用 WARN 黄。 -->
       <pre

@@ -1,21 +1,23 @@
 {
   ".url": {
-    "opencodeconsole.main": {
-      "title": "OpenCode 控制台",
-      "icon": "images/icon-{0}.png",
-      "type": "url",
-      "protocol": "http",
-      "port": "8099",
-      "url": "/",
-      "allUsers": false
-    },
     "opencodeconsole.gateway": {
-      "title": "OpenCode 控制台（网关）",
-      "icon": "images/icon-{0}.png",
+      "title": "OpenCode 控制台",
+      "icon": "images/icon-console-{0}.png",
       "type": "iframe",
       "protocol": "http",
       "port": "",
       "url": "/app/opencodeconsole",
+      "allUsers": false,
+      "gatewaySocket": "opencodeconsole.sock",
+      "gatewayPrefix": "/app/opencodeconsole"
+    },
+    "opencodeconsole.opencode": {
+      "title": "OpenCode",
+      "icon": "images/icon-{0}.png",
+      "type": "iframe",
+      "protocol": "http",
+      "port": "",
+      "url": "/app/opencodeconsole/opencode/",
       "allUsers": false,
       "gatewaySocket": "opencodeconsole.sock",
       "gatewayPrefix": "/app/opencodeconsole"

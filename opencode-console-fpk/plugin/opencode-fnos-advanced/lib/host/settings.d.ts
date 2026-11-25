@@ -11,5 +11,5 @@ export declare function normalizeSettings(input: unknown): PluginSettings;
 export declare function sanitizeSettings(input: unknown): PluginSettings;
 /** Current settings; a missing or unreadable file means "defaults". */
 export declare function readSettings(): PluginSettings;
-/** Atomic write (temp file + rename), private to the dsh user. */
+/** Atomic write (temp file + rename), private to the opencode user. */
 export declare function writeSettings(settings: PluginSettings): void;

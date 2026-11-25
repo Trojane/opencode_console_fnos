@@ -1,5 +1,5 @@
 /**
- * Recognition helpers for dsh's composer command menu (the "+" menu).
+ * Recognition helpers for opencode's composer command menu (the "+" menu).
  *
  * The menu is identified by the English command aliases it renders next to the
  * localized labels ("文件 file", "目标 goal", "计划 plan", …). Aliases come

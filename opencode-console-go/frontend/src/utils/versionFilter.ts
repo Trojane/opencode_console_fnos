@@ -1,4 +1,4 @@
-import type { DshVersionEntry } from '@/serverapi'
+import type { OpencodeVersionEntry } from '@/serverapi'
 
 /** 版本弹窗里「隐藏 alpha」的过滤规则（纯函数，便于单元测试）。
  *
@@ -7,7 +7,7 @@ import type { DshVersionEntry } from '@/serverapi'
  *  被藏掉，进度条会凭空消失。
  *
  *  `keep` 里还要放**列表里版本号最高的那一版**（`ServerVersions.latest`）：概览页的
- *  「有更新」红点就是按这一版算的（后端 refreshDshStatus），若它恰好是未安装的 alpha
+ *  「有更新」红点就是按这一版算的（后端 refreshOpencodeStatus），若它恰好是未安装的 alpha
  *  而被藏掉，红点就会指向一个看不见、也下载不了的行。
  */
 /** 版本号里带 alpha 预发布标识（`0.2.2-alpha.3`）即为 alpha 版。
@@ -21,10 +21,10 @@ export function isAlphaVersion(version: string): boolean {
 }
 
 export function visibleVersions(
-  rows: DshVersionEntry[],
+  rows: OpencodeVersionEntry[],
   hideAlpha: boolean,
   keep: string[] = [],
-): DshVersionEntry[] {
+): OpencodeVersionEntry[] {
   if (!hideAlpha) return rows
   const kept = new Set(keep.filter((v) => v !== ''))
   return rows.filter((row) =>

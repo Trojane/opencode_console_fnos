@@ -3,7 +3,7 @@ set -e
 
 APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
-# 新结构（照 harness）：var/server/<version>/node_modules/.bin/opencode
+# 新结构（照 opencode）：var/server/<version>/node_modules/.bin/opencode
 SERVER_DIR="$VARDIR/server"
 # 旧结构兼容：<appdir>/versions/<version>/node_modules/.bin/opencode
 LEGACY_DIR="$APPDIR/versions"

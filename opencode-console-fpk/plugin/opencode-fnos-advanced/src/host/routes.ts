@@ -2,7 +2,7 @@
  * The plugin's single host route table.
  *
  * Everything is mounted under one prefix (`/fnos-advanced`), registered on
- * dsh's `webServer` service. Routes are same-origin only; there is no dsh
+ * opencode's `webServer` service. Routes are same-origin only; there is no opencode
  * server-side auth to lean on, so the sensitive ones (workspace metadata, image
  * bytes) additionally require a same-origin request.
  */
@@ -42,10 +42,10 @@ const WORKSPACE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 /**
  * The fnOS app identity is injected by the system when it starts the app.
- * `Harness` is the shipped console app and also the fallback for source runs.
+ * `Opencode` is the shipped console app and also the fallback for source runs.
  */
 function appName(): string {
-  return process.env.TRIM_APPNAME || 'Harness';
+  return process.env.TRIM_APPNAME || 'Opencode';
 }
 
 /**
@@ -141,7 +141,7 @@ async function handleSettings(req: IncomingMessage, res: ServerResponse): Promis
   writeMethodNotAllowed(res, 'GET, HEAD, POST');
 }
 
-/** Prefix handler registered on dsh's web server. */
+/** Prefix handler registered on opencode's web server. */
 export async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const pathname = requestPathname(req);
   if (pathname === null) {

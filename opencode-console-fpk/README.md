@@ -1,12 +1,12 @@
 # OpenCode 控制台 FPK（v1.1.13）
 
-一个用于飞牛 NAS（fnOS）的原生 FPK 应用，用来安装、管理和监控 OpenCode。**v1.1.13 基于 DeepSeek Harness 控制台源码（Go + Vue3）重构**：完整移植 Harness 后端（config/logging/sse/fnos/server 版本管理等核心模块，全局业务替换 dsh→opencode）与 Vue3 前端（embed 进 Go 单二进制），保留 Harness 全部功能模块（账号、终端、插件市场、备份、访客、鉴权等）。
+一个用于飞牛 NAS（fnOS）的原生 FPK 应用，用来安装、管理和监控 OpenCode。**v1.1.13 基于 DeepSeek Opencode 控制台源码（Go + Vue3）重构**：完整移植 Opencode 后端（config/logging/sse/fnos/server 版本管理等核心模块，全局业务替换 opencode→opencode）与 Vue3 前端（embed 进 Go 单二进制），保留 Opencode 全部功能模块（账号、终端、插件市场、备份、访客、鉴权等）。
 
-> **架构**：单个自包含 Go 二进制（静态编译，无 Node 运行时依赖）＝ 反代（TCP 端口直出 opencode Web UI）+ 控制台（Unix socket，飞牛网关转发）。版本下载直接调用平台 node24 自带的 npm（`cmd/main` 注入 PATH），机制与 Harness 真机一致。
+> **架构**：单个自包含 Go 二进制（静态编译，无 Node 运行时依赖）＝ 反代（TCP 端口直出 opencode Web UI）+ 控制台（Unix socket，飞牛网关转发）。版本下载直接调用平台 node24 自带的 npm（`cmd/main` 注入 PATH），机制与 Opencode 真机一致。
 
-> **手机端适配**：Harness Vue 前端原生支持响应式与深浅主题。
+> **手机端适配**：Opencode Vue 前端原生支持响应式与深浅主题。
 
-## 功能（仿 Harness 控制台）
+## 功能（仿 Opencode 控制台）
 
 界面为左侧可折叠侧边栏 + 右侧内容区，四个页面：**概览 / 设置 / 日志 / 关于**，右下角可切换浅色/深色/跟随系统主题。
 
@@ -15,7 +15,7 @@
 - **服务资源卡片**：CPU 使用率、内存占用、进程 PID、运行时间的实时展示；启动/停止/重启按钮；一键在新标签页进入 OpenCode Web UI
 - **部署版本卡片**：当前部署版本、已下载版本列表；检查更新、选择版本入口
 - **镜像源与网络卡片**：当前 npm 镜像源、代理状态、OpenCode 端口、控制台版本的速览与快速连通性测试
-- 状态通过 **SSE（`/api/dsh/stream`）实时推送**，无需轮询
+- 状态通过 **SSE（`/api/opencode/stream`）实时推送**，无需轮询
 
 ### 版本管理弹窗
 
@@ -29,7 +29,7 @@
 
 > **关于“显示已安装却启动不了 / 切换失败：缺少可执行文件”**：此前版本只要下载目录存在就算“已安装”，下载中断残留的空目录会被误判，导致界面显示版本号但启动时找不到可执行程序、切换时报缺少文件。现在统一以“可执行文件真实存在且可执行”作为唯一判定标准，并在下载失败/取消时清理残缺目录。
 
-> **关于“下载全部失败 / 日志流没有进度”**：根因是飞牛 FPK 环境的 `PATH` 不含 npm —— 后端 `spawn('npm')` 直接 ENOENT 秒退，日志只剩“开始/失败”两行。参照 Harness 控制台源码重构后，处理方式与 Harness 一致：**FPK 启动脚本（`cmd/main`）把平台 node24 的 bin 目录（`/var/apps/nodejs_v24/target/bin`，自带 npm）注入 `PATH`**，后端直接调用 `npm install`，不再自举私有 npm。后端进程内另有兜底：探测到该目录存在但环境未注入时会自动补入 `PATH`。版本按 Harness 方式隔离安装在 `var/server/<version>/`，进度按**真实已获取包数 + 阶段**推进（不编造百分比），npm 输出全程写入日志流；取消下载会终止整个 npm 进程组并清理安装目录与 npm 缓存；安装后真实执行可执行文件校验。镜像源 URL 统一去尾斜杠，四个源切换后均可正常拉取版本列表与下载。
+> **关于“下载全部失败 / 日志流没有进度”**：根因是飞牛 FPK 环境的 `PATH` 不含 npm —— 后端 `spawn('npm')` 直接 ENOENT 秒退，日志只剩“开始/失败”两行。参照 Opencode 控制台源码重构后，处理方式与 Opencode 一致：**FPK 启动脚本（`cmd/main`）把平台 node24 的 bin 目录（`/var/apps/nodejs_v24/target/bin`，自带 npm）注入 `PATH`**，后端直接调用 `npm install`，不再自举私有 npm。后端进程内另有兜底：探测到该目录存在但环境未注入时会自动补入 `PATH`。版本按 Opencode 方式隔离安装在 `var/server/<version>/`，进度按**真实已获取包数 + 阶段**推进（不编造百分比），npm 输出全程写入日志流；取消下载会终止整个 npm 进程组并清理安装目录与 npm 缓存；安装后真实执行可执行文件校验。镜像源 URL 统一去尾斜杠，四个源切换后均可正常拉取版本列表与下载。
 
 > **版本号自动递增**：每次执行 `./build.sh` 会自动把版本号 patch +1（如 1.1.0 → 1.1.1），并同步更新 manifest、后端 `APP_VERSION`、README 与产物文件名，无需手动改版本号。
 
@@ -66,7 +66,7 @@ opencode-console-fpk/
 │   ├── privilege             # run-as: package
 │   └── resource              # data-share 声明
 ├── plugin/
-│   └── opencode-fnos-advanced/  # 飞牛目录桥插件源码（选目录/文件进对话、文件树、权限体检；移植自 dsh-fnos-advanced，后续按 opencode 插件机制适配）
+│   └── opencode-fnos-advanced/  # 飞牛目录桥插件源码（选目录/文件进对话、文件树、权限体检；移植自 opencode-fnos-advanced，后续按 opencode 插件机制适配）
 ├── wizard/                   # 安装/配置/升级/卸载向导
 └── app/                      # 安装后映射到 target/
     ├── bin/opencode-console  # Go 后端单二进制（前端已 embed）
@@ -74,7 +74,7 @@ opencode-console-fpk/
 var/                          # 数据目录（TRIM_PKGVAR）
     ├── config.json           # 配置
     ├── console.log           # 控制台日志（[OpenCode] 前缀 + opencode 子进程输出透传）
-    └── server/               # 版本隔离目录（照 Harness）
+    └── server/               # 版本隔离目录（照 Opencode）
         ├── <version>/        # 每个版本独立 node_modules
         └── .bin/opencode     # 稳定入口软链 → 当前选中版本
 ```
@@ -144,8 +144,8 @@ trim-cli app install-fpk opencodeconsole_1.1.13.fpk --volume-id 2 --yes
 - PID：`var/console.pid`、`var/proxy.pid`、`var/opencode.pid`
 - 日志：`var/console.log`、`var/proxy.log`、`var/opencode.log`
 - 配置：`var/config.json`；版本：`var/server/<version>`，稳定入口 `var/server/.bin/opencode` 为软链（兼容旧 `app/versions`）
-- SSE 事件流：状态 `/api/dsh/stream`（3 秒推送），日志 `/api/logs/stream`（增量推送）
-- 版本下载：`npm install --prefix <版本目录> @opencode/cli@<version> --registry <镜像源> --fetch-timeout=5000 --fetch-retries=0 --loglevel=http`（照 Harness；npm 来自平台 node24，由启动脚本注入 PATH）
+- SSE 事件流：状态 `/api/opencode/stream`（3 秒推送），日志 `/api/logs/stream`（增量推送）
+- 版本下载：`npm install --prefix <版本目录> @opencode/cli@<version> --registry <镜像源> --fetch-timeout=5000 --fetch-retries=0 --loglevel=http`（照 Opencode；npm 来自平台 node24，由启动脚本注入 PATH）
 
 ## API 一览
 
@@ -155,12 +155,12 @@ trim-cli app install-fpk opencodeconsole_1.1.13.fpk --volume-id 2 --yes
 | GET | `/api/status` | 控制台与 OpenCode 状态、资源、版本、任务 |
 | GET/POST | `/api/settings` | 读取/保存配置（带校验） |
 | GET/POST | `/api/config` | 兼容旧版的配置读写 |
-| GET | `/api/dsh/stream` | 状态 SSE（`event: status` / `event: jobs`） |
+| GET | `/api/opencode/stream` | 状态 SSE（`event: status` / `event: jobs`） |
 | GET | `/api/logs/stream` | 日志 SSE（`event: log`） |
 | GET | `/api/logs` | 读取日志尾部 |
 | GET | `/api/logs/download` | 导出日志 |
 | POST | `/api/opencode/start\|stop\|restart` | 生命周期控制 |
-| GET | `/api/dsh/status\|busy` | 状态/忙查询（Harness 风格别名） |
+| GET | `/api/opencode/status\|busy` | 状态/忙查询（Opencode 风格别名） |
 | GET | `/api/versions?refresh=1` | 可安装版本列表 |
 | POST | `/api/version/download\|cancel\|switch\|delete` | 版本下载/取消/切换/删除（任务状态在 `/api/status` 的 `jobs` 与 SSE `jobs` 事件中） |
 | POST | `/api/test` | 测试地址连通性 |
@@ -188,7 +188,7 @@ trim-cli app install-fpk opencodeconsole_1.1.13.fpk --volume-id 2 --yes
 
 - 全部 JS 语法检查通过
 - `/health`、`/api/status`、`/api/settings`、`/api/about`、`/api/logs` 返回正常
-- `/api/dsh/stream`、`/api/logs/stream` SSE 流正常推送
+- `/api/opencode/stream`、`/api/logs/stream` SSE 流正常推送
 - `/api/versions` 从 npmmirror 成功拉取真实版本列表（如 2.3.2）
 - `/api/settings` 配置保存与镜像源 key 归一化正确（npmmirror 显示不再误标为阿里云）
 - 浅色/深色主题与侧边栏布局经无头浏览器截图确认渲染正常

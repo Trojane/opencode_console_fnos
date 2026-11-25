@@ -1,7 +1,7 @@
 /**
  * Small HTTP helpers for the same-origin routes (`/fnos-advanced/*`).
  *
- * No framework: the host half registers one prefix handler on dsh's web server,
+ * No framework: the host half registers one prefix handler on opencode's web server,
  * so requests are plain Node `IncomingMessage` / `ServerResponse`.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -24,7 +24,7 @@ export declare function httpError(status: number, message: string): HttpError;
 export declare function isHttpError(error: unknown): error is HttpError;
 /**
  * Only same-origin browsers may call the byte/health routes. This is not
- * authentication (dsh itself has no server-side auth); it keeps the route from
+ * authentication (opencode itself has no server-side auth); it keeps the route from
  * becoming a cross-site read from another origin.
  */
 export declare function sameOriginRequest(req: IncomingMessage): boolean;

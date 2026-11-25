@@ -1,8 +1,8 @@
 /**
- * The workspace directory picker: find dsh's dialog and add one button to its
+ * The workspace directory picker: find opencode's dialog and add one button to its
  * footer.
  *
- * dsh owns this React dialog and the plugin imports none of its UI packages, so
+ * opencode owns this React dialog and the plugin imports none of its UI packages, so
  * the dialog is identified by accessible text (`role="dialog"` + workspace
  * title + a path-labelled input or the edit-path affordance). The picked path is
  * written into that input and submitted with Enter, which navigates the picker.
@@ -35,7 +35,7 @@ const statusTimers = new WeakMap<HTMLElement, number>();
 type ShortcutRowKind = 'authorized' | 'recent';
 
 /** Every shortcut row carries the shared chip-row class for styling/cleanup. */
-const SHORTCUT_ROW_CLASS = 'dsh-fnos-recent';
+const SHORTCUT_ROW_CLASS = 'opencode-fnos-recent';
 
 /** Dialogs whose host-side workspace lookup was already attempted. */
 const workspaceRefreshTried = new WeakSet<Element>();
@@ -44,7 +44,7 @@ const workspaceRefreshTried = new WeakSet<Element>();
 export function scanWorkspacePickers(): void {
   for (const dialog of document.querySelectorAll('[role="dialog"]')) {
     if (!isWorkspacePicker(dialog)) {
-      dialog.querySelectorAll(`[${BUTTON_ATTR}], .${STATUS_CLASS}, .dsh-fnos-recent`).forEach((node) => node.remove());
+      dialog.querySelectorAll(`[${BUTTON_ATTR}], .${STATUS_CLASS}, .opencode-fnos-recent`).forEach((node) => node.remove());
       continue;
     }
     const footer = findFooter(dialog);
@@ -79,7 +79,7 @@ function injectButton(dialog: Element, footer: Element): void {
   primary.type = 'button';
   primary.setAttribute(BUTTON_ATTR, '1');
   primary.dataset.pick = 'directory';
-  primary.className = 'dsh-fnos-advanced-button';
+  primary.className = 'opencode-fnos-advanced-button';
   primary.textContent = t('选择飞牛目录');
   primary.title = t('通过飞牛授权选择一个目录（会授予当前飞牛应用访问权限）');
 
@@ -110,7 +110,7 @@ interface ShortcutRowOptions {
 /**
  * Two compact chip rows inside the picker footer.
  *
- * "已授权" lists the folders dsh already has as workspaces: they are in use,
+ * "已授权" lists the folders opencode already has as workspaces: they are in use,
  * so access was granted when they were added, and the same folder is often
  * reopened to promote a subfolder. "最近使用" keeps whatever this browser
  * picked but is not a workspace yet; a folder already shown above is dropped
@@ -147,7 +147,7 @@ function renderShortcutRows(dialog: Element, footer: Element): void {
 
 /** Render (or remove) one shortcut row. */
 function renderShortcutRow(dialog: Element, footer: Element, options: ShortcutRowOptions): void {
-  const selector = `.${SHORTCUT_ROW_CLASS}[data-dsh-fnos-row="${options.kind}"]`;
+  const selector = `.${SHORTCUT_ROW_CLASS}[data-opencode-fnos-row="${options.kind}"]`;
   let container = dialog.querySelector<HTMLElement>(selector);
   if (!options.paths.length) {
     container?.remove();
@@ -157,7 +157,7 @@ function renderShortcutRow(dialog: Element, footer: Element, options: ShortcutRo
   if (!container) {
     container = document.createElement('div');
     container.className = SHORTCUT_ROW_CLASS;
-    container.dataset.dshFnosRow = options.kind;
+    container.dataset.opencodeFnosRow = options.kind;
   }
   placeShortcutRow(footer, container, options.kind);
 
@@ -167,7 +167,7 @@ function renderShortcutRow(dialog: Element, footer: Element, options: ShortcutRo
   container.replaceChildren();
 
   const label = document.createElement('span');
-  label.className = 'dsh-fnos-recent-label';
+  label.className = 'opencode-fnos-recent-label';
   label.textContent = options.label;
   if (options.hint) label.title = options.hint;
   container.append(label);
@@ -179,7 +179,7 @@ function renderShortcutRow(dialog: Element, footer: Element, options: ShortcutRo
 /** Authorized row on top, recent row right below it, both above the buttons. */
 function placeShortcutRow(footer: Element, container: HTMLElement, kind: ShortcutRowKind): void {
   const anchor = kind === 'recent'
-    ? footer.querySelector(`.${SHORTCUT_ROW_CLASS}[data-dsh-fnos-row="authorized"]`)
+    ? footer.querySelector(`.${SHORTCUT_ROW_CLASS}[data-opencode-fnos-row="authorized"]`)
     : null;
   if (!anchor) {
     if (footer.firstElementChild !== container) footer.insertBefore(container, footer.firstChild);
@@ -192,7 +192,7 @@ function placeShortcutRow(footer: Element, container: HTMLElement, kind: Shortcu
 function createPathChip(dialog: Element, path: string, kind: ShortcutRowKind): HTMLButtonElement {
   const chip = document.createElement('button');
   chip.type = 'button';
-  chip.className = 'dsh-fnos-recent-chip';
+  chip.className = 'opencode-fnos-recent-chip';
   chip.textContent = fileNameForPath(path);
   chip.title = path;
   chip.setAttribute(
@@ -217,7 +217,7 @@ function createPathChip(dialog: Element, path: string, kind: ShortcutRowKind): H
 function createClearChip(dialog: Element, footer: Element): HTMLButtonElement {
   const clear = document.createElement('button');
   clear.type = 'button';
-  clear.className = 'dsh-fnos-recent-clear';
+  clear.className = 'opencode-fnos-recent-clear';
   clear.textContent = '×';
   clear.title = t('清除最近记录');
   clear.setAttribute('aria-label', t('清除最近记录'));

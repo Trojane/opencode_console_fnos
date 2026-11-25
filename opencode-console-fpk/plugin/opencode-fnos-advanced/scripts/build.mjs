@@ -2,9 +2,9 @@
  * Build both halves of the plugin.
  *
  *   src/  →  lib/            host half (tsc, ESM + .d.ts)
- *   src/client/index.ts  →  lib/client.js  (esbuild, dsh lazy CJS factory)
+ *   src/client/index.ts  →  lib/client.js  (esbuild, opencode lazy CJS factory)
  *
- * dsh's client module system loads a browser bundle as a lazy CJS factory:
+ * opencode's client module system loads a browser bundle as a lazy CJS factory:
  *
  *   window.__ModuleLoader__.load({ id, factory: (require) => module.exports })
  *
@@ -77,7 +77,7 @@ async function bundleClient() {
   });
 
   const bundled = result.outputFiles[0].text;
-  const banner = `(function () {\n  if (!window.__ModuleLoader__ || typeof window.__ModuleLoader__.load !== "function") {\n    console.warn("[dsh-fnos-advanced] client module loader is not available");\n    return;\n  }\n  window.__ModuleLoader__.load({\n  id: "dsh-fnos-advanced",\n  factory: (require) => {\n    var module = { exports: {} };\n    var exports = module.exports;\n`;
+  const banner = `(function () {\n  if (!window.__ModuleLoader__ || typeof window.__ModuleLoader__.load !== "function") {\n    console.warn("[opencode-fnos-advanced] client module loader is not available");\n    return;\n  }\n  window.__ModuleLoader__.load({\n  id: "opencode-fnos-advanced",\n  factory: (require) => {\n    var module = { exports: {} };\n    var exports = module.exports;\n`;
   const footer = `\n    return module.exports;\n  },\n  });\n})();\n`;
   const output = `${banner}${bundled}${footer}`;
 
@@ -88,7 +88,7 @@ async function bundleClient() {
   // must not ask the runtime for anything but the single external.
   const check = await readFile(outFile, 'utf8');
   if (!check.includes('window.__ModuleLoader__.load(')) {
-    throw new Error('client bundle is not wrapped in the dsh module loader');
+    throw new Error('client bundle is not wrapped in the opencode module loader');
   }
   if (/require\(["']@trimjs\/web-app["']\)/.test(check)) {
     throw new Error('client bundle still requires @trimjs/web-app at runtime');

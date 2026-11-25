@@ -10,7 +10,7 @@
  * Dynamic messages use `{name}` placeholders in both languages.
  */
 
-const PREFERENCE_KEY = 'dsh-fnos-advanced:language';
+const PREFERENCE_KEY = 'opencode-fnos-advanced:language';
 
 /** English dictionary, keyed by the Chinese source string. */
 export const EN = Object.freeze({
@@ -68,7 +68,7 @@ export const EN = Object.freeze({
   '从飞牛选择': 'Choose from fnOS',
   '选择 NAS 上的文件，非图片作为路径引用': 'Pick files on the NAS; non-images become path references',
   'NAS 文件': 'NAS file',
-  '没有找到对话的文件输入框，当前 dsh 版本可能不支持。': 'No composer file input found; this dsh version may be unsupported.',
+  '没有找到对话的文件输入框，当前 opencode 版本可能不支持。': 'No composer file input found; this opencode version may be unsupported.',
   '当前会话暂时不能添加附件。': 'This session cannot accept attachments right now.',
   '已添加 {count} 个文件': 'Added {count} file(s)',
   '已添加 {count} 个文件（{images} 张图片会上传）': 'Added {count} file(s) ({images} image(s) will upload)',
@@ -108,7 +108,7 @@ export const EN = Object.freeze({
   '已重新授权，请复查权限': 'Re-authorized; check access again',
   '重新授权失败：{error}': 'Re-authorization failed: {error}',
   '工作区目录权限': 'Workspace folder access',
-  '检查 dsh 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，dsh 会读不到这些目录。': 'Check read/write access to dsh workspace folders. Broken fnOS ACL records or moved folders make dsh unable to read them.',
+  '检查 opencode 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，opencode 会读不到这些目录。': 'Check read/write access to opencode workspace folders. Broken fnOS ACL records or moved folders make opencode unable to read them.',
   '检查全部工作区': 'Check all workspaces',
   '检查中…': 'Checking…',
   '共 {count} 个': '{count} total',
@@ -126,13 +126,13 @@ export const EN = Object.freeze({
 
   // Diagnostics
   '诊断': 'Diagnostics',
-  '检查 dsh 版本、DOM 锚点和飞牛地址连通性。': 'Check dsh versions, DOM anchors, and fnOS address reachability.',
+  '检查 opencode 版本、DOM 锚点和飞牛地址连通性。': 'Check opencode versions, DOM anchors, and fnOS address reachability.',
   '版本': 'Version',
   '宿主': 'Host',
   '客户端': 'Client',
   '宿主接口': 'Host API',
   '正常': 'OK',
-  '缺失（需重启 dsh）': 'Missing (restart dsh)',
+  '缺失（需重启 opencode）': 'Missing (restart opencode)',
   '读取失败': 'Error',
   '运行环境': 'Runtime',
   '飞牛桌面 / App': 'fnOS desktop / app',
@@ -169,7 +169,7 @@ export const EN = Object.freeze({
 
   // Settings
   '飞牛目录授权': 'fnOS access',
-  '配置非网关访问时使用的飞牛授权入口；设置保存在当前 dsh 数据目录。': 'Configure the fnOS authorization entry used outside the gateway. Settings are stored in the dsh data directory.',
+  '配置非网关访问时使用的飞牛授权入口；设置保存在当前 opencode 数据目录。': 'Configure the fnOS authorization entry used outside the gateway. Settings are stored in the opencode data directory.',
   '反代飞牛地址': 'fnOS reverse-proxy address',
   '填协议 + 域名[:端口]，不要带路径；留空表示未配置。': 'Protocol + host[:port], no path; leave empty if unused.',
   '飞牛内网地址 / 端口': 'fnOS LAN address / port',
@@ -189,13 +189,13 @@ export const EN = Object.freeze({
   '跟随系统': 'Follow system',
   '中文': 'Chinese',
   'English': 'English',
-  '宿主半侧版本 {host}，客户端 {client}。请重启 dsh 后再保存设置。': 'Host {host}, client {client}. Restart dsh before saving.',
-  '宿主半侧未提供设置接口，通常是插件升级后没有重启 dsh。请重启 dsh 后再保存设置。': 'The host half does not expose the settings API (usually after an upgrade without restarting dsh). Restart dsh and try again.',
-  '无法读取宿主设置接口，请确认 dsh 运行正常。': 'Could not read the host settings API. Check that dsh is running.',
+  '宿主半侧版本 {host}，客户端 {client}。请重启 opencode 后再保存设置。': 'Host {host}, client {client}. Restart opencode before saving.',
+  '宿主半侧未提供设置接口，通常是插件升级后没有重启 opencode。请重启 opencode 后再保存设置。': 'The host half does not expose the settings API (usually after an upgrade without restarting opencode). Restart opencode and try again.',
+  '无法读取宿主设置接口，请确认 opencode 运行正常。': 'Could not read the host settings API. Check that opencode is running.',
   '保存失败（HTTP {status}）': 'Save failed (HTTP {status})',
   '当前运行在飞牛桌面/宿主内：会直接调用飞牛目录选择器，不打开网页授权。': 'Running inside fnOS desktop/app: the native picker is used; no web authorization popup.',
   '当前运行在飞牛 App {version}：目录授权直接调用飞牛原生选择器，不再打开网页授权。': 'Running inside the fnOS app {version}: folder authorization uses the native picker; no web page is opened.',
-  '当前运行在飞牛 App 的控制台内嵌 dsh：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。': 'Running in the console-embedded dsh inside the fnOS app: no host bridge is available, so folder authorization and re-authorization open the platform web page.',
+  '当前运行在飞牛 App 的控制台内嵌 opencode：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。': 'Running in the console-embedded opencode inside the fnOS app: no host bridge is available, so folder authorization and re-authorization open the platform web page.',
   '当前运行在飞牛 App：目录授权打开平台的网页授权页（原生目录选择器自 1.38.0 起才可用），文件详情/在飞牛中打开仍走宿主桥接。': 'Running inside the fnOS app: folder authorization opens the platform web page (the native directory picker works from 1.38.0); file details / open-in-fnOS still use the host bridge.',
   '当前通过飞牛网关访问：直接使用当前同源地址授权，不会弹出入口选择。': 'Accessed through the fnOS gateway: the same origin is used for authorization; no entry chooser.',
   '当前不是通过飞牛网关访问：同时配置反代与内网地址后，点击「选择飞牛目录」会让你选择授权入口。': 'Not accessed through the fnOS gateway: with both proxy and LAN configured, choosing a folder asks which entry to use.',
@@ -211,7 +211,7 @@ export const EN = Object.freeze({
   '图片路径必须是绝对路径': 'The image path must be absolute',
   '不允许读取隐藏路径': 'Hidden paths cannot be read',
   '图片不存在': 'The image does not exist',
-  '不允许读取 dsh 数据目录': 'The dsh data directory cannot be read',
+  '不允许读取 opencode 数据目录': 'The opencode data directory cannot be read',
   '只支持 PNG/JPEG/WebP/GIF 图片': 'Only PNG/JPEG/WebP/GIF images are supported',
   '不是普通文件': 'Not a regular file',
   '图片内容为空': 'The image is empty',

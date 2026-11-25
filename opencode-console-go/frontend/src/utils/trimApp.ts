@@ -88,7 +88,7 @@ export async function trimAppReady(timeoutMs = READY_TIMEOUT_MS): Promise<TrimAp
   const ready = sdk.ready().then(
     () => sdk,
     (e) => {
-      console.warn('[trimApp] host bridge handshake failed', e)
+      console.warn('[trimApp] host bridge hanopencodeake failed', e)
       return null
     }
   )

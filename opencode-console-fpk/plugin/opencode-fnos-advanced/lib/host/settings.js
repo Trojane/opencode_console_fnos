@@ -2,12 +2,12 @@
  * Plugin settings: validation, defaults and persistence.
  *
  * Settings are small and non-secret, but they still live under `DSH_HOME`
- * (`<dsh home>/fnos-advanced/settings.json`, mode 0600, atomic rename) so a
- * backup of the dsh data directory carries them along.
+ * (`<opencode home>/fnos-advanced/settings.json`, mode 0600, atomic rename) so a
+ * backup of the opencode data directory carries them along.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { dshHome } from "./paths.js";
+import { opencodeHome } from "./paths.js";
 import { DEFAULT_SETTINGS, isAuthMode, } from "../shared/settings.js";
 /** Read one field from an unknown JSON object. */
 function field(input, key) {
@@ -17,7 +17,7 @@ function field(input, key) {
 }
 /** Absolute path of the settings file. */
 export function settingsFilePath() {
-    return join(dshHome(), 'fnos-advanced', 'settings.json');
+    return join(opencodeHome(), 'fnos-advanced', 'settings.json');
 }
 /** Reverse-proxy origin: protocol + host[:port], path stripped. */
 export function normalizeProxyBase(value) {
@@ -100,7 +100,7 @@ export function readSettings() {
         return { ...DEFAULT_SETTINGS };
     }
 }
-/** Atomic write (temp file + rename), private to the dsh user. */
+/** Atomic write (temp file + rename), private to the opencode user. */
 export function writeSettings(settings) {
     const file = settingsFilePath();
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });

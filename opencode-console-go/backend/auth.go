@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	authCookie   = "harness_session"
+	authCookie   = "opencode_session"
 	authLogin    = "/_login"
 	authLogout   = "/_logout"
 	safePunctStr = ".,-_:/@%^=+~"
@@ -283,7 +283,7 @@ func (a *Auth) recordVisitor(r *http.Request) bool {
 	return true
 }
 
-// recordDirectVisitor 记录端口直连访问（控制台已注入 Basic 凭据，没有 harness 会话）：
+// recordDirectVisitor 记录端口直连访问（控制台已注入 Basic 凭据，没有 opencode 会话）：
 // 按客户端 IP 记一条，供登录列表展示。
 func (a *Auth) recordDirectVisitor(ip string) {
 	a.visitors.recordDirect(ip)
@@ -293,7 +293,7 @@ func (a *Auth) recordDirectVisitor(ip string) {
 //
 // 平台网关（fnOS open-gateway）转发应用请求时会注入这三个头，代表请求已经过飞牛
 // OS 的登录认证。反代只在「网关那条线」（控制台 admin socket 上的 /opencode 挂载，见
-// AdminMux.dshUI 与 reverseProxy.gatewayLine）上认可它们：那条 socket 不在网络上
+// AdminMux.opencodeUI 与 reverseProxy.gatewayLine）上认可它们：那条 socket 不在网络上
 // 暴露，只有本机网关进程能连。TCP 端口在局域网内可达，认这三个头等于把端口鉴权交给
 // 客户端自己声明（任何客户端加三个头就能绕过），故端口线一概不认。
 const (
@@ -302,7 +302,7 @@ const (
 	headerTrimUserID   = "X-Trim-Userid"
 )
 
-// gatewayVisitor 是从网关请求头解析出的访问者身份。网关请求没有 harness 会话
+// gatewayVisitor 是从网关请求头解析出的访问者身份。网关请求没有 opencode 会话
 // cookie，登录列表因此按「飞牛用户 + 客户端 IP」标识：同一个人从不同环境（网络）
 // 访问飞牛时 IP 不同，各占一条记录，而不是反复刷新同一条。
 type gatewayVisitor struct {

@@ -1,5 +1,5 @@
 import type { HostContext } from './host/types.js';
-export declare const name = "dsh-fnos-advanced";
+export declare const name = "opencode-fnos-advanced";
 export type { AuthMode, PluginSettings } from './shared/settings.js';
 /**
  * Register the host routes once the web server service is available, and keep

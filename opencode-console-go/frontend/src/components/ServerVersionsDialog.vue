@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type DshVersionEntry, type ServerVersions } from '@/serverapi'
+import { api, type OpencodeVersionEntry, type ServerVersions } from '@/serverapi'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock'
 import { useDialogA11y } from '@/composables/useDialogA11y'
@@ -13,14 +13,14 @@ import GithubIconLink from '@/components/GithubIconLink.vue'
 import ReleaseNotesDialog from '@/components/ReleaseNotesDialog.vue'
 import { repoSlugs, repoURL } from '@/constants/repos'
 
-// dsh 服务版本列表弹窗：一行一个版本，行内完成「下载 / 删除 / 切换」。
+// opencode 服务版本列表弹窗：一行一个版本，行内完成「下载 / 删除 / 切换」。
 //
 // 数据与动作全部来自父组件（UpdateSection 持有 SSE 快照与 API 调用），本组件只负责
 // 呈现与「点哪个版本、做什么」的意图 —— props 进来、事件出去，保证状态只有一个来源。
 //
 // 交互要点（与后端 server.go 一一对应）：
 //   - 下载中不支持暂停，只能取消；取消会连安装目录与 npm 下载缓存一起清掉；
-//   - 安装成功的版本才能「切换」；「切换」会停 dsh 并用该版本重启，故有二次确认；
+//   - 安装成功的版本才能「切换」；「切换」会停 opencode 并用该版本重启，故有二次确认；
 //   - 当前正在使用的版本不允许删除（后端也会拒绝）。
 const props = defineProps<{
   visible: boolean
@@ -41,7 +41,7 @@ const { t } = useI18n()
 
 // 版本行 = 镜像源列表 + 本地独有版本（后端已合并、已过滤、已降序；
 // 停止维护的已装旧版排在最后并带 deprecated 标记）。
-const allRows = computed<DshVersionEntry[]>(() => props.status?.versions ?? [])
+const allRows = computed<OpencodeVersionEntry[]>(() => props.status?.versions ?? [])
 
 // 列表里版本号最高的一版（后端算好）：停止维护的旧版行只提供「切到它」这一个切换方向，
 // 永远不给「切到本版本」的入口 —— 切回旧版在后端也会被拒绝（见 server.go 的 Switch）。
@@ -61,8 +61,8 @@ const switchingFromDeprecated = computed(() => {
 // 切换确认文案：从停止维护的旧版切走时，多一句「不能切回」的说明。
 const switchConfirmMessage = computed(() =>
   switchingFromDeprecated.value
-    ? t('dsh_ver_switch_from_deprecated_msg', { v: pendingVersion.value, cur: props.status?.selected || '' })
-    : t('dsh_ver_switch_confirm_msg', { v: pendingVersion.value })
+    ? t('opencode_ver_switch_from_deprecated_msg', { v: pendingVersion.value, cur: props.status?.selected || '' })
+    : t('opencode_ver_switch_confirm_msg', { v: pendingVersion.value })
 )
 
 // 正在安装的那一份（同一时刻只有一个）：只有它这一行显示进度。
@@ -78,7 +78,7 @@ function isInstalling(version: string): boolean {
 
 // 「隐藏alpha」是纯浏览器偏好（localStorage，默认显示）。只藏**本地用不着**的 alpha：
 // 已装 / 使用中 / 正在下载的照旧留在列表里，否则用户看不到自己在跑的那一版、
-// 也没法切走或删掉它；列表里版本号最高的那一版（红点判定基准，见后端 refreshDshStatus）
+// 也没法切走或删掉它；列表里版本号最高的那一版（红点判定基准，见后端 refreshOpencodeStatus）
 // 同样保留，否则「有更新」的红点会指向一个被藏起来的行、连下载入口都没有
 // （规则见 utils/versionFilter.ts，有回归测试）。放在 installing 之后：这里要复用它们。
 const hideAlpha = useHideAlphaVersions()
@@ -87,23 +87,23 @@ const hideAlphaModel = computed({
   set: (v: boolean) => setHideAlpha(v),
 })
 
-const rows = computed<DshVersionEntry[]>(() =>
+const rows = computed<OpencodeVersionEntry[]>(() =>
   visibleVersions(allRows.value, hideAlpha.value, [installing.value ? install.value?.version ?? '' : '', latestVersion.value]),
 )
 
 // 阶段文案：把后端阶段翻成用户看得懂的一句话。
 const installPhaseText = computed(() => {
   switch (install.value?.phase) {
-    case 'downloading': return t('dsh_ver_phase_downloading', { mirror: install.value?.mirror || '—' })
-    case 'installing': return t('dsh_ver_phase_installing')
-    case 'verifying': return t('dsh_ver_phase_verifying')
+    case 'downloading': return t('opencode_ver_phase_downloading', { mirror: install.value?.mirror || '—' })
+    case 'installing': return t('opencode_ver_phase_installing')
+    case 'verifying': return t('opencode_ver_phase_verifying')
     default: return ''
   }
 })
 
 // 已获取的包数（npm 不预先给出依赖总量，所以这里只报数量、不报百分比）。
 const fetchedText = computed(() =>
-  install.value?.fetched ? t('dsh_ver_fetched', { n: install.value.fetched }) : ''
+  install.value?.fetched ? t('opencode_ver_fetched', { n: install.value.fetched }) : ''
 )
 
 // 二次确认弹窗（取消下载 / 删除版本 / 切换版本）。
@@ -162,7 +162,7 @@ const {
   open: openNotes,
   close: closeNotes
 } = useReleaseNotes(
-  (version) => api.dshVersionNotes(version),
+  (version) => api.opencodeVersionNotes(version),
   (e) => uiErrText(e, t('release_notes_unavailable'))
 )
 </script>
@@ -184,28 +184,28 @@ const {
           tabindex="-1"
           role="dialog"
           aria-modal="true"
-          :aria-label="t('dsh_ver_dialog_title')"
+          :aria-label="t('opencode_ver_dialog_title')"
           class="relative w-full max-w-lg bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="emit('close')" />
 
-          <!-- 标题 + 上游仓库（deepseek-ai/deepseek-harness）的 GitHub 裸图标外链，
+          <!-- 标题 + 上游仓库（deepseek-ai/deepseek-opencode）的 GitHub 裸图标外链，
                紧靠标题；右侧留出 X 的位置。与市场弹窗同一形态。 -->
           <div class="flex items-center gap-2 pr-11 mb-2">
-            <h3 class="g-dialog-title !pr-0">{{ t('dsh_ver_dialog_title') }}</h3>
-            <GithubIconLink :href="repoURL(repoSlugs.dsh)" :label="repoSlugs.dsh" />
+            <h3 class="g-dialog-title !pr-0">{{ t('opencode_ver_dialog_title') }}</h3>
+            <GithubIconLink :href="repoURL(repoSlugs.opencode)" :label="repoSlugs.opencode" />
           </div>
-          <p class="text-xs text-ink-faint dark:text-[#8A8A92] mb-4 leading-relaxed">{{ t('dsh_ver_dialog_desc') }}</p>
+          <p class="text-xs text-ink-faint dark:text-[#8A8A92] mb-4 leading-relaxed">{{ t('opencode_ver_dialog_desc') }}</p>
 
           <!-- 左：隐藏 alpha（标签在前、圆形勾选在后；纯浏览器偏好，默认显示）；右：刷新入口。
                版本列表来源那句已去掉 —— 镜像源在设置页可见。 -->
           <div class="flex items-center justify-between gap-3 mb-3">
             <label
               class="flex items-center gap-1.5 cursor-pointer select-none text-xs text-ink-faint dark:text-[#8A8A92]"
-              :title="t('dsh_ver_hide_alpha_hint')"
+              :title="t('opencode_ver_hide_alpha_hint')"
             >
               <input v-model="hideAlphaModel" type="checkbox" class="sr-only peer">
-              <span>{{ t('dsh_ver_hide_alpha') }}</span>
+              <span>{{ t('opencode_ver_hide_alpha') }}</span>
               <span
                 class="w-4 h-4 shrink-0 rounded-full border border-line dark:border-[#3A3A44] flex items-center justify-center text-transparent peer-checked:bg-brand peer-checked:border-brand peer-checked:text-white transition-colors"
                 aria-hidden="true"
@@ -217,7 +217,7 @@ const {
               class="g-btn-secondary h-7 px-2.5 text-xs"
               :disabled="loading || installing"
               @click="emit('refresh')"
-            >{{ loading ? t('dsh_ver_refreshing') : t('dsh_ver_refresh') }}</button>
+            >{{ loading ? t('opencode_ver_refreshing') : t('opencode_ver_refresh') }}</button>
           </div>
 
           <!-- 列表拉取失败：只提示、不阻塞（本地已装版本仍可切换/删除） -->
@@ -227,10 +227,10 @@ const {
           >{{ status.error }}</div>
 
           <div v-if="loading && rows.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
-            {{ t('dsh_ver_loading') }}
+            {{ t('opencode_ver_loading') }}
           </div>
           <div v-else-if="rows.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
-            {{ allRows.length > 0 ? t('dsh_ver_hide_alpha_empty') : t('dsh_ver_empty') }}
+            {{ allRows.length > 0 ? t('opencode_ver_hide_alpha_empty') : t('opencode_ver_empty') }}
           </div>
 
           <div v-else class="border border-[#E8E8EC] dark:border-[#2A2A32] rounded-lg divide-y divide-[#E8E8EC] dark:divide-[#2A2A32] max-h-80 overflow-auto">
@@ -259,15 +259,15 @@ const {
                     <span
                       v-if="row.active"
                       class="g-status bg-success/10 text-success-ink"
-                    >{{ t('dsh_ver_active') }}</span>
+                    >{{ t('opencode_ver_active') }}</span>
                     <span
                       v-else-if="row.installed"
                       class="g-status bg-black/5 text-ink-soft dark:bg-white/10 dark:text-[#A6A6AD]"
-                    >{{ t('dsh_ver_installed') }}</span>
+                    >{{ t('opencode_ver_installed') }}</span>
                     <span
                       v-if="row.deprecated"
                       class="g-status bg-[#F59E0B]/10 text-warning-ink dark:bg-[#F59E0B]/15 dark:text-[#FBBF24]"
-                    >{{ t('dsh_ver_deprecated') }}</span>
+                    >{{ t('opencode_ver_deprecated') }}</span>
                   </div>
                 </div>
 
@@ -277,7 +277,7 @@ const {
                 <div class="flex items-center gap-2 flex-shrink-0">
                   <template v-if="isInstalling(row.version)">
                     <button class="g-btn-danger h-8 px-3 text-xs" @click="cancelConfirm = true">
-                      {{ t('dsh_ver_cancel') }}
+                      {{ t('opencode_ver_cancel') }}
                     </button>
                   </template>
                   <template v-else-if="row.installed">
@@ -288,26 +288,26 @@ const {
                       class="g-btn-secondary h-8 px-3 text-xs"
                       :disabled="installing"
                       @click="openSwitch(latestVersion)"
-                    >{{ t('dsh_ver_switch_to_latest', { v: latestVersion }) }}</button>
+                    >{{ t('opencode_ver_switch_to_latest', { v: latestVersion }) }}</button>
                     <button
                       v-if="!row.active && !row.deprecated"
                       class="g-btn-secondary h-8 px-3 text-xs"
                       :disabled="installing"
                       @click="openSwitch(row.version)"
-                    >{{ t('dsh_ver_switch') }}</button>
+                    >{{ t('opencode_ver_switch') }}</button>
                     <button
                       v-if="!row.active"
                       class="g-btn-danger h-8 px-3 text-xs"
                       :disabled="installing"
                       @click="openDelete(row.version)"
-                    >{{ t('dsh_ver_delete') }}</button>
+                    >{{ t('opencode_ver_delete') }}</button>
                   </template>
                   <button
                     v-else
                     class="g-btn-secondary h-8 px-3 text-xs"
                     :disabled="installing"
                     @click="emit('install', row.version)"
-                  >{{ t('dsh_ver_download') }}</button>
+                  >{{ t('opencode_ver_download') }}</button>
                 </div>
               </div>
 
@@ -324,7 +324,7 @@ const {
                   v-if="install?.message"
                   class="mt-0.5 font-mono text-xs text-ink-faint dark:text-[#8A8A92] break-all line-clamp-2 select-text"
                 >{{ uiText(install.message, install.messageRef) }}</div>
-                <div class="mt-0.5 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('dsh_ver_no_pause') }}</div>
+                <div class="mt-0.5 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('opencode_ver_no_pause') }}</div>
               </div>
             </div>
           </div>
@@ -339,7 +339,7 @@ const {
               : 'bg-black/5 dark:bg-white/5 border border-line dark:border-[#2A2A32] text-ink-soft dark:text-[#A6A6AD]'"
           >
             <template v-if="install.phase === 'error'">{{ uiText(install.error, install.errorRef) }}</template>
-            <template v-else>{{ t('dsh_ver_cancelled') }}</template>
+            <template v-else>{{ t('opencode_ver_cancelled') }}</template>
           </div>
         </div>
       </div>
@@ -348,9 +348,9 @@ const {
     <!-- 取消下载：会清除安装目录与下载缓存 -->
     <ConfirmDialog
       v-model:visible="cancelConfirm"
-      :title="t('dsh_ver_cancel_confirm_title')"
-      :message="t('dsh_ver_cancel_confirm_msg')"
-      :confirm-text="t('dsh_ver_cancel_confirm_ok')"
+      :title="t('opencode_ver_cancel_confirm_title')"
+      :message="t('opencode_ver_cancel_confirm_msg')"
+      :confirm-text="t('opencode_ver_cancel_confirm_ok')"
       :cancel-text="t('confirm_cancel')"
       danger
       @confirm="confirmCancel"
@@ -359,20 +359,20 @@ const {
     <!-- 删除已安装版本 -->
     <ConfirmDialog
       v-model:visible="deleteConfirm"
-      :title="t('dsh_ver_delete_confirm_title')"
-      :message="t('dsh_ver_delete_confirm_msg', { v: pendingVersion })"
-      :confirm-text="t('dsh_ver_delete_confirm_ok')"
+      :title="t('opencode_ver_delete_confirm_title')"
+      :message="t('opencode_ver_delete_confirm_msg', { v: pendingVersion })"
+      :confirm-text="t('opencode_ver_delete_confirm_ok')"
       :cancel-text="t('confirm_cancel')"
       danger
       @confirm="confirmDelete"
     />
 
-    <!-- 切换版本：会停 dsh 并用该版本重新启动 -->
+    <!-- 切换版本：会停 opencode 并用该版本重新启动 -->
     <ConfirmDialog
       v-model:visible="switchConfirm"
-      :title="t('dsh_ver_switch_confirm_title')"
+      :title="t('opencode_ver_switch_confirm_title')"
       :message="switchConfirmMessage"
-      :confirm-text="t('dsh_ver_switch_confirm_ok')"
+      :confirm-text="t('opencode_ver_switch_confirm_ok')"
       :cancel-text="t('confirm_cancel')"
       @confirm="confirmSwitch"
     />

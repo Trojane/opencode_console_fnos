@@ -1,10 +1,10 @@
 (function () {
   if (!window.__ModuleLoader__ || typeof window.__ModuleLoader__.load !== "function") {
-    console.warn("[dsh-fnos-advanced] client module loader is not available");
+    console.warn("[opencode-fnos-advanced] client module loader is not available");
     return;
   }
   window.__ModuleLoader__.load({
-  id: "dsh-fnos-advanced",
+  id: "opencode-fnos-advanced",
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
@@ -91,7 +91,7 @@ function recordAnchorObservations(now = Date.now()) {
     Array.from(document.querySelectorAll("[data-files-root]"), (root) => ({
       rows: root.querySelectorAll("[data-files-entry][data-files-path]").length,
       // Row-shaped elements without the anchors mean the markup changed. `li` is
-      // dsh's row element in every version this plugin has shipped against, but
+      // opencode's row element in every version this plugin has shipped against, but
       // `[data-files-entry]` alone already proves "rows exist" even if the tag
       // changes — without it a renamed element was reported as an empty folder.
       rowLike: root.querySelectorAll('[data-files-entry], li, [role="treeitem"]').length
@@ -140,24 +140,24 @@ function isAuthCancelled(auth) {
 }
 
 // src/client/constants.ts
-var LOG_PREFIX = "[dsh-fnos-advanced]";
-var MSG_TYPE = "dsh-fnos-advanced:auth";
-var STORAGE_KEY = "dsh-fnos-advanced:auth-result";
-var AUTH_BASE_KEY = "dsh-fnos-advanced:auth-base";
-var SETTINGS_SLOT_KEY = "dsh-fnos-advanced";
-var BUTTON_ATTR = "data-dsh-fnos-advanced";
-var PICK_ITEM_ATTR = "data-dsh-fnos-pick-file";
-var REF_PICK_ITEM_ATTR = "data-dsh-fnos-ref-pick";
-var FILE_ACTION_ATTR = "data-dsh-fnos-file-action";
-var SLOT_ACTION_ATTR = "data-dsh-fnos-slot-action";
-var OPEN_DIR_ATTR = "data-dsh-fnos-open-dir";
-var CHECK_DIR_ATTR = "data-dsh-fnos-check-dir";
-var REAUTH_DIR_ATTR = "data-dsh-fnos-reauth-dir";
-var REVEAL_ITEM_ATTR = "data-dsh-fnos-reveal";
-var OPEN_ITEM_ATTR = "data-dsh-fnos-open";
-var HIDDEN_ITEM_ATTR = "data-dsh-fnos-hidden";
-var STATUS_CLASS = "dsh-fnos-advanced-status";
-var STYLE_ID = "dsh-fnos-advanced-style";
+var LOG_PREFIX = "[opencode-fnos-advanced]";
+var MSG_TYPE = "opencode-fnos-advanced:auth";
+var STORAGE_KEY = "opencode-fnos-advanced:auth-result";
+var AUTH_BASE_KEY = "opencode-fnos-advanced:auth-base";
+var SETTINGS_SLOT_KEY = "opencode-fnos-advanced";
+var BUTTON_ATTR = "data-opencode-fnos-advanced";
+var PICK_ITEM_ATTR = "data-opencode-fnos-pick-file";
+var REF_PICK_ITEM_ATTR = "data-opencode-fnos-ref-pick";
+var FILE_ACTION_ATTR = "data-opencode-fnos-file-action";
+var SLOT_ACTION_ATTR = "data-opencode-fnos-slot-action";
+var OPEN_DIR_ATTR = "data-opencode-fnos-open-dir";
+var CHECK_DIR_ATTR = "data-opencode-fnos-check-dir";
+var REAUTH_DIR_ATTR = "data-opencode-fnos-reauth-dir";
+var REVEAL_ITEM_ATTR = "data-opencode-fnos-reveal";
+var OPEN_ITEM_ATTR = "data-opencode-fnos-open";
+var HIDDEN_ITEM_ATTR = "data-opencode-fnos-hidden";
+var STATUS_CLASS = "opencode-fnos-advanced-status";
+var STYLE_ID = "opencode-fnos-advanced-style";
 var POPUP_FEATURES = "popup=yes,width=760,height=680,resizable=yes,scrollbars=yes";
 var AUTH_TIMEOUT_MS = 5 * 60 * 1e3;
 var WORKSPACE_TITLE_RE = /workspace|工作区/i;
@@ -169,7 +169,7 @@ var PICK_FILE_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"
 var FILE_ACTION_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="3.5" cy="8" r="1.15" fill="currentColor"/><circle cx="8" cy="8" r="1.15" fill="currentColor"/><circle cx="12.5" cy="8" r="1.15" fill="currentColor"/></svg>';
 
 // src/client/i18n.ts
-var PREFERENCE_KEY = "dsh-fnos-advanced:language";
+var PREFERENCE_KEY = "opencode-fnos-advanced:language";
 var EN = Object.freeze({
   // Common
   "取消": "Cancel",
@@ -223,7 +223,7 @@ var EN = Object.freeze({
   "从飞牛选择": "Choose from fnOS",
   "选择 NAS 上的文件，非图片作为路径引用": "Pick files on the NAS; non-images become path references",
   "NAS 文件": "NAS file",
-  "没有找到对话的文件输入框，当前 dsh 版本可能不支持。": "No composer file input found; this dsh version may be unsupported.",
+  "没有找到对话的文件输入框，当前 opencode 版本可能不支持。": "No composer file input found; this opencode version may be unsupported.",
   "当前会话暂时不能添加附件。": "This session cannot accept attachments right now.",
   "已添加 {count} 个文件": "Added {count} file(s)",
   "已添加 {count} 个文件（{images} 张图片会上传）": "Added {count} file(s) ({images} image(s) will upload)",
@@ -261,7 +261,7 @@ var EN = Object.freeze({
   "已重新授权，请复查权限": "Re-authorized; check access again",
   "重新授权失败：{error}": "Re-authorization failed: {error}",
   "工作区目录权限": "Workspace folder access",
-  "检查 dsh 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，dsh 会读不到这些目录。": "Check read/write access to dsh workspace folders. Broken fnOS ACL records or moved folders make dsh unable to read them.",
+  "检查 opencode 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，opencode 会读不到这些目录。": "Check read/write access to opencode workspace folders. Broken fnOS ACL records or moved folders make opencode unable to read them.",
   "检查全部工作区": "Check all workspaces",
   "检查中…": "Checking…",
   "共 {count} 个": "{count} total",
@@ -278,13 +278,13 @@ var EN = Object.freeze({
   "工作区体检": "Workspace access check",
   // Diagnostics
   "诊断": "Diagnostics",
-  "检查 dsh 版本、DOM 锚点和飞牛地址连通性。": "Check dsh versions, DOM anchors, and fnOS address reachability.",
+  "检查 opencode 版本、DOM 锚点和飞牛地址连通性。": "Check opencode versions, DOM anchors, and fnOS address reachability.",
   "版本": "Version",
   "宿主": "Host",
   "客户端": "Client",
   "宿主接口": "Host API",
   "正常": "OK",
-  "缺失（需重启 dsh）": "Missing (restart dsh)",
+  "缺失（需重启 opencode）": "Missing (restart opencode)",
   "读取失败": "Error",
   "运行环境": "Runtime",
   "飞牛桌面 / App": "fnOS desktop / app",
@@ -320,7 +320,7 @@ var EN = Object.freeze({
   "关": "Off",
   // Settings
   "飞牛目录授权": "fnOS access",
-  "配置非网关访问时使用的飞牛授权入口；设置保存在当前 dsh 数据目录。": "Configure the fnOS authorization entry used outside the gateway. Settings are stored in the dsh data directory.",
+  "配置非网关访问时使用的飞牛授权入口；设置保存在当前 opencode 数据目录。": "Configure the fnOS authorization entry used outside the gateway. Settings are stored in the opencode data directory.",
   "反代飞牛地址": "fnOS reverse-proxy address",
   "填协议 + 域名[:端口]，不要带路径；留空表示未配置。": "Protocol + host[:port], no path; leave empty if unused.",
   "飞牛内网地址 / 端口": "fnOS LAN address / port",
@@ -340,13 +340,13 @@ var EN = Object.freeze({
   "跟随系统": "Follow system",
   "中文": "Chinese",
   "English": "English",
-  "宿主半侧版本 {host}，客户端 {client}。请重启 dsh 后再保存设置。": "Host {host}, client {client}. Restart dsh before saving.",
-  "宿主半侧未提供设置接口，通常是插件升级后没有重启 dsh。请重启 dsh 后再保存设置。": "The host half does not expose the settings API (usually after an upgrade without restarting dsh). Restart dsh and try again.",
-  "无法读取宿主设置接口，请确认 dsh 运行正常。": "Could not read the host settings API. Check that dsh is running.",
+  "宿主半侧版本 {host}，客户端 {client}。请重启 opencode 后再保存设置。": "Host {host}, client {client}. Restart opencode before saving.",
+  "宿主半侧未提供设置接口，通常是插件升级后没有重启 opencode。请重启 opencode 后再保存设置。": "The host half does not expose the settings API (usually after an upgrade without restarting opencode). Restart opencode and try again.",
+  "无法读取宿主设置接口，请确认 opencode 运行正常。": "Could not read the host settings API. Check that opencode is running.",
   "保存失败（HTTP {status}）": "Save failed (HTTP {status})",
   "当前运行在飞牛桌面/宿主内：会直接调用飞牛目录选择器，不打开网页授权。": "Running inside fnOS desktop/app: the native picker is used; no web authorization popup.",
   "当前运行在飞牛 App {version}：目录授权直接调用飞牛原生选择器，不再打开网页授权。": "Running inside the fnOS app {version}: folder authorization uses the native picker; no web page is opened.",
-  "当前运行在飞牛 App 的控制台内嵌 dsh：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。": "Running in the console-embedded dsh inside the fnOS app: no host bridge is available, so folder authorization and re-authorization open the platform web page.",
+  "当前运行在飞牛 App 的控制台内嵌 opencode：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。": "Running in the console-embedded opencode inside the fnOS app: no host bridge is available, so folder authorization and re-authorization open the platform web page.",
   "当前运行在飞牛 App：目录授权打开平台的网页授权页（原生目录选择器自 1.38.0 起才可用），文件详情/在飞牛中打开仍走宿主桥接。": "Running inside the fnOS app: folder authorization opens the platform web page (the native directory picker works from 1.38.0); file details / open-in-fnOS still use the host bridge.",
   "当前通过飞牛网关访问：直接使用当前同源地址授权，不会弹出入口选择。": "Accessed through the fnOS gateway: the same origin is used for authorization; no entry chooser.",
   "当前不是通过飞牛网关访问：同时配置反代与内网地址后，点击「选择飞牛目录」会让你选择授权入口。": "Not accessed through the fnOS gateway: with both proxy and LAN configured, choosing a folder asks which entry to use.",
@@ -361,7 +361,7 @@ var EN = Object.freeze({
   "图片路径必须是绝对路径": "The image path must be absolute",
   "不允许读取隐藏路径": "Hidden paths cannot be read",
   "图片不存在": "The image does not exist",
-  "不允许读取 dsh 数据目录": "The dsh data directory cannot be read",
+  "不允许读取 opencode 数据目录": "The opencode data directory cannot be read",
   "只支持 PNG/JPEG/WebP/GIF 图片": "Only PNG/JPEG/WebP/GIF images are supported",
   "不是普通文件": "Not a regular file",
   "图片内容为空": "The image is empty",
@@ -516,10 +516,10 @@ async function copyText(text) {
 }
 var toastTimers = /* @__PURE__ */ new WeakMap();
 function showToast(text) {
-  let toast = document.querySelector(".dsh-fnos-advanced-toast");
+  let toast = document.querySelector(".opencode-fnos-advanced-toast");
   if (!toast) {
     toast = document.createElement("div");
-    toast.className = "dsh-fnos-advanced-toast";
+    toast.className = "opencode-fnos-advanced-toast";
     toast.setAttribute("role", "status");
     document.body.appendChild(toast);
   }
@@ -644,13 +644,13 @@ function setHostPath(file, path) {
 }
 function ensureHostPathBridge() {
   const existing = globalThis.__DSH_HOST_PATHS__;
-  if (existing && existing.__dshFnosAdvanced) {
-    activeStore = existing.__dshFnosFiles || activeStore;
+  if (existing && existing.__opencodeFnosAdvanced) {
+    activeStore = existing.__opencodeFnosFiles || activeStore;
     return existing;
   }
   if (existing && typeof existing === "object") {
     const original = typeof existing.pathFor === "function" ? existing.pathFor : null;
-    const store = existing.__dshFnosFiles || /* @__PURE__ */ new WeakMap();
+    const store = existing.__opencodeFnosFiles || /* @__PURE__ */ new WeakMap();
     try {
       existing.pathFor = function pathFor(file) {
         const own = store.get(file);
@@ -661,16 +661,16 @@ function ensureHostPathBridge() {
           return "";
         }
       };
-      existing.__dshFnosFiles = store;
-      existing.__dshFnosAdvanced = true;
+      existing.__opencodeFnosFiles = store;
+      existing.__opencodeFnosAdvanced = true;
       activeStore = store;
       return existing;
     } catch {
     }
   }
   const bridge = {
-    __dshFnosAdvanced: true,
-    __dshFnosFiles: pluginPaths,
+    __opencodeFnosAdvanced: true,
+    __opencodeFnosFiles: pluginPaths,
     pathFor(file) {
       const own = pluginPaths.get(file);
       if (own) return own;
@@ -731,7 +731,7 @@ function loadConfig() {
         }
       } catch {
       }
-      return { appName: "Harness", authBase: "" };
+      return { appName: "Opencode", authBase: "" };
     })();
   }
   return configPromise;
@@ -802,7 +802,7 @@ async function saveSettings(input) {
     })
   });
   if (response.status === 404 || response.status === 405) {
-    throw new Error(t("宿主半侧未提供设置接口，通常是插件升级后没有重启 dsh。请重启 dsh 后再保存设置。"));
+    throw new Error(t("宿主半侧未提供设置接口，通常是插件升级后没有重启 opencode。请重启 opencode 后再保存设置。"));
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.ok) {
@@ -929,7 +929,7 @@ async function isGatewayAccess(appName) {
 async function authRouteExists(appName) {
   try {
     const response = await fetch(
-      `${window.location.origin}/app-auth/pick-user-file?appName=${encodeURIComponent(appName || "Harness")}&directory=true`,
+      `${window.location.origin}/app-auth/pick-user-file?appName=${encodeURIComponent(appName || "Opencode")}&directory=true`,
       {
         method: "GET",
         credentials: "include",
@@ -959,7 +959,7 @@ function lanBaseFromSettings(settings) {
   }
 }
 async function resolveAuthTargets(config, settings) {
-  const appName = config.appName || "Harness";
+  const appName = config.appName || "Opencode";
   if (await isGatewayAccess(appName)) {
     return { mode: "gateway", base: window.location.origin, via: "gateway" };
   }
@@ -1454,8 +1454,8 @@ function C(e2) {
 var q = (e2, t3, r2, n2, i2, o2) => {
   let { destroy: s2, onDestroy: l2 } = n2;
   return (n3) => {
-    if (!(e2 instanceof RegExp ? e2.test(n3.origin) : "*" === e2 || e2 === n3.origin)) return void i2(`Child: Handshake - Received SYN-ACK from origin ${n3.origin} which did not match expected origin ${e2}`);
-    i2("Child: Handshake - Received SYN-ACK, responding with ACK");
+    if (!(e2 instanceof RegExp ? e2.test(n3.origin) : "*" === e2 || e2 === n3.origin)) return void i2(`Child: Hanopencodeake - Received SYN-ACK from origin ${n3.origin} which did not match expected origin ${e2}`);
+    i2("Child: Hanopencodeake - Received SYN-ACK, responding with ACK");
     let a2 = "null" === n3.origin ? "*" : n3.origin, u2 = { penpal: g.Ack, methodNames: Object.keys(t3), config: r2 };
     window.parent.postMessage(u2, a2);
     let c2 = { callTimeouts: o2, localName: "Child", local: window, remote: window.parent, originForSending: a2, originForReceiving: n3.origin }, p2 = O(c2, t3, i2);
@@ -2004,7 +2004,7 @@ var Fe = (e2 = {}) => {
       }
     };
     window.addEventListener(A.Message, p2), (() => {
-      o2("Child: Handshake - Sending SYN");
+      o2("Child: Hanopencodeake - Sending SYN");
       let e3 = { penpal: g.Syn }, r3 = t3 instanceof RegExp ? "*" : t3;
       window.parent.postMessage(e3, r3);
     })(), a2((e3) => {
@@ -2068,7 +2068,7 @@ function Ne() {
     const t3 = je();
     try {
       var r2;
-      const i2 = yield t3.request("handshake", { debug: null !== (r2 = null == e2 ? void 0 : e2.debug) && void 0 !== r2 && r2 }, { timeoutMs: 5e3 });
+      const i2 = yield t3.request("hanopencodeake", { debug: null !== (r2 = null == e2 ? void 0 : e2.debug) && void 0 !== r2 && r2 }, { timeoutMs: 5e3 });
       return n.log("Extension host probe response:", i2), true === i2.available;
     } catch (i2) {
       return n.log("Extension host probe failed:", i2), false;
@@ -2085,7 +2085,7 @@ function We() {
       null == r3 || r3.forEach((t4) => {
         t4(e3.payload.data);
       });
-    }), yield e2.request("handshake", {}, { timeoutMs: 5e3 });
+    }), yield e2.request("hanopencodeake", {}, { timeoutMs: 5e3 });
     const r2 = yield e2.request("getPlatformConfig", {}), n2 = { bus: { $on(r3, n3) {
       var i3;
       const o3 = null !== (i3 = t3.get(r3)) && void 0 !== i3 ? i3 : /* @__PURE__ */ new Set(), s2 = 0 === o3.size;
@@ -2554,7 +2554,7 @@ function fnosAppNeedsWebDirectoryAuth(userAgent) {
   return isFnosApp(userAgent) && !isFnosAppAtLeast(FNOS_APP_NATIVE_DIRECTORY_FIX, userAgent);
 }
 function consoleBaseOf(pathname) {
-  const match = /^(.*?)\/dsh(?:\/|$)/.exec(pathname);
+  const match = /^(.*?)\/opencode(?:\/|$)/.exec(pathname);
   return match ? match[1] : null;
 }
 function isConsoleEmbeddedPath(pathname, parentPath) {
@@ -2564,7 +2564,7 @@ function isConsoleEmbeddedPath(pathname, parentPath) {
   if (base === "") return parentPath === "" || parentPath.startsWith("/");
   return parentPath === base || parentPath.startsWith(base + "/");
 }
-function isConsoleEmbeddedDsh() {
+function isConsoleEmbeddedOpencode() {
   if (typeof window === "undefined") return false;
   if (window.parent === window) return false;
   let parentPath;
@@ -2576,7 +2576,7 @@ function isConsoleEmbeddedDsh() {
   return isConsoleEmbeddedPath(window.location.pathname, parentPath);
 }
 function isFnosAppEmbedded() {
-  return isFnosApp() && isConsoleEmbeddedDsh();
+  return isFnosApp() && isConsoleEmbeddedOpencode();
 }
 
 // src/client/sdk.ts
@@ -2586,7 +2586,7 @@ function getSdk() {
   return sdkInstance;
 }
 function isFnosHost() {
-  if (isConsoleEmbeddedDsh()) return false;
+  if (isConsoleEmbeddedOpencode()) return false;
   const sdk = getSdk();
   if (sdk.isWeb && sdk.isStandaloneWeb) return false;
   return window.parent !== window || sdk.isWeb === false;
@@ -2618,7 +2618,7 @@ async function buildAuthUrl(base, state, method, params, appName) {
   }
 }
 function openAuthPopup() {
-  const popup = window.open("", `dsh-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
+  const popup = window.open("", `opencode-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
   if (popup) writePopupLoading(popup);
   return popup;
 }
@@ -2636,7 +2636,7 @@ function openAuthFrame() {
   if (typeof document === "undefined" || !document.body) return null;
   let closed = false;
   const overlay = document.createElement("div");
-  overlay.setAttribute("data-dsh-fnos-auth-frame", "");
+  overlay.setAttribute("data-opencode-fnos-auth-frame", "");
   overlay.style.cssText = [
     "position:fixed",
     "inset:0",
@@ -2877,7 +2877,7 @@ function isDuplicateWorkspacePath(candidate, workspacePaths2) {
 
 // src/client/picker-flow.ts
 function usesWebPicker(flow) {
-  if (isConsoleEmbeddedDsh()) return true;
+  if (isConsoleEmbeddedOpencode()) return true;
   return flow.directory === true && fnosAppNeedsWebDirectoryAuth();
 }
 function usesAuthFrame() {
@@ -2890,7 +2890,7 @@ async function runPickFlow(button, flow) {
   const useFrame = usesAuthFrame();
   let popup = null;
   if (!useFrame && (webPicker || !isHostLikeWindow())) {
-    popup = window.open("", `dsh-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
+    popup = window.open("", `opencode-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
     if (popup) writePopupLoading(popup);
   }
   try {
@@ -2909,7 +2909,7 @@ async function runPickFlow(button, flow) {
       return;
     }
     const config = await loadConfig();
-    const appName = config.appName || "Harness";
+    const appName = config.appName || "Opencode";
     const settings = await loadSettings();
     const target = await resolveAuthTargets(config, settings);
     if (target.mode === "choose") {
@@ -2919,7 +2919,7 @@ async function runPickFlow(button, flow) {
     }
     if (!useFrame) {
       if (!popup || popup.closed) {
-        popup = window.open("", `dsh-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
+        popup = window.open("", `opencode-fnos-advanced-auth-${randomId()}`, POPUP_FEATURES);
       }
       if (!popup) throw new Error(t("浏览器拦截了授权窗口，请允许弹窗后重试。"));
     }
@@ -2988,7 +2988,7 @@ async function startAuthFlow(flow, appName, base, existingPopup) {
     surface = frame.surface;
   } else {
     if (!popup || popup.closed) {
-      popup = window.open("", `dsh-fnos-advanced-auth-${state}`, POPUP_FEATURES);
+      popup = window.open("", `opencode-fnos-advanced-auth-${state}`, POPUP_FEATURES);
     }
     if (!popup) throw new Error(t("浏览器拦截了授权窗口，请允许弹窗后重试。"));
     writePopupLoading(popup);
@@ -3038,23 +3038,23 @@ function showAuthChooser(flow, appName, choices) {
   if (getComputedStyle(host).position === "static") host.style.position = "relative";
   flow.setLabel(t("选择授权入口…"));
   const panel = document.createElement("div");
-  panel.className = "dsh-fnos-advanced-chooser";
+  panel.className = "opencode-fnos-advanced-chooser";
   panel.setAttribute("role", "menu");
   panel.setAttribute("aria-label", t("选择授权入口"));
   const title = document.createElement("div");
-  title.className = "dsh-fnos-advanced-chooser-title";
+  title.className = "opencode-fnos-advanced-chooser-title";
   title.textContent = t("选择授权入口");
   panel.appendChild(title);
   for (const choice of choices) {
     const option = document.createElement("button");
     option.type = "button";
-    option.className = "dsh-fnos-advanced-chooser-option";
+    option.className = "opencode-fnos-advanced-chooser-option";
     option.setAttribute("role", "menuitem");
     const label = document.createElement("span");
-    label.className = "dsh-fnos-advanced-chooser-label";
+    label.className = "opencode-fnos-advanced-chooser-label";
     label.textContent = choice.label;
     const detail = document.createElement("span");
-    detail.className = "dsh-fnos-advanced-chooser-detail";
+    detail.className = "opencode-fnos-advanced-chooser-detail";
     detail.textContent = choice.detail;
     option.append(label, detail);
     option.addEventListener("click", (event) => {
@@ -3069,7 +3069,7 @@ function showAuthChooser(flow, appName, choices) {
   }
   const cancel = document.createElement("button");
   cancel.type = "button";
-  cancel.className = "dsh-fnos-advanced-chooser-cancel";
+  cancel.className = "opencode-fnos-advanced-chooser-cancel";
   cancel.textContent = t("取消");
   cancel.addEventListener("click", (event) => {
     event.preventDefault();
@@ -3081,7 +3081,7 @@ function showAuthChooser(flow, appName, choices) {
   anchor.appendChild(panel);
 }
 function removeChooser(anchor) {
-  anchor.querySelectorAll(".dsh-fnos-advanced-chooser").forEach((node) => node.remove());
+  anchor.querySelectorAll(".opencode-fnos-advanced-chooser").forEach((node) => node.remove());
 }
 
 // src/client/composer-menu.ts
@@ -3150,7 +3150,7 @@ function buildPickItem(options, fileOption, entry) {
 async function handlePickFiles(button) {
   const active = findActiveComposerInput();
   if (!active) {
-    showToast(t("没有找到对话的文件输入框，当前 dsh 版本可能不支持。"));
+    showToast(t("没有找到对话的文件输入框，当前 opencode 版本可能不支持。"));
     return;
   }
   const { input, region } = active;
@@ -3268,20 +3268,20 @@ function openPathMenu(anchor, target) {
   const actions = fileRowActions(entry, isFnosHost());
   if (!path || !actions.length) return;
   const menu = document.createElement("div");
-  menu.className = "dsh-fnos-file-menu";
+  menu.className = "opencode-fnos-file-menu";
   menu.setAttribute("role", "menu");
   const title = document.createElement("div");
-  title.className = "dsh-fnos-file-menu-title";
+  title.className = "opencode-fnos-file-menu-title";
   title.textContent = path.split("/").filter(Boolean).pop() || path;
   title.title = path;
   menu.append(title);
   for (const action of actions) {
     const item = document.createElement("button");
     item.type = "button";
-    item.className = "dsh-fnos-file-menu-item";
+    item.className = "opencode-fnos-file-menu-item";
     item.setAttribute("role", "menuitem");
     const text = document.createElement("span");
-    text.className = "dsh-fnos-file-menu-label";
+    text.className = "opencode-fnos-file-menu-label";
     text.textContent = t(FILE_ACTION_TEXT[action]);
     item.append(text);
     item.addEventListener("click", (event) => {
@@ -3435,7 +3435,7 @@ function connectNativeContextMenus(ctx) {
       const register = (target) => {
         try {
           disposers.push(menus.register({
-            id: `dsh-fnos-advanced.${target}`,
+            id: `opencode-fnos-advanced.${target}`,
             target,
             order: 300,
             resolve: (input, signal) => {
@@ -3474,7 +3474,7 @@ function connectNativeContextMenus(ctx) {
       };
     };
     if (typeof scope.effect === "function") {
-      scope.effect(install2, "dsh-fnos-advanced: native context menu");
+      scope.effect(install2, "opencode-fnos-advanced: native context menu");
     } else {
       contributionsDispose = install2();
     }
@@ -3559,10 +3559,10 @@ function scanFileTree() {
     const action = row.querySelector(`:scope > [${FILE_ACTION_ATTR}]`);
     if (entry !== "file" && entry !== "directory") {
       if (action) action.remove();
-      row.classList.remove("dsh-fnos-file-row");
-      if (row.dataset.dshFnosPosition === "1") {
+      row.classList.remove("opencode-fnos-file-row");
+      if (row.dataset.opencodeFnosPosition === "1") {
         row.style.position = "";
-        delete row.dataset.dshFnosPosition;
+        delete row.dataset.opencodeFnosPosition;
       }
       continue;
     }
@@ -3584,15 +3584,15 @@ function findRowButton(row) {
 function injectFileAction(row) {
   const rowButton = findRowButton(row);
   if (!rowButton) return;
-  row.classList.add("dsh-fnos-file-row");
+  row.classList.add("opencode-fnos-file-row");
   if (getComputedStyle(row).position === "static") {
     row.style.position = "relative";
-    row.dataset.dshFnosPosition = "1";
+    row.dataset.opencodeFnosPosition = "1";
   }
   const action = document.createElement("button");
   action.type = "button";
   action.setAttribute(FILE_ACTION_ATTR, "1");
-  action.className = "dsh-fnos-file-action";
+  action.className = "opencode-fnos-file-action";
   action.innerHTML = FILE_ACTION_SVG;
   action.title = t("飞牛操作");
   action.setAttribute("aria-label", t("飞牛操作"));
@@ -3616,7 +3616,7 @@ function injectFileAction(row) {
 }
 
 // src/client/reference-menu.ts
-var REFERENCE_OPTION_ID_RE = /^dsh-slash-option-reference-/;
+var REFERENCE_OPTION_ID_RE = /^opencode-slash-option-reference-/;
 function scanReferenceMenu() {
   for (const menu of document.querySelectorAll("[data-trigger-menu]")) {
     if (!isVisible(menu)) continue;
@@ -3684,7 +3684,7 @@ var REVEAL_LABELS = [
   "Finder に表示",
   "Показать в папке",
   "Показать в Finder",
-  // Legacy spellings kept from earlier dsh releases / zh-TW builds.
+  // Legacy spellings kept from earlier opencode releases / zh-TW builds.
   "Reveal in folder",
   "在文件夹中显示",
   "在資料夾中顯示",
@@ -3818,12 +3818,12 @@ function adaptCopyItem(menu) {
   if (!button) return;
   const path = copyPathOf();
   if (!path) return;
-  button.dataset.dshFnosCopyPath = path;
+  button.dataset.opencodeFnosCopyPath = path;
   if (copyHandlers.has(button)) return;
   const handler = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const current = copyPathOf() || button.dataset.dshFnosCopyPath || "";
+    const current = copyPathOf() || button.dataset.opencodeFnosCopyPath || "";
     if (!current) return;
     closeMenu();
     void copyText(current).then((ok) => {
@@ -3832,13 +3832,13 @@ function adaptCopyItem(menu) {
   };
   copyHandlers.set(button, handler);
   button.addEventListener("click", handler);
-  button.dataset.dshFnosCopyBound = "1";
+  button.dataset.opencodeFnosCopyBound = "1";
 }
 function adaptRevealItem(menu, target) {
   if (!target || !isFnosHost()) return;
   const button = findRevealItem(menu);
   if (!button) return;
-  const bound = button.dataset.dshFnosRevealBound === "1";
+  const bound = button.dataset.opencodeFnosRevealBound === "1";
   const wasDisabled = button.disabled || button.getAttribute("aria-disabled") === "true";
   if (!wasDisabled && !bound) return;
   if (target.kind === "session" && !sessionCwd(target.id)) return;
@@ -3847,18 +3847,18 @@ function adaptRevealItem(menu, target) {
   if (button.disabled) button.disabled = false;
   if (button.getAttribute("aria-disabled") === "true") {
     button.removeAttribute("aria-disabled");
-    button.dataset.dshFnosRevealAria = "1";
+    button.dataset.opencodeFnosRevealAria = "1";
   }
   button.setAttribute(REVEAL_ITEM_ATTR, "1");
-  button.dataset.dshFnosRevealKind = target.kind;
-  button.dataset.dshFnosRevealId = value;
+  button.dataset.opencodeFnosRevealKind = target.kind;
+  button.dataset.opencodeFnosRevealId = value;
   if (bound) return;
-  button.dataset.dshFnosRevealBound = "1";
+  button.dataset.opencodeFnosRevealBound = "1";
   const handler = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const kind = button.dataset.dshFnosRevealKind;
-    const id = button.dataset.dshFnosRevealId || "";
+    const kind = button.dataset.opencodeFnosRevealKind;
+    const id = button.dataset.opencodeFnosRevealId || "";
     closeMenu();
     if (kind === "workspace") void openWorkspaceDirectory(id);
     else if (kind === "session") void openSessionDirectory(id);
@@ -3874,21 +3874,21 @@ function adaptOpenItem(menu, target) {
   if (!button) return;
   const path = target.path;
   if (!path) return;
-  const bound = button.dataset.dshFnosOpenBound === "1";
+  const bound = button.dataset.opencodeFnosOpenBound === "1";
   if (button.disabled) button.disabled = false;
   if (button.getAttribute("aria-disabled") === "true") {
     button.removeAttribute("aria-disabled");
-    button.dataset.dshFnosOpenAria = "1";
+    button.dataset.opencodeFnosOpenAria = "1";
   }
   button.setAttribute(OPEN_ITEM_ATTR, "1");
-  button.dataset.dshFnosOpenPath = path;
+  button.dataset.opencodeFnosOpenPath = path;
   hideRedundantOpenItem(menu);
   if (bound) return;
-  button.dataset.dshFnosOpenBound = "1";
+  button.dataset.opencodeFnosOpenBound = "1";
   const handler = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const current = button.dataset.dshFnosOpenPath || "";
+    const current = button.dataset.opencodeFnosOpenPath || "";
     closeMenu();
     if (current) void openPathInFnos(current, false);
   };
@@ -3913,7 +3913,7 @@ function hideRedundantOpenItem(menu) {
     const ownsOneRow = parent2 !== null && parent2 !== menu && parent2.querySelectorAll('button[role="menuitem"]').length === 1;
     const row = ownsOneRow ? parent2 : button;
     row.setAttribute(HIDDEN_ITEM_ATTR, "1");
-    row.classList.add("dsh-fnos-menu-hidden");
+    row.classList.add("opencode-fnos-menu-hidden");
   }
 }
 function resetRevealItems() {
@@ -3923,11 +3923,11 @@ function resetRevealItems() {
     revealHandlers.delete(button);
     button.disabled = true;
     button.removeAttribute(REVEAL_ITEM_ATTR);
-    if (button.dataset.dshFnosRevealAria === "1") button.setAttribute("aria-disabled", "true");
-    delete button.dataset.dshFnosRevealAria;
-    delete button.dataset.dshFnosRevealBound;
-    delete button.dataset.dshFnosRevealKind;
-    delete button.dataset.dshFnosRevealId;
+    if (button.dataset.opencodeFnosRevealAria === "1") button.setAttribute("aria-disabled", "true");
+    delete button.dataset.opencodeFnosRevealAria;
+    delete button.dataset.opencodeFnosRevealBound;
+    delete button.dataset.opencodeFnosRevealKind;
+    delete button.dataset.opencodeFnosRevealId;
   }
   for (const button of document.querySelectorAll(`[${OPEN_ITEM_ATTR}]`)) {
     const handler = revealHandlers.get(button);
@@ -3935,21 +3935,21 @@ function resetRevealItems() {
     revealHandlers.delete(button);
     button.disabled = true;
     button.removeAttribute(OPEN_ITEM_ATTR);
-    if (button.dataset.dshFnosOpenAria === "1") button.setAttribute("aria-disabled", "true");
-    delete button.dataset.dshFnosOpenAria;
-    delete button.dataset.dshFnosOpenBound;
-    delete button.dataset.dshFnosOpenPath;
+    if (button.dataset.opencodeFnosOpenAria === "1") button.setAttribute("aria-disabled", "true");
+    delete button.dataset.opencodeFnosOpenAria;
+    delete button.dataset.opencodeFnosOpenBound;
+    delete button.dataset.opencodeFnosOpenPath;
   }
   for (const row of document.querySelectorAll(`[${HIDDEN_ITEM_ATTR}]`)) {
-    row.classList.remove("dsh-fnos-menu-hidden");
+    row.classList.remove("opencode-fnos-menu-hidden");
     row.removeAttribute(HIDDEN_ITEM_ATTR);
   }
-  for (const button of document.querySelectorAll("[data-dsh-fnos-copy-bound]")) {
+  for (const button of document.querySelectorAll("[data-opencode-fnos-copy-bound]")) {
     const handler = copyHandlers.get(button);
     if (handler) button.removeEventListener("click", handler);
     copyHandlers.delete(button);
-    delete button.dataset.dshFnosCopyBound;
-    delete button.dataset.dshFnosCopyPath;
+    delete button.dataset.opencodeFnosCopyBound;
+    delete button.dataset.opencodeFnosCopyPath;
   }
 }
 function injectOpenDirItem(menu, workspaceId) {
@@ -4110,7 +4110,7 @@ async function authorizeWorkspacePath(path, popup) {
     const auth = await requestAuth({
       surface,
       state,
-      buildUrl: () => buildAuthUrl(base, state, "authorizeUserFile", { path }, config.appName || "Harness")
+      buildUrl: () => buildAuthUrl(base, state, "authorizeUserFile", { path }, config.appName || "Opencode")
     });
     if (auth && auth.status === "success") return true;
     if (isAuthCancelled(auth)) {
@@ -4253,7 +4253,7 @@ function SettingsPage() {
     }).catch(() => {
     });
     if (!/^\/app(?:\/|$)/.test(window.location.pathname)) {
-      loadConfig().then((config) => authRouteExists(config.appName || "Harness")).then((ok) => {
+      loadConfig().then((config) => authRouteExists(config.appName || "Opencode")).then((ok) => {
         if (alive) setGatewayAccess(ok);
       }).catch(() => {
       });
@@ -4287,7 +4287,7 @@ function SettingsPage() {
   };
   const hostOutdated = Boolean(hostVersion && hostVersion !== VERSION);
   const hostReady = hostState2 === "ok" && !hostOutdated;
-  const hostWarning = hostReady ? "" : hostOutdated ? t("宿主半侧版本 {host}，客户端 {client}。请重启 dsh 后再保存设置。", { host: hostVersion, client: VERSION }) : hostState2 === "missing" ? t("宿主半侧未提供设置接口，通常是插件升级后没有重启 dsh。请重启 dsh 后再保存设置。") : hostState2 === "error" ? t("无法读取宿主设置接口，请确认 dsh 运行正常。") : "";
+  const hostWarning = hostReady ? "" : hostOutdated ? t("宿主半侧版本 {host}，客户端 {client}。请重启 opencode 后再保存设置。", { host: hostVersion, client: VERSION }) : hostState2 === "missing" ? t("宿主半侧未提供设置接口，通常是插件升级后没有重启 opencode。请重启 opencode 后再保存设置。") : hostState2 === "error" ? t("无法读取宿主设置接口，请确认 opencode 运行正常。") : "";
   const disabled = loading || saving || !hostReady;
   const buttonStyle = {
     boxSizing: "border-box",
@@ -4306,7 +4306,7 @@ function SettingsPage() {
   const appVersion = isFnosApp() ? fnosAppVersion() : null;
   const appEmbedded = isFnosAppEmbedded();
   const appNativeDirectory = !appEmbedded && isFnosAppAtLeast(FNOS_APP_NATIVE_DIRECTORY_FIX);
-  const accessNote = isFnosApp() ? appEmbedded ? t("当前运行在飞牛 App 的控制台内嵌 dsh：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。") : appNativeDirectory ? t("当前运行在飞牛 App {version}：目录授权直接调用飞牛原生选择器，不再打开网页授权。", { version: appVersion || "?" }) : t("当前运行在飞牛 App：目录授权打开平台的网页授权页（原生目录选择器自 1.38.0 起才可用），文件详情/在飞牛中打开仍走宿主桥接。") : embedded ? t("当前运行在飞牛桌面/宿主内：会直接调用飞牛目录选择器，不打开网页授权。") : gatewayAccess ? t("当前通过飞牛网关访问：直接使用当前同源地址授权，不会弹出入口选择。") : t("当前不是通过飞牛网关访问：同时配置反代与内网地址后，点击「选择飞牛目录」会让你选择授权入口。");
+  const accessNote = isFnosApp() ? appEmbedded ? t("当前运行在飞牛 App 的控制台内嵌 opencode：没有可用的宿主桥接，目录授权与重新授权都打开平台的网页授权页。") : appNativeDirectory ? t("当前运行在飞牛 App {version}：目录授权直接调用飞牛原生选择器，不再打开网页授权。", { version: appVersion || "?" }) : t("当前运行在飞牛 App：目录授权打开平台的网页授权页（原生目录选择器自 1.38.0 起才可用），文件详情/在飞牛中打开仍走宿主桥接。") : embedded ? t("当前运行在飞牛桌面/宿主内：会直接调用飞牛目录选择器，不打开网页授权。") : gatewayAccess ? t("当前通过飞牛网关访问：直接使用当前同源地址授权，不会弹出入口选择。") : t("当前不是通过飞牛网关访问：同时配置反代与内网地址后，点击「选择飞牛目录」会让你选择授权入口。");
   return /* @__PURE__ */ React.createElement("div", { style: {
     display: "flex",
     flexDirection: "column",
@@ -4315,7 +4315,7 @@ function SettingsPage() {
     maxWidth: 640,
     color: "var(--dsw-alias-label-primary, inherit)",
     fontSize: 14
-  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 4 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 15, fontWeight: 600 } }, t("飞牛目录授权")), /* @__PURE__ */ React.createElement("p", { style: hintStyle }, t("配置非网关访问时使用的飞牛授权入口；设置保存在当前 dsh 数据目录。"))), /* @__PURE__ */ React.createElement(
+  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 4 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 15, fontWeight: 600 } }, t("飞牛目录授权")), /* @__PURE__ */ React.createElement("p", { style: hintStyle }, t("配置非网关访问时使用的飞牛授权入口；设置保存在当前 opencode 数据目录。"))), /* @__PURE__ */ React.createElement(
     CollapsibleSection,
     {
       title: t("连接与授权"),
@@ -4389,7 +4389,7 @@ function SettingsPage() {
     CollapsibleSection,
     {
       title: t("工作区目录权限"),
-      description: t("检查 dsh 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，dsh 会读不到这些目录。"),
+      description: t("检查 opencode 工作区目录的读写权限。飞牛 ACL 记录损坏或目录移动后，opencode 会读不到这些目录。"),
       defaultOpen: true
     },
     /* @__PURE__ */ React.createElement(WorkspaceHealthSection, { disabled })
@@ -4397,7 +4397,7 @@ function SettingsPage() {
     CollapsibleSection,
     {
       title: t("诊断"),
-      description: t("检查 dsh 版本、DOM 锚点和飞牛地址连通性。"),
+      description: t("检查 opencode 版本、DOM 锚点和飞牛地址连通性。"),
       defaultOpen: false
     },
     /* @__PURE__ */ React.createElement(
@@ -4418,7 +4418,7 @@ function DiagnosticsSection({ settings, hostVersion, hostState: hostState2, embe
   const [copyMessage, setCopyMessage] = React.useState(null);
   const [health, setHealth] = React.useState(null);
   const [tick, setTick] = React.useState(0);
-  const [appName, setAppName] = React.useState("Harness");
+  const [appName, setAppName] = React.useState("Opencode");
   const loadHealth = React.useCallback(() => {
     fetchPluginHealth().then((data) => setHealth(data)).catch(() => setHealth(null));
   }, []);
@@ -4493,12 +4493,12 @@ function DiagnosticsSection({ settings, hostVersion, hostState: hostState2, embe
   };
   const appVersion = isFnosApp() ? fnosAppVersion() : null;
   const runtime = isFnosApp() ? appVersion ? `${t("飞牛 App")} ${appVersion}` : t("飞牛 App") : embedded ? t("飞牛桌面") : gatewayAccess ? t("飞牛网关") : t("普通浏览器");
-  const hostStateText = hostState2 === "ok" ? t("正常") : hostState2 === "missing" ? t("缺失（需重启 dsh）") : hostState2 === "error" ? t("读取失败") : t("未检测");
+  const hostStateText = hostState2 === "ok" ? t("正常") : hostState2 === "missing" ? t("缺失（需重启 opencode）") : hostState2 === "error" ? t("读取失败") : t("未检测");
   const imageReadText = health && health.features ? health.features.imageRead ? t("开") : t("关") : t("未检测");
   const workspaceHealthTextValue = health && health.features ? health.features.workspaceHealth ? t("可用") : t("不可用") : t("未检测");
   const copyDiagnostics = async () => {
     const lines = [
-      `dsh-fnos-advanced ${VERSION}`,
+      `opencode-fnos-advanced ${VERSION}`,
       `${t("客户端")}: ${VERSION}`,
       `${t("宿主")}: ${hostVersion || "?"} (${hostStateText})`,
       `${t("运行环境")}: ${runtime}`,
@@ -4648,7 +4648,7 @@ function registerSettingsSlot(ctx) {
       slots.inject("plugins.bundle.config", () => slots.register({ name: "plugins.bundle.config", key: SETTINGS_SLOT_KEY }, SettingsSlot));
     };
     if (typeof scope.effect === "function") {
-      scope.effect(install2, "dsh-fnos-advanced: settings page");
+      scope.effect(install2, "opencode-fnos-advanced: settings page");
     } else {
       install2();
     }
@@ -4657,7 +4657,7 @@ function registerSettingsSlot(ctx) {
 
 // src/client/slot-actions.tsx
 var React2 = __toESM(require("react"), 1);
-var SLOT_ID = "dsh-fnos-advanced";
+var SLOT_ID = "opencode-fnos-advanced";
 var SLOT_NAMES = [
   "deliverables.file.actions",
   "deliverables.review.file.actions",
@@ -4709,7 +4709,7 @@ function FnosPathAction(props) {
     {
       ref: anchorRef,
       type: "button",
-      className: "dsh-fnos-slot-action",
+      className: "opencode-fnos-slot-action",
       ...{ [SLOT_ACTION_ATTR]: "1" },
       title: label,
       "aria-label": label,
@@ -4732,7 +4732,7 @@ function registerPathActionSlots(ctx) {
         slots.inject(name, () => slots.register({ name, id: SLOT_ID }, FnosPathAction));
       }
     };
-    if (typeof scope.effect === "function") scope.effect(install2, "dsh-fnos-advanced: file actions");
+    if (typeof scope.effect === "function") scope.effect(install2, "opencode-fnos-advanced: file actions");
     else install2();
   });
 }
@@ -4756,7 +4756,7 @@ function registerSessionCwd(ctx) {
 
 // src/client/style.ts
 var STYLE_TEXT = `
-  .dsh-fnos-advanced-button {
+  .opencode-fnos-advanced-button {
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
@@ -4775,19 +4775,19 @@ var STYLE_TEXT = `
     cursor: pointer;
     transition: background-color .15s ease, border-color .15s ease;
   }
-  .dsh-fnos-advanced-button:hover:not(:disabled) {
+  .opencode-fnos-advanced-button:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .1));
     border-color: var(--dsw-alias-border-l1, rgba(127, 127, 127, .5));
   }
-  .dsh-fnos-advanced-button:focus-visible {
+  .opencode-fnos-advanced-button:focus-visible {
     outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary, #4f7cff);
     outline-offset: 1px;
   }
-  .dsh-fnos-advanced-button:disabled {
+  .opencode-fnos-advanced-button:disabled {
     opacity: .62;
     cursor: default;
   }
-  .dsh-fnos-recent {
+  .opencode-fnos-recent {
     box-sizing: border-box;
     display: flex;
     flex: 1 0 100%;
@@ -4798,14 +4798,14 @@ var STYLE_TEXT = `
     min-width: 0;
     margin-bottom: 6px;
   }
-  .dsh-fnos-recent-label {
+  .opencode-fnos-recent-label {
     flex: none;
     color: var(--dsw-alias-label-tertiary, #888);
     font-size: 11px;
     line-height: 16px;
   }
-  .dsh-fnos-recent-chip,
-  .dsh-fnos-recent-clear {
+  .opencode-fnos-recent-chip,
+  .opencode-fnos-recent-clear {
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
@@ -4825,27 +4825,27 @@ var STYLE_TEXT = `
     text-overflow: ellipsis;
     cursor: pointer;
   }
-  .dsh-fnos-recent-chip:hover,
-  .dsh-fnos-recent-clear:hover {
+  .opencode-fnos-recent-chip:hover,
+  .opencode-fnos-recent-clear:hover {
     background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .1));
     color: var(--dsw-alias-label-primary, inherit);
   }
-  .dsh-fnos-recent-chip:focus-visible,
-  .dsh-fnos-recent-clear:focus-visible {
+  .opencode-fnos-recent-chip:focus-visible,
+  .opencode-fnos-recent-clear:focus-visible {
     outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary, #4f7cff);
     outline-offset: 1px;
   }
-  .dsh-fnos-recent-clear {
+  .opencode-fnos-recent-clear {
     max-width: none;
     width: 26px;
     padding: 0;
     color: var(--dsw-alias-label-tertiary, #888);
   }
-  .dsh-fnos-file-row > button:not(.dsh-fnos-file-action),
-  .dsh-fnos-file-row > div > button:first-child:not(.dsh-fnos-file-action) {
+  .opencode-fnos-file-row > button:not(.opencode-fnos-file-action),
+  .opencode-fnos-file-row > div > button:first-child:not(.opencode-fnos-file-action) {
     padding-right: 34px;
   }
-  .dsh-fnos-file-action {
+  .opencode-fnos-file-action {
     position: absolute;
     top: 0;
     right: 6px;
@@ -4864,27 +4864,27 @@ var STYLE_TEXT = `
     pointer-events: none;
     transition: opacity .12s ease, background-color .12s ease;
   }
-  .dsh-fnos-file-row:hover > .dsh-fnos-file-action,
-  .dsh-fnos-file-row:focus-within > .dsh-fnos-file-action,
-  .dsh-fnos-file-row > .dsh-fnos-file-action:focus-visible {
+  .opencode-fnos-file-row:hover > .opencode-fnos-file-action,
+  .opencode-fnos-file-row:focus-within > .opencode-fnos-file-action,
+  .opencode-fnos-file-row > .opencode-fnos-file-action:focus-visible {
     opacity: 1;
     pointer-events: auto;
   }
-  .dsh-fnos-file-action:hover {
+  .opencode-fnos-file-action:hover {
     background: transparent;
     color: var(--dsw-alias-label-primary, inherit);
   }
-  .dsh-fnos-file-action:focus-visible {
+  .opencode-fnos-file-action:focus-visible {
     outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary, #4f7cff);
     outline-offset: 1px;
   }
   @media (hover: none) {
-    .dsh-fnos-file-row > .dsh-fnos-file-action {
+    .opencode-fnos-file-row > .opencode-fnos-file-action {
       opacity: 1;
       pointer-events: auto;
     }
   }
-  .dsh-fnos-slot-action {
+  .opencode-fnos-slot-action {
     box-sizing: border-box;
     display: inline-flex;
     flex: none;
@@ -4899,15 +4899,15 @@ var STYLE_TEXT = `
     color: var(--dsw-alias-label-tertiary, #888);
     cursor: pointer;
   }
-  .dsh-fnos-slot-action:hover {
+  .opencode-fnos-slot-action:hover {
     background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .1));
     color: var(--dsw-alias-label-primary, inherit);
   }
-  .dsh-fnos-slot-action:focus-visible {
+  .opencode-fnos-slot-action:focus-visible {
     outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary, #4f7cff);
     outline-offset: 1px;
   }
-  .dsh-fnos-file-menu {
+  .opencode-fnos-file-menu {
     position: fixed;
     z-index: 10000;
     box-sizing: border-box;
@@ -4919,7 +4919,7 @@ var STYLE_TEXT = `
     color: var(--dsw-alias-label-primary, inherit);
     box-shadow: 0 12px 40px rgba(0, 0, 0, .18);
   }
-  .dsh-fnos-file-menu-title {
+  .opencode-fnos-file-menu-title {
     margin-bottom: 4px;
     padding: 2px 8px 6px;
     font-size: 13px;
@@ -4929,7 +4929,7 @@ var STYLE_TEXT = `
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .dsh-fnos-file-menu-item {
+  .opencode-fnos-file-menu-item {
     box-sizing: border-box;
     display: flex;
     align-items: center;
@@ -4943,15 +4943,15 @@ var STYLE_TEXT = `
     text-align: left;
     cursor: pointer;
   }
-  .dsh-fnos-file-menu-item:hover {
+  .opencode-fnos-file-menu-item:hover {
     background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .1));
   }
-  .dsh-fnos-file-menu-label {
+  .opencode-fnos-file-menu-label {
     font-size: 13px;
     font-weight: 500;
     line-height: 18px;
   }
-  .dsh-fnos-advanced-status {
+  .opencode-fnos-advanced-status {
     position: absolute;
     left: 24px;
     right: 24px;
@@ -4968,10 +4968,10 @@ var STYLE_TEXT = `
     overflow-wrap: anywhere;
     pointer-events: none;
   }
-  .dsh-fnos-advanced-status[data-error="1"] {
+  .opencode-fnos-advanced-status[data-error="1"] {
     color: var(--dsw-alias-state-error-primary, #d93025);
   }
-  .dsh-fnos-advanced-chooser {
+  .opencode-fnos-advanced-chooser {
     position: absolute;
     left: 24px;
     right: 24px;
@@ -4988,13 +4988,13 @@ var STYLE_TEXT = `
     color: var(--dsw-alias-label-primary, inherit);
     box-shadow: 0 12px 40px rgba(0, 0, 0, .18);
   }
-  .dsh-fnos-advanced-chooser-title {
+  .opencode-fnos-advanced-chooser-title {
     font-size: 13px;
     font-weight: 600;
     line-height: 18px;
   }
-  .dsh-fnos-advanced-chooser-option,
-  .dsh-fnos-advanced-chooser-cancel {
+  .opencode-fnos-advanced-chooser-option,
+  .opencode-fnos-advanced-chooser-cancel {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -5010,33 +5010,33 @@ var STYLE_TEXT = `
     text-align: left;
     cursor: pointer;
   }
-  .dsh-fnos-advanced-chooser-option:hover,
-  .dsh-fnos-advanced-chooser-cancel:hover {
+  .opencode-fnos-advanced-chooser-option:hover,
+  .opencode-fnos-advanced-chooser-cancel:hover {
     background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .1));
   }
-  .dsh-fnos-advanced-chooser-label {
+  .opencode-fnos-advanced-chooser-label {
     font-size: 13px;
     font-weight: 500;
     line-height: 18px;
   }
-  .dsh-fnos-advanced-chooser-detail {
+  .opencode-fnos-advanced-chooser-detail {
     max-width: 100%;
     overflow-wrap: anywhere;
     color: var(--dsw-alias-label-tertiary, #888);
     font-size: 11px;
     line-height: 16px;
   }
-  .dsh-fnos-advanced-chooser-cancel {
+  .opencode-fnos-advanced-chooser-cancel {
     align-items: center;
     color: var(--dsw-alias-label-secondary, #666);
     font-size: 12px;
   }
-  /* The plugin's own "在飞牛中打开" row, once dsh's native row does the same job.
-     Hidden by class (not removed) so dsh's React tree keeps its node. */
-  .dsh-fnos-menu-hidden {
+  /* The plugin's own "在飞牛中打开" row, once opencode's native row does the same job.
+     Hidden by class (not removed) so opencode's React tree keeps its node. */
+  .opencode-fnos-menu-hidden {
     display: none !important;
   }
-  .dsh-fnos-advanced-toast {
+  .opencode-fnos-advanced-toast {
     position: fixed;
     left: 50%;
     bottom: 32px;
@@ -5081,7 +5081,7 @@ function pickAuthorizedDirs(workspaces, max = MAX_AUTHORIZED_DIRS) {
 }
 
 // src/client/recent-dirs.ts
-var STORAGE_KEY2 = "dsh-fnos-advanced:recent-dirs";
+var STORAGE_KEY2 = "opencode-fnos-advanced:recent-dirs";
 var MAX_RECENT_DIRS = 8;
 function normalizePath(value) {
   const text = String(value ?? "");
@@ -5134,12 +5134,12 @@ function clearRecentPaths() {
 
 // src/client/workspace-picker.ts
 var statusTimers = /* @__PURE__ */ new WeakMap();
-var SHORTCUT_ROW_CLASS = "dsh-fnos-recent";
+var SHORTCUT_ROW_CLASS = "opencode-fnos-recent";
 var workspaceRefreshTried = /* @__PURE__ */ new WeakSet();
 function scanWorkspacePickers() {
   for (const dialog of document.querySelectorAll('[role="dialog"]')) {
     if (!isWorkspacePicker(dialog)) {
-      dialog.querySelectorAll(`[${BUTTON_ATTR}], .${STATUS_CLASS}, .dsh-fnos-recent`).forEach((node) => node.remove());
+      dialog.querySelectorAll(`[${BUTTON_ATTR}], .${STATUS_CLASS}, .opencode-fnos-recent`).forEach((node) => node.remove());
       continue;
     }
     const footer = findFooter(dialog);
@@ -5165,7 +5165,7 @@ function injectButton(dialog, footer) {
   primary.type = "button";
   primary.setAttribute(BUTTON_ATTR, "1");
   primary.dataset.pick = "directory";
-  primary.className = "dsh-fnos-advanced-button";
+  primary.className = "opencode-fnos-advanced-button";
   primary.textContent = t("选择飞牛目录");
   primary.title = t("通过飞牛授权选择一个目录（会授予当前飞牛应用访问权限）");
   footer.insertBefore(primary, footer.firstChild);
@@ -5197,7 +5197,7 @@ function renderShortcutRows(dialog, footer) {
   repositionStatus(dialog);
 }
 function renderShortcutRow(dialog, footer, options) {
-  const selector = `.${SHORTCUT_ROW_CLASS}[data-dsh-fnos-row="${options.kind}"]`;
+  const selector = `.${SHORTCUT_ROW_CLASS}[data-opencode-fnos-row="${options.kind}"]`;
   let container = dialog.querySelector(selector);
   if (!options.paths.length) {
     container?.remove();
@@ -5206,7 +5206,7 @@ function renderShortcutRow(dialog, footer, options) {
   if (!container) {
     container = document.createElement("div");
     container.className = SHORTCUT_ROW_CLASS;
-    container.dataset.dshFnosRow = options.kind;
+    container.dataset.opencodeFnosRow = options.kind;
   }
   placeShortcutRow(footer, container, options.kind);
   const signature = `${currentLanguage()}
@@ -5215,7 +5215,7 @@ ${options.paths.join("\n")}`;
   container.dataset.signature = signature;
   container.replaceChildren();
   const label = document.createElement("span");
-  label.className = "dsh-fnos-recent-label";
+  label.className = "opencode-fnos-recent-label";
   label.textContent = options.label;
   if (options.hint) label.title = options.hint;
   container.append(label);
@@ -5223,7 +5223,7 @@ ${options.paths.join("\n")}`;
   if (options.clearable) container.append(createClearChip(dialog, footer));
 }
 function placeShortcutRow(footer, container, kind) {
-  const anchor = kind === "recent" ? footer.querySelector(`.${SHORTCUT_ROW_CLASS}[data-dsh-fnos-row="authorized"]`) : null;
+  const anchor = kind === "recent" ? footer.querySelector(`.${SHORTCUT_ROW_CLASS}[data-opencode-fnos-row="authorized"]`) : null;
   if (!anchor) {
     if (footer.firstElementChild !== container) footer.insertBefore(container, footer.firstChild);
     return;
@@ -5233,7 +5233,7 @@ function placeShortcutRow(footer, container, kind) {
 function createPathChip(dialog, path, kind) {
   const chip = document.createElement("button");
   chip.type = "button";
-  chip.className = "dsh-fnos-recent-chip";
+  chip.className = "opencode-fnos-recent-chip";
   chip.textContent = fileNameForPath(path);
   chip.title = path;
   chip.setAttribute(
@@ -5254,7 +5254,7 @@ function createPathChip(dialog, path, kind) {
 function createClearChip(dialog, footer) {
   const clear = document.createElement("button");
   clear.type = "button";
-  clear.className = "dsh-fnos-recent-clear";
+  clear.className = "opencode-fnos-recent-clear";
   clear.textContent = "×";
   clear.title = t("清除最近记录");
   clear.setAttribute("aria-label", t("清除最近记录"));
@@ -5423,7 +5423,7 @@ function apply(ctx) {
   setHostLanguageResolver(() => getSdk().getPlatformConfig());
   if (getLanguagePreference() === "system") void resolveHostLanguage();
   const dispose = install();
-  ctx?.effect?.(() => dispose, "dsh-fnos-advanced: workspace directory picker");
+  ctx?.effect?.(() => dispose, "opencode-fnos-advanced: workspace directory picker");
   registerSettingsSlot(ctx);
   registerPathActionSlots(ctx);
   registerSessionCwd(ctx);
@@ -5483,15 +5483,15 @@ function install() {
     resetRevealItems();
     disposeNativeContextMenus();
     for (const node of document.querySelectorAll(
-      `[${BUTTON_ATTR}], [${PICK_ITEM_ATTR}], .${STATUS_CLASS}, .dsh-fnos-recent, [data-dsh-fnos-open-dir], [data-dsh-fnos-check-dir], [data-dsh-fnos-reauth-dir]`
+      `[${BUTTON_ATTR}], [${PICK_ITEM_ATTR}], .${STATUS_CLASS}, .opencode-fnos-recent, [data-opencode-fnos-open-dir], [data-opencode-fnos-check-dir], [data-opencode-fnos-reauth-dir]`
     )) {
       node.remove();
     }
-    for (const row of document.querySelectorAll(".dsh-fnos-file-row")) {
-      row.classList.remove("dsh-fnos-file-row");
-      if (row.dataset.dshFnosPosition === "1") {
+    for (const row of document.querySelectorAll(".opencode-fnos-file-row")) {
+      row.classList.remove("opencode-fnos-file-row");
+      if (row.dataset.opencodeFnosPosition === "1") {
         row.style.position = "";
-        delete row.dataset.dshFnosPosition;
+        delete row.dataset.opencodeFnosPosition;
       }
     }
     for (const node of document.querySelectorAll(`[${FILE_ACTION_ATTR}]`)) node.remove();
@@ -5529,7 +5529,7 @@ function registerWorkspacePaths(ctx) {
     update();
     if (typeof list.subscribe === "function" && typeof scope.effect === "function") {
       try {
-        scope.effect(() => list.subscribe?.(update), "dsh-fnos-advanced: workspace paths");
+        scope.effect(() => list.subscribe?.(update), "opencode-fnos-advanced: workspace paths");
       } catch {
       }
     }
@@ -5542,7 +5542,7 @@ if (typeof window !== "undefined") {
   }
 }
 if (typeof window !== "undefined") {
-  window.__dshFnosAdvanced = {
+  window.__opencodeFnosAdvanced = {
     version: VERSION,
     install,
     handlePick,

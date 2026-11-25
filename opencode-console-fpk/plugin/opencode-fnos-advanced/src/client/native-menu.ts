@@ -1,7 +1,7 @@
 /**
- * dsh 0.2.2's shared context menu, which the file-tree "⋯" entry now reuses.
+ * opencode 0.2.2's shared context menu, which the file-tree "⋯" entry now reuses.
  *
- * dsh 0.2.2 exposes a `contextMenus` client service: plugins contribute actions
+ * opencode 0.2.2 exposes a `contextMenus` client service: plugins contribute actions
  * for `file` / `directory` targets, and any surface can open the one shared
  * popup for a captured target. The file tree already renders the same target
  * anchors (`data-files-entry` / `data-files-path`) and, since 0.2.2, a native
@@ -9,7 +9,7 @@
  * "⋯" button keeps both entry points identical by construction instead of
  * maintaining a second menu with drifting labels.
  *
- * Older dsh releases have no such service. Everything here degrades to `null` /
+ * Older opencode releases have no such service. Everything here degrades to `null` /
  * `false`, and the caller keeps using the plugin's own menu.
  */
 import { quotePathToComposer } from './composer.ts';
@@ -50,14 +50,14 @@ export function connectNativeContextMenus(ctx: ClientContext): void {
       const register = (target: 'file' | 'directory'): void => {
         try {
           disposers.push(menus.register({
-            id: `dsh-fnos-advanced.${target}`,
+            id: `opencode-fnos-advanced.${target}`,
             target,
             order: 300,
             resolve: (input, signal) => {
               signal.throwIfAborted();
               const path = typeof input?.path === 'string' ? input.path : '';
               if (!path) return [];
-              // dsh publishes absolute paths from the file tree, but other
+              // opencode publishes absolute paths from the file tree, but other
               // surfaces (chat references, review rows) use workspace-relative
               // ones; "open in fnOS" and the details sheet need absolute paths.
               const sessionId = typeof input?.sessionId === 'string' ? input.sessionId : '';
@@ -91,7 +91,7 @@ export function connectNativeContextMenus(ctx: ClientContext): void {
     };
 
     if (typeof scope.effect === 'function') {
-      scope.effect(install, 'dsh-fnos-advanced: native context menu');
+      scope.effect(install, 'opencode-fnos-advanced: native context menu');
     } else {
       contributionsDispose = install();
     }
@@ -116,9 +116,9 @@ export function disposeNativeContextMenus(): void {
 }
 
 /**
- * Open dsh's shared menu for a file-tree / slot "⋯" entry.
+ * Open opencode's shared menu for a file-tree / slot "⋯" entry.
  *
- * @returns false when this dsh has no menu service (or opening threw), so the
+ * @returns false when this opencode has no menu service (or opening threw), so the
  * caller can render the plugin's own menu instead.
  */
 export function openNativePathMenu(anchor: HTMLElement, target: PathMenuTarget): boolean {
@@ -144,7 +144,7 @@ export function openNativePathMenu(anchor: HTMLElement, target: PathMenuTarget):
 /**
  * Path of the currently open native context menu (file/directory targets only).
  *
- * The menu adapter uses this to re-wire dsh's disabled "Show in folder" row and
+ * The menu adapter uses this to re-wire opencode's disabled "Show in folder" row and
  * to route "Copy path" through the plugin's HTTP clipboard fallback. Null when
  * no native menu is open or the service predates the `active` snapshot.
  */
@@ -168,7 +168,7 @@ function actionsFor(kind: 'file' | 'directory', path: string): NativeMenuActionL
   if (!path) return [];
   const host = isFnosHost();
   // The reveal adapter only runs in a fnOS host; elsewhere the native row stays
-  // as dsh rendered it and a directory keeps its own "open" action.
+  // as opencode rendered it and a directory keeps its own "open" action.
   const revealAdapted = host && canAdaptNativeReveal();
   return nativeFileActions(kind, host, revealAdapted).map((action) => actionFor(action, kind, path));
 }

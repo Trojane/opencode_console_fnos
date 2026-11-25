@@ -4,8 +4,8 @@
 // 是**语义**而不是排版，值得有回归测试——组件里内联的 computed 测不到。
 //
 // 分类口径与卡片上的状态标记一致：
-//   - 已停用 = 声明了 dsh.bundle 但不在 dsh.profile.bundles 里（PluginInfo.disabled）；
-//   - 已启用 = 其余全部。普通依赖（没有 dsh.bundle）后端根本不给 disabled 字段，它没有
+//   - 已停用 = 声明了 opencode.bundle 但不在 opencode.profile.bundles 里（PluginInfo.disabled）；
+//   - 已启用 = 其余全部。普通依赖（没有 opencode.bundle）后端根本不给 disabled 字段，它没有
 //     「停用」这个状态；把它排除在「已启用」之外，会让筛选看起来像弄丢了插件。
 //   - 可更新 = 卡片当前挂着「有新版本」标记（手动检查优先于后台定时检测的缓存）——
 //     判定本身不在这个文件里，由调用方传 UpdatableCheck。

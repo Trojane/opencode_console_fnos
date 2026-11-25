@@ -6,7 +6,7 @@
  * 0.2.0-rc.2 and 0.2.1-rc.2. 0.2.2-alpha.3 wrapped the row's main button in a
  * `div` (`<li><div><button>…</button><div class="accessory"/></div></li>`), so
  * the button lookup accepts both shapes. The control sits outside the row
- * <button> so a click never opens/toggles the file itself. Since dsh 0.2.2 the
+ * <button> so a click never opens/toggles the file itself. Since opencode 0.2.2 the
  * click opens the same native context menu as right-clicking the row (see
  * `native-menu.ts`); older releases and rows without a session id fall back to
  * the plugin menu in `path-menu.ts`.
@@ -25,10 +25,10 @@ export function scanFileTree(): void {
 
     if (entry !== 'file' && entry !== 'directory') {
       if (action) action.remove();
-      row.classList.remove('dsh-fnos-file-row');
-      if (row.dataset.dshFnosPosition === '1') {
+      row.classList.remove('opencode-fnos-file-row');
+      if (row.dataset.opencodeFnosPosition === '1') {
         row.style.position = '';
-        delete row.dataset.dshFnosPosition;
+        delete row.dataset.opencodeFnosPosition;
       }
       continue;
     }
@@ -48,7 +48,7 @@ export function scanFileTree(): void {
 }
 
 /**
- * The row's main action button across dsh versions.
+ * The row's main action button across opencode versions.
  *
  * 0.2.0–0.2.1 rendered it as a direct child of the row `<li>`; 0.2.2-alpha.3
  * renders `<li><div class=row><button class=action>…</button><div class=accessory/></div></li>`.
@@ -63,16 +63,16 @@ function injectFileAction(row: HTMLElement): void {
   const rowButton = findRowButton(row);
   if (!rowButton) return;
 
-  row.classList.add('dsh-fnos-file-row');
+  row.classList.add('opencode-fnos-file-row');
   if (getComputedStyle(row).position === 'static') {
     row.style.position = 'relative';
-    row.dataset.dshFnosPosition = '1';
+    row.dataset.opencodeFnosPosition = '1';
   }
 
   const action = document.createElement('button');
   action.type = 'button';
   action.setAttribute(FILE_ACTION_ATTR, '1');
-  action.className = 'dsh-fnos-file-action';
+  action.className = 'opencode-fnos-file-action';
   action.innerHTML = FILE_ACTION_SVG;
   action.title = t('飞牛操作');
   action.setAttribute('aria-label', t('飞牛操作'));

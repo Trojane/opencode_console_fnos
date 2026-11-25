@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { isAlphaVersion, visibleVersions } from '@/utils/versionFilter'
-import type { DshVersionEntry } from '@/serverapi'
+import type { OpencodeVersionEntry } from '@/serverapi'
 
-const v = (version: string, extra: Partial<DshVersionEntry> = {}): DshVersionEntry => ({ version, ...extra })
+const v = (version: string, extra: Partial<OpencodeVersionEntry> = {}): OpencodeVersionEntry => ({ version, ...extra })
 
 describe('visibleVersions', () => {
   it('关闭时原样返回', () => {

@@ -82,14 +82,36 @@ func removePidFile(path string) {
 	}
 }
 
+// adoptLegacyEnv 把 2.0 之前启动脚本导出的 HARNESS_* 变量搬到新的 OPENCODE_* 名字上。
+//
+// 为什么需要：升级时若启动脚本还是旧版本（cmd/main 没随包替换，或只换了二进制），
+// 新程序读不到 ADMIN_SOCK / ADMIN_BASEURL，就会退回默认值 —— 网关侧表现为
+// 「Bad Gateway」（socket 名字对不上），而端口反代（8099）本身完全正常。
+// 这里做一次性兼容，新旧两套启动脚本都能跑起来。
+func adoptLegacyEnv() {
+	for _, name := range []string{
+		"DATA_DIR", "ADMIN_SOCK", "ADMIN_BASEURL", "AUTOSTART", "MASTER_KEY",
+		"LOG_FILE", "CONFIG_FILE", "PID_FILE", "SERVICE_PID_FILE",
+		"QUICK_CMDS_FILE", "SESSION_DIR", "SESSION_KEY_FILE",
+	} {
+		if os.Getenv("OPENCODE_"+name) != "" {
+			continue
+		}
+		if v := os.Getenv("HARNESS_" + name); v != "" {
+			_ = os.Setenv("OPENCODE_"+name, v)
+		}
+	}
+}
+
 func main() {
+	adoptLegacyEnv()
 	renv := loadRuntimeEnv()
 
 	cleanupLog := setupLogFile(renv.LogFile)
 	defer cleanupLog()
 
-	// 数据目录下的 harness.pid 记录的是 harness 控制台自身 PID（用于平台识别
-	// 控制台进程），opencode 服务 PID 单独由 opencode.pid 记录（见 DshManager，随 opencode
+	// 数据目录下的 opencode.pid 记录的是 opencode 控制台自身 PID（用于平台识别
+	// 控制台进程），opencode 服务 PID 单独由 opencode.pid 记录（见 OpencodeManager，随 opencode
 	// 启动/自重启/停止实时刷新），二者不要混用。
 	pidFile := renv.PidFile
 	if pidFile != "" {
@@ -100,7 +122,7 @@ func main() {
 	}
 	// 退出时顺带清理 opencode 服务 PID 文件（正常退出前 opencode.Stop() 已移除，
 	// 这里兜底处理异常退出路径）。
-	defer removePidFile(renv.DshPidFile)
+	defer removePidFile(renv.OpencodePidFile)
 
 	if _, err := net.Dial("unix", renv.AdminSock); err == nil {
 		logError("admin socket %s already in use, another instance is running - exiting", renv.AdminSock)
@@ -110,7 +132,7 @@ func main() {
 
 	// 共享 agent 配置根（$HOME/.agents）：opencode 从这里读技能与全局指令等共享配置，
 	// 但启动时不会自己创建它，所以在控制台启动时检测并创建；同一个路径以
-	// DSH_AGENTS_HOME 下发给 opencode 进程（见 DshManager.buildEnv）。创建成功不输出日志。
+	// DSH_AGENTS_HOME 下发给 opencode 进程（见 OpencodeManager.buildEnv）。创建成功不输出日志。
 	//
 	// 放在「另一个实例已在运行」检查之后：那种情况下本进程马上就要退出，
 	// 不该先去动用户主目录里的东西。
@@ -122,7 +144,7 @@ func main() {
 	// 校准终端里的 opencode 稳定入口（${数据目录}/server/.bin/opencode → 当前选中版本）。
 	// 启动时对账一次，覆盖「版本目录被外部删掉 / 配置里选中的版本已不存在」；
 	// 之后每次切换版本由 ServerManager.Switch 更新同一个链接。
-	if err := syncDshShim(&renv); err != nil {
+	if err := syncOpencodeShim(&renv); err != nil {
 		logWarn("[opencode] failed to sync terminal opencode shim: %v", err)
 	}
 
@@ -143,7 +165,7 @@ func main() {
 		logWarn("[auth] login auth disabled by config (authEnabled=false)")
 	}
 
-	opencode := NewDshManager(&renv)
+	opencode := NewOpencodeManager(&renv)
 	upd := newUpdateManager(&renv, opencode)
 	upd.startAutoCheck()
 	upd.startDailyCleanup()
@@ -160,11 +182,11 @@ func main() {
 		logError("[secrets] master key unavailable: %v - saving quick commands, custom opencode environment variables, and the account vault will fail", cryptErr)
 	}
 	// 自定义环境变量（opencode-env.json）与快捷指令/账号库共用同一把主密钥；crypt 可能为 nil，
-	// buildEnv 会跳过注入并记 WARN（见 dsh_env.go / opencode.go）。
+	// buildEnv 会跳过注入并记 WARN（见 opencode_env.go / opencode.go）。
 	opencode.crypt = crypt
-	// 清掉上次「写一半」留下的 opencode-env.json.*.tmp（进程被杀/掉电才会有，见 sweepDshEnvTemps）。
+	// 清掉上次「写一半」留下的 opencode-env.json.*.tmp（进程被杀/掉电才会有，见 sweepOpencodeEnvTemps）。
 	// 放在任何保存之前：运行期不能扫，否则可能删掉并发保存正在写的临时文件。
-	sweepDshEnvTemps(dshEnvPath(&renv))
+	sweepOpencodeEnvTemps(opencodeEnvPath(&renv))
 	// 一次性迁移：把旧版本留在磁盘上的**明文**命令内容加密（见 migrateQuickCmdsAtStartup）。
 	// 放在这里而不是等用户打开弹窗：前端只在弹窗打开时才加载列表，用户几个月不点它，
 	// 明文就会一直躺在磁盘上。失败只记日志、不拦住启动。
@@ -205,12 +227,12 @@ func main() {
 	}
 
 	// 所有核心服务已启动，现在处理 opencode 和 node-pty 安装
-	if os.Getenv("HARNESS_AUTOSTART") != "0" {
+	if os.Getenv("OPENCODE_AUTOSTART") != "0" {
 		boot.set(phaseStarting, "")
 		// 先判断「有没有装 opencode 版本」：没装时不是故障，而是还没装（控制台概览页要
 		// 用户去版本列表里下载 + 切换），因此用专门的 not-installed 阶段 —— 反代
 		// 的等待页会显示「尚未安装 opencode 服务」并给出下一步，而不是一条启动失败报错。
-		if opencode.selectedDshVersion() == "" {
+		if opencode.selectedOpencodeVersion() == "" {
 			// 等待页是双语页（中英并排），因此 detail 也给中英各一行（该页的 CSS 是
 			// white-space:pre-line）。这一页是后端渲染的独立页面，用不了前端的 i18n。
 			boot.set(phaseNotInstalled,
@@ -224,7 +246,7 @@ func main() {
 			// 重启服务，表现为「升级后页面好几分钟打不开」。
 			if opencode.AdoptExisting() {
 				boot.set(phaseAuth, "")
-				captureDshSession(opencode)
+				captureOpencodeSession(opencode)
 				boot.set(phaseReady, "")
 			} else {
 				boot.set(phaseFailed, err.Error())
@@ -235,9 +257,9 @@ func main() {
 			// "opencode web: http://127.0.0.1:<port>/?token=XXX"），并从 Set-Cookie
 			// 换取 opencode 会话 cookie，供反代转发时携带。
 			boot.set(phaseAuth, "")
-			captureDshSession(opencode)
+			captureOpencodeSession(opencode)
 			// 执行 node-pty 固定版本与清理（会等待目录生成）。传入空 home 由函数内部
-			// 回退到启动时解析出的主目录（主目录不可切换，见 DshManager.effectiveHome）。若返回需要重启，
+			// 回退到启动时解析出的主目录（主目录不可切换，见 OpencodeManager.effectiveHome）。若返回需要重启，
 			// 则在 pnpm install 完成后重启 opencode 使 node-pty 1.2.0-beta.15 生效。
 			boot.set(phaseDeps, "")
 			restartNeeded, err := ensureNodePty(&renv, "")
@@ -254,7 +276,7 @@ func main() {
 				} else {
 					// 重启后 opencode 会生成新的访问 token，需重新捕获会话。
 					boot.set(phaseAuth, "")
-					captureDshSession(opencode)
+					captureOpencodeSession(opencode)
 				}
 			}
 			// 启动流水线收尾：之后能否放行只取决于 opencode 端口与凭据（opencode 运行期的
@@ -263,14 +285,14 @@ func main() {
 		}
 	} else {
 		boot.set(phaseDisabled, "")
-		logInfo("HARNESS_AUTOSTART=0, opencode not auto-started, skipping node-pty installation")
+		logInfo("OPENCODE_AUTOSTART=0, opencode not auto-started, skipping node-pty installation")
 	}
 
 	// 启动流水线收尾（或明确不自动启动）之后，重查一次插件市场版本：市场版本只能靠
 	// `opencode plugin --profile web list` 查，而启动初期那次探测（见 newUpdateManager）很可能
 	// 撞上「opencode 还没起来」而以「查不了」收场（界面显示「—」）。这里才是能查的时刻
 	// （opencode 已启动 + 依赖已装好）；异步执行，不拖慢启动。
-	upd.RefreshMarketAfterDshStart()
+	upd.RefreshMarketAfterOpencodeStart()
 
 	// 等待退出信号
 	sig := make(chan os.Signal, 1)
@@ -294,12 +316,12 @@ func main() {
 	logInfo("backend stopped")
 }
 
-// dshTokenWait 是等待 opencode 启动日志里那一行带 token 的访问地址的上限。opencode 要等
+// opencodeTokenWait 是等待 opencode 启动日志里那一行带 token 的访问地址的上限。opencode 要等
 // 插件加载完成（loader.await 之后）才打印它，慢设备上会比端口监听晚很多，所以这个
 // 值不能太短；超过它也不算彻底放弃 —— 后台补偿会继续等（见 StartAuthRepair）。
-const dshTokenWait = 20 * time.Second
+const opencodeTokenWait = 20 * time.Second
 
-// captureDshSession 等待并捕获 opencode 的一次性访问 token，并用 token 换取 opencode
+// captureOpencodeSession 等待并捕获 opencode 的一次性访问 token，并用 token 换取 opencode
 // 会话 cookie，供反向代理转发时携带。每次 opencode 启动都会生成新的 token，因此
 // opencode 重启后需重新调用本函数。
 //
@@ -309,7 +331,7 @@ const dshTokenWait = 20 * time.Second
 //  2. 拿到 token 且换取成功 → 落定；
 //  3. 没拿到 token（或换取失败）→ 先用上一次留下的 cookie 探测一次：opencode 的
 //     opencode-auth-* 由持久签名密钥签发，跨重启仍然有效（Stop 也不清，见
-//     forgetDshProcessLocked），插件市场自重启、node-pty 重启都属于这一类；
+//     forgetOpencodeProcessLocked），插件市场自重启、node-pty 重启都属于这一类；
 //  4. 没有可用凭据（明确 401、从未存过 cookie、或探测无结论）→ 标记本代
 //     「拿不到凭据」（等待页显示可操作提示）并启动后台补偿（继续等 token，最长
 //     5 分钟）；
@@ -317,13 +339,13 @@ const dshTokenWait = 20 * time.Second
 //
 // 旧实现无论拿没拿到 token 都在 defer 里落定，慢启动时会把用户放行到一个没有
 // cookie 的 opencode，只见 401，而且不会自愈。
-func captureDshSession(opencode *DshManager) {
-	captureDshSessionWithin(opencode, dshTokenWait)
+func captureOpencodeSession(opencode *OpencodeManager) {
+	captureOpencodeSessionWithin(opencode, opencodeTokenWait)
 }
 
-// captureDshSessionWithin 是 captureDshSession 的实现体，等待时长可注入（测试用
-// 短窗口；生产固定 dshTokenWait）。
-func captureDshSessionWithin(opencode *DshManager, wait time.Duration) {
+// captureOpencodeSessionWithin 是 captureOpencodeSession 的实现体，等待时长可注入（测试用
+// 短窗口；生产固定 opencodeTokenWait）。
+func captureOpencodeSessionWithin(opencode *OpencodeManager, wait time.Duration) {
 	gen := opencode.SessionGen()
 	tok := opencode.WaitToken(wait)
 	// 反代的 EnsureAuthProbe 可能在等待期间用保留的旧 cookie 探测成功并落了定
@@ -350,7 +372,7 @@ func captureDshSessionWithin(opencode *DshManager, wait time.Duration) {
 	if opencode.AuthCookie() == "" {
 		logWarn("[opencode] no stored opencode session cookie; waiting for the access token")
 	} else {
-		switch opencode.ProbeAuth(dshAuthProbeTimeout) {
+		switch opencode.ProbeAuth(opencodeAuthProbeTimeout) {
 		case authProbeValid:
 			logInfo("[opencode] existing opencode session cookie is still valid")
 			opencode.markSessionSettledGen(gen)
@@ -367,7 +389,7 @@ func captureDshSessionWithin(opencode *DshManager, wait time.Duration) {
 		return
 	}
 	// 端口通了但凭据拿不到：停在等待页（phaseAuthFailed），后台继续等 token。
-	// 慢设备上 token 可能晚于 dshTokenWait 才打印，补偿不是可选项。
+	// 慢设备上 token 可能晚于 opencodeTokenWait 才打印，补偿不是可选项。
 	opencode.markAuthFailedGen(gen)
 	opencode.StartAuthRepair(gen)
 }
@@ -396,7 +418,7 @@ var (
 // 错误而不是只在 goroutine 里记日志 —— 设置页切换端口时需要先确认新端口可用，
 // 失败就必须保持旧监听不动（见 admin.go 的 applyProxyPortChange）。
 // 切换成功后旧监听随即关闭，端口改动无需重启控制台（进程退出时由操作系统回收）。
-func startProxy(port int, auth *Auth, opencode *DshManager, boot *bootState, account *AdminMux) error {
+func startProxy(port int, auth *Auth, opencode *OpencodeManager, boot *bootState, account *AdminMux) error {
 	addr := ":" + strconv.Itoa(port)
 	ln, err := netListen("tcp", addr)
 	if err != nil {

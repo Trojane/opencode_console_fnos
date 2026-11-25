@@ -1,14 +1,14 @@
 /**
  * Workspace lookup and metadata-only access checks.
  *
- * dsh's live `workspaceRegistry` service is authoritative; the on-disk storage
- * (`<dsh home>/storages/workspace.json`) is the fallback for a route call that
+ * opencode's live `workspaceRegistry` service is authoritative; the on-disk storage
+ * (`<opencode home>/storages/workspace.json`) is the fallback for a route call that
  * arrives before the service is injected (and for older builds). Everything here
  * reads metadata only — no workspace file content is opened.
  */
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { dshHome, errorCode } from './paths.ts';
+import { opencodeHome, errorCode } from './paths.ts';
 import type { WorkspaceRegistryLike } from './types.ts';
 
 export interface WorkspaceRecord {
@@ -58,7 +58,7 @@ function registryRecords(): WorkspaceRecord[] {
 /** One workspace from the disk registry. */
 function workspaceFromDisk(id: string): WorkspaceRecord | null {
   try {
-    const file = join(dshHome(), 'storages', 'workspace.json');
+    const file = join(opencodeHome(), 'storages', 'workspace.json');
     const data = JSON.parse(readFileSync(file, 'utf8')) as {
       tables?: { workspaces?: Record<string, { path?: unknown; title?: unknown }> };
     };
@@ -82,7 +82,7 @@ export function listWorkspaces(): WorkspaceRecord[] {
   for (const record of registryRecords()) found.set(record.id, record);
 
   try {
-    const file = join(dshHome(), 'storages', 'workspace.json');
+    const file = join(opencodeHome(), 'storages', 'workspace.json');
     const data = JSON.parse(readFileSync(file, 'utf8')) as {
       tables?: { workspaces?: Record<string, { path?: unknown; title?: unknown }> };
     };

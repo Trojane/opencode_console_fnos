@@ -30,7 +30,7 @@ import (
 // 返回的 bool 表示是否需要重启 opencode（仅在执行了 pnpm install 时为真），由调用方
 // 在 pnpm install 完成后按该标记重启 opencode。
 func ensureNodePty(renv *RuntimeEnv, home string) (restartNeeded bool, err error) {
-	// 主目录不可切换（见 DshManager.effectiveHome）：调用方没给就回退到启动时解析出的
+	// 主目录不可切换（见 OpencodeManager.effectiveHome）：调用方没给就回退到启动时解析出的
 	// 主目录，再不行才用平台约定路径。
 	if home == "" && renv != nil {
 		home = renv.Home
@@ -39,7 +39,7 @@ func ensureNodePty(renv *RuntimeEnv, home string) (restartNeeded bool, err error
 		home = "/var/apps/OpenCode/shares/OpenCode"
 	}
 
-	// 等待 pnpm 可用（冷启动时 harness 可能刚安装完 pnpm）。
+	// 等待 pnpm 可用（冷启动时 opencode 可能刚安装完 pnpm）。
 	pnpmPath := pnpmBinPath()
 	timeout := time.After(5 * time.Minute)
 	ticker := time.NewTicker(10 * time.Second)

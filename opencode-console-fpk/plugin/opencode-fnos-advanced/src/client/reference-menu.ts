@@ -1,13 +1,13 @@
 /**
- * Add "从飞牛选择" to dsh's "@" completion menu (files / folders / sessions).
+ * Add "从飞牛选择" to opencode's "@" completion menu (files / folders / sessions).
  *
  * The menu is the same input-trigger popup as the "+" command menu, so it is
  * recognized structurally: one candidate source is named `reference`, so its
- * rows carry `id="dsh-slash-option-reference-<n>"` (the "+" menu uses
+ * rows carry `id="opencode-slash-option-reference-<n>"` (the "+" menu uses
  * `command`). The injected row is a clone of the first candidate row, which
- * keeps dsh's own styling without importing any of its UI packages. It sits at
+ * keeps opencode's own styling without importing any of its UI packages. It sits at
  * the top of the list because file, folder and session candidates share one
- * source and cannot be told apart reliably; it is not part of dsh's React
+ * source and cannot be told apart reliably; it is not part of opencode's React
  * candidate list, so arrow-key navigation does not include it (mouse/touch
  * does); the "+" menu entry remains the keyboard-reachable path.
  */
@@ -17,7 +17,7 @@ import { t } from './i18n.ts';
 import { handlePickFiles } from './composer-menu.ts';
 
 /** Source prefix of one "@" candidate row. */
-const REFERENCE_OPTION_ID_RE = /^dsh-slash-option-reference-/;
+const REFERENCE_OPTION_ID_RE = /^opencode-slash-option-reference-/;
 
 /** Add the row to every open "@" menu that lists candidates. */
 export function scanReferenceMenu(): void {

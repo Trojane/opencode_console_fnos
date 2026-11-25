@@ -87,7 +87,7 @@ function close() {
           <!-- 标题 + 本仓库的 GitHub 裸图标（紧靠标题；右侧留出 X 的位置） -->
           <div class="flex items-center gap-2 pr-11 mb-5">
             <h3 class="g-dialog-title !pr-0">{{ t('about_title') }}</h3>
-            <GithubIconLink :href="repoURL(repoSlugs.harness)" :label="t('about_github')" />
+            <GithubIconLink :href="repoURL(repoSlugs.console)" :label="t('about_github')" />
           </div>
 
           <!-- 特性介绍：按类别分组，条目双列排布（窄弹窗里省高度） -->

@@ -36,7 +36,7 @@ const tunnelURL = computed(() => settings.status?.tunnelURL || '')
 // 网关自检页地址（/app/<应用>/opencode/_diag）：与 opencode 同源同前缀，
 // 用来判断远程访问打不开是「普通请求不通」还是「长连接被中间层缓冲」。
 const diagURL = computed(() => {
-  const base = settings.runtime?.fnosEntryURL || settings.runtime?.consoleDshURL || ''
+  const base = settings.runtime?.fnosEntryURL || settings.runtime?.consoleOpencodeURL || ''
   if (!base) return ''
   return base.replace(/\/+$/, '') + '/_diag'
 })
@@ -104,11 +104,11 @@ async function onLanToggle(e: Event) {
   }
 }
 
-async function restartDsh() {
+async function restartOpencode() {
   if (restarting.value) return
   restarting.value = true
   try {
-    await api.dshRestart()
+    await api.opencodeRestart()
     toast.show(t('oc_restarted'), 'success')
     await settings.load()
     // 隧道模式下地址是异步出现的：轮询几次让界面尽快从「建立中」变成实际地址。
@@ -175,12 +175,12 @@ async function enableLanAndRestart() {
       await api.setLanDirect(true)
       settings.config.lanDirect = true
     }
-    if (running.value) await api.dshRestart()
-    else await api.dshStart()
+    if (running.value) await api.opencodeRestart()
+    else await api.opencodeStart()
     // 重启后服务密码是异步从启动日志里捕获的，/api/pair 要等它才有凭据可用。
     for (let i = 0; i < 12; i++) {
       await new Promise((resolve) => setTimeout(resolve, 1500))
-      const st = await api.dshStatus().catch(() => null)
+      const st = await api.opencodeStatus().catch(() => null)
       if (st?.running && st?.password) break
     }
     await settings.load()
@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="mt-auto pt-4 flex flex-wrap items-center gap-2">
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartDsh">
+          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartOpencode">
             {{ t('oc_apply_restart') }}
           </button>
           <span class="text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_apply_hint') }}</span>
@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="mt-auto pt-4 flex flex-wrap items-center gap-2">
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartDsh">
+          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartOpencode">
             <span
               v-if="restarting"
               class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"

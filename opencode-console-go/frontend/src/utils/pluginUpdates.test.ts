@@ -14,7 +14,7 @@ describe('resolveCardUpdates', () => {
     expect(updates.demo).toEqual({ hasUpdate: true, latest: '1.2.0' })
   })
 
-  // 检查之后在页面之外换过版本（终端里 dsh plugin add）：旧结论不能再生效，否则会显示
+  // 检查之后在页面之外换过版本（终端里 opencode plugin add）：旧结论不能再生效，否则会显示
   // 「1.2.0 → 1.1.0」的降级箭头、黄色按钮真把插件装回旧版。
   it('ignores a stale manual check and falls back to the background result', () => {
     const updates = resolveCardUpdates(

@@ -23,7 +23,7 @@ export interface UseEventStreamOptions {
   /**
    * 页面进入后台（document.hidden）时断开，回到前台再重连。默认 true。
    *
-   * 后端的 dsh 状态流是**每秒**推一次（backend/sse.go 的 handleDshStream，Status() 还要
+   * 后端的 opencode 状态流是**每秒**推一次（backend/sse.go 的 handleOpencodeStream，Status() 还要
    * 读 /proc），多标签页/手机切后台时会一直白烧 CPU 与电量。断开是安全的：重连成功后
    * 后端会立刻补发初始快照（各 SSE handler 的首帧都是完整快照），状态自然追平。
    * 终端页的 WebSocket 不走这里，不受影响（会话必须保持挂载）。

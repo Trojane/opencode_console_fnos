@@ -1,11 +1,11 @@
 import { computed, ref } from 'vue'
-import { api, type DshBackupStatus } from '@/serverapi'
+import { api, type OpencodeBackupStatus } from '@/serverapi'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 
-// useDshBackup —— dsh 数据备份的观察端。
+// useOpencodeBackup —— opencode 数据备份的观察端。
 //
-// 备份在**服务端** goroutine 里跑（见 backend/update.go 的 BackupDshData），前端弹窗
+// 备份在**服务端** goroutine 里跑（见 backend/update.go 的 BackupOpencodeData），前端弹窗
 // 只是观察者。因此状态放在**模块级共享**（与 useKeypadPage 同一模式），不能放在弹窗
 // 组件里：
 //   - 关掉弹窗（组件卸载）只是停止渲染，备份照跑；
@@ -28,7 +28,7 @@ function toast(): ReturnType<typeof useToastStore> {
   return (toastStore ??= useToastStore())
 }
 
-const status = ref<DshBackupStatus | null>(null)
+const status = ref<OpencodeBackupStatus | null>(null)
 const starting = ref(false)
 const cancelling = ref(false)
 // lastError 是「启动请求失败」的原因（与 status.error 不同：那是打包过程中的失败）。
@@ -60,7 +60,7 @@ async function poll() {
   if (polling) return // 上一次还没回来（后端卡住时别堆积请求）
   polling = true
   try {
-    const res = await api.dshBackupStatus()
+    const res = await api.opencodeBackupStatus()
     failures = 0
     adopt(res.status, { announce: true })
   } catch {
@@ -79,7 +79,7 @@ async function poll() {
 //
 // announcedRun 记下已经提示过的那一次运行（后端快照的 seq）：取消请求与轮询可能先后
 // 把同一份 done 快照送回来，没有它就同一个结果弹两次 toast。
-function adopt(st: DshBackupStatus, opts?: { announce?: boolean }) {
+function adopt(st: OpencodeBackupStatus, opts?: { announce?: boolean }) {
   const wasRunning = running.value
   status.value = st
   if (st.running) {
@@ -105,7 +105,7 @@ function adopt(st: DshBackupStatus, opts?: { announce?: boolean }) {
 // sync 拉一次后端快照：running 时顺带开始轮询，落定则停止。
 async function sync() {
   try {
-    const res = await api.dshBackupStatus()
+    const res = await api.opencodeBackupStatus()
     adopt(res.status)
   } catch {
     /* 后端不可达：保持现状，弹窗里仍可点「开始备份」 */
@@ -129,7 +129,7 @@ async function start(): Promise<boolean> {
   starting.value = true
   lastError.value = ''
   try {
-    const res = await api.dshBackup()
+    const res = await api.opencodeBackup()
     if (res.status) {
       adopt(res.status, { announce: true })
     } else {
@@ -153,7 +153,7 @@ async function cancel() {
   if (!running.value || cancelling.value) return
   cancelling.value = true
   try {
-    const res = await api.dshBackupCancel()
+    const res = await api.opencodeBackupCancel()
     adopt(res.status, { announce: true })
   } catch (e) {
     cancelling.value = false
@@ -167,7 +167,7 @@ function clearResult() {
   lastError.value = ''
 }
 
-export function useDshBackup() {
+export function useOpencodeBackup() {
   return {
     // state
     status,

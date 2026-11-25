@@ -7,7 +7,7 @@ package main
 // 那份重新写进那条记录（credentials-local 监听凭据文件，写入即生效；账号插件在
 // `credentials/record-updated` 上清了资料/余额缓存，所以换完立刻就是新账号的数据）。
 //
-// 库文件落在**控制台自己的数据目录**（`$HARNESS_DATA_DIR/opencode-accounts.json`，0600）：
+// 库文件落在**控制台自己的数据目录**（`$OPENCODE_DATA_DIR/opencode-accounts.json`，0600）：
 // 刻意不往 opencode 的凭据文件里塞额外记录 —— 那个文件里装着用户其它密钥、格式也属于 opencode，
 // 我们只写它认识的那两条（default / device）。
 //

@@ -14,7 +14,7 @@ import "sync"
 //
 //	boot 流水线已收尾（不是 starting/auth/deps）
 //	+ opencode 端口已监听
-//	+ 本代 opencode 的会话凭据已落定（DshManager.SessionSettled）
+//	+ 本代 opencode 的会话凭据已落定（OpencodeManager.SessionSettled）
 const (
 	// 下面 starting/auth/deps 三个阶段都属于「启动流水线进行中」。它们只用于门禁与
 	// 内部判断：等待页对用户统一显示「正在等待 OpenCode 服务就绪」，不展示
@@ -30,7 +30,7 @@ const (
 	phaseReady = "ready"
 	// phaseAuthFailed：opencode 端口已通，但首次等待窗口内没有拿到可用的访问凭据
 	// （没有 token，上一次留下的 cookie 也探测不通 —— 被 401 拒绝、或探测得不到
-	// 结论）。控制台仍会在后台继续补偿（见 DshManager.StartAuthRepair），等待页给
+	// 结论）。控制台仍会在后台继续补偿（见 OpencodeManager.StartAuthRepair），等待页给
 	// 出可操作提示而不是一直转圈，更不会把用户放行到没有凭据的 opencode（那只会看到 401）。
 	phaseAuthFailed = "auth-failed"
 	// phaseStopped：opencode 未在运行（用户手动停止，或启动流水线之外进程已退出）。
@@ -40,7 +40,7 @@ const (
 	phaseStopped = "stopped"
 	// phaseFailed：opencode 启动失败，detail 为失败原因。
 	phaseFailed = "failed"
-	// phaseDisabled：未自动启动 opencode（HARNESS_AUTOSTART=0）。
+	// phaseDisabled：未自动启动 opencode（OPENCODE_AUTOSTART=0）。
 	phaseDisabled = "disabled"
 	// phaseNotInstalled：本机没有任何可用的 opencode 版本（`<数据目录>/server/` 下没有
 	// 选中的版本目录）。它不是「故障」而是「还没装」：等待页会提示去控制台概览页

@@ -2,7 +2,7 @@
  * Small DOM utilities shared by the scanners and the picker flows.
  *
  * Everything here is deliberately dependency-free: the plugin injects plain DOM
- * nodes into dsh's React tree and must not assume any of dsh's UI packages.
+ * nodes into opencode's React tree and must not assume any of opencode's UI packages.
  */
 import { t } from './i18n.ts';
 
@@ -60,10 +60,10 @@ const toastTimers = new WeakMap<HTMLElement, number>();
 
 /** Show a transient status line at the bottom of the page. */
 export function showToast(text: string): void {
-  let toast = document.querySelector<HTMLElement>('.dsh-fnos-advanced-toast');
+  let toast = document.querySelector<HTMLElement>('.opencode-fnos-advanced-toast');
   if (!toast) {
     toast = document.createElement('div');
-    toast.className = 'dsh-fnos-advanced-toast';
+    toast.className = 'opencode-fnos-advanced-toast';
     toast.setAttribute('role', 'status');
     document.body.appendChild(toast);
   }

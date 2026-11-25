@@ -31,7 +31,7 @@ import (
 
 // ocAPIBase 返回控制台访问 opencode 用的回环地址。
 func (m *AdminMux) ocAPIBase() string {
-	return fmt.Sprintf("http://127.0.0.1:%d", GetConfig().DshPort)
+	return fmt.Sprintf("http://127.0.0.1:%d", GetConfig().OpencodePort)
 }
 
 // ocAPICall 向本机 opencode 发起一次带凭据的请求。

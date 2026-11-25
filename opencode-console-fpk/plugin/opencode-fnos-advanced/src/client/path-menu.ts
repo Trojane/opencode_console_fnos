@@ -1,12 +1,12 @@
 /**
  * The plugin's own "fnOS actions" menu for one path.
  *
- * dsh 0.2.2+ has a shared native context menu and `native-menu.ts` opens that
+ * opencode 0.2.2+ has a shared native context menu and `native-menu.ts` opens that
  * instead; this menu remains the fallback for older releases (and surfaces that
  * cannot supply a session id). The same fallback is used by the file tree, the
  * delivery cards, the change-review tab and the document preview, so it lives
  * here instead of inside the file-tree scanner. Anchors are plain elements: the
- * file tree injects its button into dsh's markup, while slot-rendered buttons
+ * file tree injects its button into opencode's markup, while slot-rendered buttons
  * hand their own React node in.
  */
 import { quotePathToComposer } from './composer.ts';
@@ -52,11 +52,11 @@ function openPathMenu(anchor: HTMLElement, target: PathMenuTarget): void {
   if (!path || !actions.length) return;
 
   const menu = document.createElement('div');
-  menu.className = 'dsh-fnos-file-menu';
+  menu.className = 'opencode-fnos-file-menu';
   menu.setAttribute('role', 'menu');
 
   const title = document.createElement('div');
-  title.className = 'dsh-fnos-file-menu-title';
+  title.className = 'opencode-fnos-file-menu-title';
   title.textContent = path.split('/').filter(Boolean).pop() || path;
   title.title = path;
   menu.append(title);
@@ -64,11 +64,11 @@ function openPathMenu(anchor: HTMLElement, target: PathMenuTarget): void {
   for (const action of actions) {
     const item = document.createElement('button');
     item.type = 'button';
-    item.className = 'dsh-fnos-file-menu-item';
+    item.className = 'opencode-fnos-file-menu-item';
     item.setAttribute('role', 'menuitem');
 
     const text = document.createElement('span');
-    text.className = 'dsh-fnos-file-menu-label';
+    text.className = 'opencode-fnos-file-menu-label';
     text.textContent = t(FILE_ACTION_TEXT[action]);
     item.append(text);
 

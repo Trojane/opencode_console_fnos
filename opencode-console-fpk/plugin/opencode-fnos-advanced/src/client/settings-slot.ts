@@ -1,5 +1,5 @@
 /**
- * Register the settings page on dsh's `plugins.bundle.config` slot.
+ * Register the settings page on opencode's `plugins.bundle.config` slot.
  *
  * The bundle-level slot renders directly on the package page, above the
  * component rows; the row-level slot would bury the same form one level deeper.
@@ -22,7 +22,7 @@ export function registerSettingsSlot(ctx: ClientContext): void {
     };
 
     if (typeof scope.effect === 'function') {
-      scope.effect(install, 'dsh-fnos-advanced: settings page');
+      scope.effect(install, 'opencode-fnos-advanced: settings page');
     } else {
       install();
     }

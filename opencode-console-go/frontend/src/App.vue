@@ -7,10 +7,13 @@ import { useKeyboardInset } from '@/composables/useKeyboardInset'
 import Toast from '@/components/Toast.vue'
 import router from './router'
 import { icons } from '@/utils/icons'
+import { useConsolePluginsStore } from '@/stores/consolePlugins'
 
 const route = useRoute()
 const { t, locale, setLocale } = useI18n()
 const { themeMode, cycleTheme } = useTheme() // 初始化/跟随系统主题 + 侧边栏主题切换
+// 控制台插件：决定侧边栏显示哪些页签（例如装了增强插件才有「目录」）
+const consolePlugins = useConsolePluginsStore()
 
 // 软键盘遮挡量（--kb-inset）：底部导航栏与终端页据此抬到键盘之上，
 // 否则固定底栏会停在键盘背后（见 composable 内的说明）。
@@ -54,13 +57,20 @@ const allNav = [
 
 // 终端功能可在编译期整体剔除（TERMINAL=0，见 vite.config.ts）：入口一并消失，
 // 产物里也没有终端页/xterm。其余页面不在这次构建里时照旧。
-const nav = allNav.filter((item) => item.name !== 'terminal' || __TERMINAL_ENABLED__)
+const nav = computed(() =>
+  allNav.filter((item) => {
+    if (item.name === 'terminal' && !__TERMINAL_ENABLED__) return false
+    // 「目录」页签由控制台插件提供（features.directories）；没装就整项隐藏
+    if (item.name === 'directory') return consolePlugins.hasFeature('directories')
+    return true
+  })
+)
 
 // 当前子页面：优先 URL 查询参数，否则固定为概览页。
 // 「打开时的默认页面」设置已移除：控制台打开就是概览，页面切换只走 ?view=。
 const current = computed(() => {
   const q = typeof route.query.view === 'string' ? route.query.view : ''
-  if (q && nav.some((n) => n.name === q)) return q
+  if (q && nav.value.some((n) => n.name === q)) return q
   return 'overview'
 })
 
@@ -68,7 +78,7 @@ const current = computed(() => {
 watch(
   [current, () => locale.value],
   () => {
-    const item = nav.find((n) => n.name === current.value)
+    const item = nav.value.find((n) => n.name === current.value)
     document.title = item ? t(item.labelKey) : ''
   },
   { immediate: true }
@@ -117,6 +127,8 @@ const languageTitle = computed(() => t(locale.value === 'zh' ? 'lang_zh' : 'lang
 
 // 阻止浏览器后退/滑动返回切换子页面
 onMounted(() => {
+  // 插件列表：决定侧边栏页签，拿不到就按「全部显示」降级（见 store 里的 hasFeature）
+  void consolePlugins.load()
   // 打开时一律先到概览页；带 ?view= 的直达链接由 current/applyDefaultView 保留。
   router.isReady().then(applyDefaultView, () => {})
 

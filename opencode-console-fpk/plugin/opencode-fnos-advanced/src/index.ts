@@ -1,10 +1,10 @@
 /**
- * dsh-fnos-advanced — host half.
+ * opencode-fnos-advanced — host half.
  *
- * Registers one prefix route (`/fnos-advanced`) on dsh's `webServer` service and
+ * Registers one prefix route (`/fnos-advanced`) on opencode's `webServer` service and
  * optionally binds the live `workspaceRegistry` service for workspace lookups.
  * Everything the browser half needs is same-origin; nothing is stored outside
- * the dsh data directory and no credential is persisted.
+ * the opencode data directory and no credential is persisted.
  *
  * The plugin deliberately imports no `@deepseek-ai/*` package: the only
  * contracts are `ctx.inject(...)`, `ctx.effect(...)` and
@@ -14,7 +14,7 @@ import { ROUTE_PREFIX, handle } from './host/routes.ts';
 import { setWorkspaceRegistry } from './host/workspaces.ts';
 import type { HostContext } from './host/types.ts';
 
-export const name = 'dsh-fnos-advanced';
+export const name = 'opencode-fnos-advanced';
 
 export type { AuthMode, PluginSettings } from './shared/settings.ts';
 
@@ -32,7 +32,7 @@ export function apply(ctx: HostContext): void {
     setWorkspaceRegistry(registry);
     scope.effect?.(() => () => {
       setWorkspaceRegistry(null);
-    }, 'dsh-fnos-advanced: workspace registry');
+    }, 'opencode-fnos-advanced: workspace registry');
   });
 
   inject(['webServer'], (scope) => {
@@ -47,7 +47,7 @@ export function apply(ctx: HostContext): void {
       });
     };
 
-    if (typeof scope.effect === 'function') scope.effect(register, 'dsh-fnos-advanced: host routes');
+    if (typeof scope.effect === 'function') scope.effect(register, 'opencode-fnos-advanced: host routes');
     else register();
   });
 }

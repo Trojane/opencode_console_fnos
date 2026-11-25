@@ -1,7 +1,7 @@
 /**
- * dsh-fnos-advanced — browser half.
+ * opencode-fnos-advanced — browser half.
  *
- * The workspace directory picker is a React dialog owned by dsh. Rather than
+ * The workspace directory picker is a React dialog owned by opencode. Rather than
  * importing version-specific slots or UI packages, this plugin watches the DOM
  * for four surfaces and augments each in place:
  *
@@ -10,7 +10,7 @@
  *   - the file tree (one "⋯" action per file / directory row);
  *   - the workspace context menu (open / check / re-authorize).
  *
- * Where dsh publishes an official file-action slot (delivery cards, the change
+ * Where opencode publishes an official file-action slot (delivery cards, the change
  * review tab and the document preview), the "⋯" entry is registered there
  * instead of being injected into the DOM; see `slot-actions.tsx`.
  *
@@ -77,7 +77,7 @@ export function apply(ctx: ClientContext): void {
 
   const dispose = install();
 
-  ctx?.effect?.(() => dispose, 'dsh-fnos-advanced: workspace directory picker');
+  ctx?.effect?.(() => dispose, 'opencode-fnos-advanced: workspace directory picker');
 
   registerSettingsSlot(ctx);
   registerPathActionSlots(ctx);
@@ -91,7 +91,7 @@ export function install(): () => void {
   if (installedDispose) return installedDispose;
 
   injectStyle();
-  // dsh captures the host-path bridge once when the composer slot is injected
+  // opencode captures the host-path bridge once when the composer slot is injected
   // (`const bridge = hostPathBridge()`), so install ours at plugin load time,
   // long before a file is picked. Waiting until the click would be too late.
   ensureHostPathBridge();
@@ -153,15 +153,15 @@ export function install(): () => void {
     resetRevealItems();
     disposeNativeContextMenus();
     for (const node of document.querySelectorAll(
-      `[${BUTTON_ATTR}], [${PICK_ITEM_ATTR}], .${STATUS_CLASS}, .dsh-fnos-recent, [data-dsh-fnos-open-dir], [data-dsh-fnos-check-dir], [data-dsh-fnos-reauth-dir]`,
+      `[${BUTTON_ATTR}], [${PICK_ITEM_ATTR}], .${STATUS_CLASS}, .opencode-fnos-recent, [data-opencode-fnos-open-dir], [data-opencode-fnos-check-dir], [data-opencode-fnos-reauth-dir]`,
     )) {
       node.remove();
     }
-    for (const row of document.querySelectorAll<HTMLElement>('.dsh-fnos-file-row')) {
-      row.classList.remove('dsh-fnos-file-row');
-      if (row.dataset.dshFnosPosition === '1') {
+    for (const row of document.querySelectorAll<HTMLElement>('.opencode-fnos-file-row')) {
+      row.classList.remove('opencode-fnos-file-row');
+      if (row.dataset.opencodeFnosPosition === '1') {
         row.style.position = '';
-        delete row.dataset.dshFnosPosition;
+        delete row.dataset.opencodeFnosPosition;
       }
     }
     for (const node of document.querySelectorAll(`[${FILE_ACTION_ATTR}]`)) node.remove();
@@ -186,7 +186,7 @@ function scan(): void {
   recordAnchorObservations();
 }
 
-/** Mirror dsh's live workspace list so duplicate picks can be rejected exactly. */
+/** Mirror opencode's live workspace list so duplicate picks can be rejected exactly. */
 function registerWorkspacePaths(ctx: ClientContext): void {
   const inject = ctx?.inject;
   if (typeof inject !== 'function') return;
@@ -212,13 +212,13 @@ function registerWorkspacePaths(ctx: ClientContext): void {
     update();
     if (typeof list.subscribe === 'function' && typeof scope.effect === 'function') {
       try {
-        scope.effect(() => list.subscribe?.(update), 'dsh-fnos-advanced: workspace paths');
+        scope.effect(() => list.subscribe?.(update), 'opencode-fnos-advanced: workspace paths');
       } catch { /* the host route remains as a fallback */ }
     }
   });
 }
 
-// Install the path bridge at module-evaluation time. dsh reads
+// Install the path bridge at module-evaluation time. opencode reads
 // `globalThis.__DSH_HOST_PATHS__` once when its composer slot is injected, so
 // this must not wait for `apply()` or a click.
 if (typeof window !== 'undefined') {
@@ -228,7 +228,7 @@ if (typeof window !== 'undefined') {
 // Debug surface for a real-device browser console. Not a public API; the pure
 // helpers it exposes are unit-tested in test/*.test.ts.
 if (typeof window !== 'undefined') {
-  window.__dshFnosAdvanced = {
+  window.__opencodeFnosAdvanced = {
     version: VERSION,
     install,
     handlePick,

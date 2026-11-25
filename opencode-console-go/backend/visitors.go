@@ -8,10 +8,10 @@ import (
 )
 
 // Visitor 的两种来源：
-//   - port：端口访问。请求带 harness 会话 cookie，`ID` 就是该 cookie 值（因此
+//   - port：端口访问。请求带 opencode 会话 cookie，`ID` 就是该 cookie 值（因此
 //     同一 IP 上的多个客户端各占一条），`ExpiresAt` 是登录有效期，可在列表里注销。
 //   - gateway：飞牛网关访问（平台网关注入身份头，见 proxy.go 的 gatewayLine）。
-//     网关请求没有 harness 会话 cookie，`ID` 按「飞牛用户 + 客户端 IP」构造：同一个人
+//     网关请求没有 opencode 会话 cookie，`ID` 按「飞牛用户 + 客户端 IP」构造：同一个人
 //     从不同环境（网络）访问飞牛时 IP 不同，各占一条记录，不会被合并刷新成同一条；
 //     没有登录有效期（记录里 `ExpiresAt` 恒为零值），也没有会话可注销；记录本身可以在
 //     登录列表里**手动删除**（RemoveGateway，只清展示、不涉及凭据，下次访问会重新出现），
@@ -23,7 +23,7 @@ const (
 	// 会话令牌区分开（注销、过期清理的语义都不同）。
 	gatewayVisitorIDPrefix = "gateway:uid:"
 	// directVisitorIDPrefix 是「端口直连」访客 ID 的前缀：控制台自动注入 Basic 凭据后，
-	// 端口访问没有 harness 会话可注销，按客户端 IP 记一条（见 recordDirect）。
+	// 端口访问没有 opencode 会话可注销，按客户端 IP 记一条（见 recordDirect）。
 	directVisitorIDPrefix = "direct:"
 )
 
@@ -35,7 +35,7 @@ func isDirectVisitorID(id string) bool {
 
 // gatewayVisitorIdleTTL 是网关访问条目的闲置清除时长，直接复用登录有效期
 // （配置 AuthTTLHours，未配置或非法时回退 4 小时，见 authTTLSeconds）：网关请求
-// 没有 harness 会话，也就没有「登录有效期」可清理（ExpiresAt 恒为零值），若不设
+// 没有 opencode 会话，也就没有「登录有效期」可清理（ExpiresAt 恒为零值），若不设
 // 闲置上限，登录列表会长期堆积早已离开的用户。超时只删记录、不涉及任何凭据
 // （网关访问本就没有凭据）。
 func gatewayVisitorIdleTTL() time.Duration {
@@ -54,7 +54,7 @@ type Visitor struct {
 	Admin      bool      `json:"admin,omitempty"`    // 仅网关访问：X-Trim-Isadmin
 	LastAccess time.Time `json:"lastAccess"`
 	ExpiresAt  time.Time `json:"expiresAt"` // 登录有效期至（网关访问为零值）
-	// Direct 表示「端口直连」记录：控制台已自动注入 Basic 凭据，没有 harness 会话，
+	// Direct 表示「端口直连」记录：控制台已自动注入 Basic 凭据，没有 opencode 会话，
 	// 按客户端 IP 标识；列表里不显示登录有效期，可手动删除记录。
 	Direct bool `json:"direct,omitempty"`
 }
@@ -198,7 +198,7 @@ func (t *VisitorTracker) recordGateway(id, ip, username string, admin bool) {
 }
 
 // recordDirect 记录（或刷新）一条「端口直连」访问：控制台自动注入 Basic 凭据后，
-// 端口请求没有 harness 会话，按客户端 IP 记一条，用于登录列表展示谁在用 opencode。
+// 端口请求没有 opencode 会话，按客户端 IP 记一条，用于登录列表展示谁在用 opencode。
 func (t *VisitorTracker) recordDirect(ip string) {
 	if ip == "" {
 		return

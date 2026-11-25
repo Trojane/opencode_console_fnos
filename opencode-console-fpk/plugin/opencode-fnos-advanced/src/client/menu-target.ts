@@ -2,7 +2,7 @@
  * Context-menu target helpers.
  *
  * Workspace and Session menus are identified by the row key of the element that
- * owns their `aria-controls` bridge. File-tree and file-action menus use dsh's
+ * owns their `aria-controls` bridge. File-tree and file-action menus use opencode's
  * native context-menu targets instead (`{ kind, value }`); the path and session
  * come from the row's `data-*` anchors. Both shapes are pure data so the DOM
  * scanners can share one menu adapter.
@@ -27,7 +27,7 @@ export interface PathMenuTarget {
 /**
  * The path half of a captured native target (file / directory only).
  *
- * `path` is the raw target value: dsh's own triggers pass absolute paths from
+ * `path` is the raw target value: opencode's own triggers pass absolute paths from
  * the file tree, but other surfaces (chat references, review rows) publish
  * workspace-relative paths, so the owner session is kept for resolution.
  */
@@ -54,7 +54,7 @@ export function contextFromRowKey(key: string | null | undefined): ContextMenuTa
 /**
  * Build the native context-menu target for a file-tree row or a slot entry.
  *
- * dsh's native menu needs the owning session; without it the older DOM menu is
+ * opencode's native menu needs the owning session; without it the older DOM menu is
  * still usable, so callers treat `null` as "fall back".
  */
 export function pathMenuTarget(
@@ -70,7 +70,7 @@ export function pathMenuTarget(
   return target;
 }
 
-/** Read one captured `{ kind, value: { path } }` target from dsh's menu store. */
+/** Read one captured `{ kind, value: { path } }` target from opencode's menu store. */
 export function activePathTarget(value: unknown): ActivePathTarget | null {
   if (!value || typeof value !== 'object') return null;
   const kind = (value as { kind?: unknown }).kind;
@@ -86,7 +86,7 @@ export function activePathTarget(value: unknown): ActivePathTarget | null {
 /**
  * Absolute path for one captured target.
  *
- * "Open in fnOS" and the clipboard always need an absolute path; dsh publishes
+ * "Open in fnOS" and the clipboard always need an absolute path; opencode publishes
  * workspace-relative paths on some surfaces. A relative path whose Session root
  * is unknown keeps the raw value (the same behaviour the plugin's own menu has)
  * instead of guessing a root.

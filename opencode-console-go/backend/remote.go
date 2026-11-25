@@ -52,7 +52,7 @@ func newRemoteRoute() (string, error) {
 // 与 opencode 的解析顺序保持一致：XDG_CONFIG_HOME 优先，否则 $HOME/.config。
 // 注意控制台启动 opencode 时会把 XDG_CONFIG_HOME 显式指到 `<home>/.config`，
 // 所以这两个分支落到同一个目录，路径不会漂。
-func (m *DshManager) remoteConfigPath() string {
+func (m *OpencodeManager) remoteConfigPath() string {
 	base := os.Getenv("XDG_CONFIG_HOME")
 	if base == "" {
 		home := m.effectiveHome()
@@ -68,7 +68,7 @@ func (m *DshManager) remoteConfigPath() string {
 //
 // 保留文件里已有的其它字段（disabled / cors / env 等用户可能手工配置过的东西），
 // 只覆盖 hostname / port / password / remote / remoteAccepted。
-func (m *DshManager) prepareRemoteService(cfg AppConfig) (string, error) {
+func (m *OpencodeManager) prepareRemoteService(cfg AppConfig) (string, error) {
 	path := m.remoteConfigPath()
 	if path == "" {
 		return "", fmt.Errorf("HOME is not available")
@@ -101,7 +101,7 @@ func (m *DshManager) prepareRemoteService(cfg AppConfig) (string, error) {
 		}
 	}
 	doc["hostname"] = "0.0.0.0"
-	doc["port"] = cfg.DshPort
+	doc["port"] = cfg.OpencodePort
 	doc["password"] = pw
 	doc["remote"] = map[string]interface{}{"route": route}
 	// 记录「用户已经同意把服务暴露到公网」，避免 opencode 在无 TTY 的启动里等待确认。
@@ -122,8 +122,8 @@ func (m *DshManager) prepareRemoteService(cfg AppConfig) (string, error) {
 }
 
 // remoteServicePassword 读回 service.json 里已有的服务密码（读不到就返回空串）。
-// 用途见 DshManager.AdoptExisting：控制台重启后靠它认领还在运行的 opencode。
-func (m *DshManager) remoteServicePassword() string {
+// 用途见 OpencodeManager.AdoptExisting：控制台重启后靠它认领还在运行的 opencode。
+func (m *OpencodeManager) remoteServicePassword() string {
 	path := m.remoteConfigPath()
 	if path == "" {
 		return ""
@@ -143,7 +143,7 @@ func (m *DshManager) remoteServicePassword() string {
 
 // clearRemoteService 在关闭隧道时移除 service.json 里的 remote 配置。
 // 保留密码/端口等字段：下一次普通启动用不到它们，但删掉反而会让 opencode 重新生成。
-func (m *DshManager) clearRemoteService() {
+func (m *OpencodeManager) clearRemoteService() {
 	path := m.remoteConfigPath()
 	if path == "" {
 		return
@@ -166,14 +166,14 @@ func (m *DshManager) clearRemoteService() {
 }
 
 // setTunnelURL / TunnelURL 保存本次启动发现的公网地址（空串表示还没建立）。
-func (m *DshManager) setTunnelURL(u string) {
+func (m *OpencodeManager) setTunnelURL(u string) {
 	m.tunnelMu.Lock()
 	m.tunnelURL = u
 	m.tunnelMu.Unlock()
 }
 
 // TunnelURL 返回当前可用的公网隧道地址（没有则空串）。
-func (m *DshManager) TunnelURL() string {
+func (m *OpencodeManager) TunnelURL() string {
 	m.tunnelMu.RLock()
 	defer m.tunnelMu.RUnlock()
 	return m.tunnelURL
@@ -181,7 +181,7 @@ func (m *DshManager) TunnelURL() string {
 
 // pollTunnel 在后台等隧道就绪：首次开启要签发证书，/api/info 里的 https 地址会晚于
 // 端口就绪出现。每 5 秒查一次，最多 5 分钟；opencode 重启（代号变化）或退出即停止。
-func (m *DshManager) pollTunnel(gen, port int) {
+func (m *OpencodeManager) pollTunnel(gen, port int) {
 	deadline := time.Now().Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
 		if m.SessionGen() != gen || !m.Running() {
@@ -200,7 +200,7 @@ func (m *DshManager) pollTunnel(gen, port int) {
 }
 
 // fetchTunnelURL 从 opencode 的 /api/info 里挑出 OpenTunnel 地址。
-func (m *DshManager) fetchTunnelURL(port int) string {
+func (m *OpencodeManager) fetchTunnelURL(port int) string {
 	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/info", port), nil)
 	if err != nil {
 		return ""

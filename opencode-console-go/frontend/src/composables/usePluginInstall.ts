@@ -64,7 +64,7 @@ function handleResult(st: PluginInstallStatus) {
   }
   const name = st.name || ''
   if (st.restart && name) {
-    // 「重启生效」提示条由视图设置（新装的 bundle 要让 dsh 重新装配）
+    // 「重启生效」提示条由视图设置（新装的 bundle 要让 opencode 重新装配）
     toast.show(t('plugin_install_done', { name }), 'success')
   } else if (st.restart) {
     toast.show(t('plugin_install_done_restart'), 'success')

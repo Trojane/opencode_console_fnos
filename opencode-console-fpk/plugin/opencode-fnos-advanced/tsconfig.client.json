@@ -4,7 +4,7 @@
   //
   // The classic transform (`jsx: "react"`) is deliberate: the bundle only knows
   // the loader module table entry `react`. The automatic runtime would add a
-  // `react/jsx-runtime` require that older dsh builds do not provide.
+  // `react/jsx-runtime` require that older opencode builds do not provide.
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],

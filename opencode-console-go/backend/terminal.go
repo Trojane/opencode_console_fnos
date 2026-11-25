@@ -348,12 +348,12 @@ func NewSessionManager(renv *RuntimeEnv) *SessionManager {
 	return &SessionManager{renv: renv, sessions: map[string]*Session{}}
 }
 
-// terminalEnv builds the environment for the bash session: the harness process
+// terminalEnv builds the environment for the bash session: the opencode process
 // environment is used as the base, then the app user's HOME/PATH and the
 // terminal-specific values are written over it in place.
 //
 // 这里刻意不注入代理设置：终端是用户自己的 shell，控制台的代理配置只服务于 opencode 与
-// harness 的对外请求（opencode 进程见 DshManager.buildEnv）。注入只会让控制台配置与平台
+// opencode 的对外请求（opencode 进程见 OpencodeManager.buildEnv）。注入只会让控制台配置与平台
 // 自己导出的代理变量在同一份环境里并存，而 os.Environ() 本来就带着后者。
 //
 // 构造顺序很关键：os.Environ() 必须先铺底，再用 set() **原位覆盖**。os/exec 的
@@ -380,7 +380,7 @@ func terminalEnv(renv *RuntimeEnv, home string) []string {
 	}
 	// PATH = 稳定入口目录 + 启动时的平台 PATH。
 	//
-	// 稳定入口 ${数据目录}/server/.bin/opencode 指向当前选中版本（见 syncDshShim）：
+	// 稳定入口 ${数据目录}/server/.bin/opencode 指向当前选中版本（见 syncOpencodeShim）：
 	// 终端会话的环境只在 spawn 时构造一次，切换版本不会重算，若直接沿用 renv.Path
 	// 里的旧 <版本>/node_modules/.bin，切完/删掉旧版本后终端里就没有 opencode 命令了。
 	// 这条目录恒定存在，符号链接由切换流程原子替换，**已经开着的会话**也能用上新版本。
@@ -404,7 +404,7 @@ func terminalEnv(renv *RuntimeEnv, home string) []string {
 }
 
 // effectiveHome 返回终端会话应使用的主目录：与 opencode 服务一致，恒为启动时解析出的 HOME
-// （主目录不可切换，见 DshManager.effectiveHome）。两者必须用同一份 HOME —— 否则在
+// （主目录不可切换，见 OpencodeManager.effectiveHome）。两者必须用同一份 HOME —— 否则在
 // 终端里执行 `opencode plugin --profile web …` 操作的是另一份 ~/.opencode，与 opencode 服务实际加载的
 // profile 不是同一个（现象：控制台/市场里改了插件，终端里看不到）。
 func (m *SessionManager) effectiveHome() string {
@@ -778,7 +778,7 @@ func localeLang(s string) string {
 	return "C.UTF-8"
 }
 
-// wsAccept computes the Sec-WebSocket-Accept value for a handshake key.
+// wsAccept computes the Sec-WebSocket-Accept value for a hanopencodeake key.
 func wsAccept(key string) string {
 	h := sha1.New()
 	io.WriteString(h, key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11")

@@ -16,23 +16,23 @@ import (
 // secret.go —— 落盘加密（AES-256-GCM）与主密钥管理。当前三处用到它：
 //
 //   - 快捷指令的「命令内容」（quickcmds.go，逐条一个信封，名称/开关仍是明文）；
-//   - 设置页的**自定义环境变量**（dsh_env.go，变量名明文、变量值逐条一个信封）；
+//   - 设置页的**自定义环境变量**（opencode_env.go，变量名明文、变量值逐条一个信封）；
 //   - 控制台的 **DeepSeek 账号库**（accountvault.go，整份文档一个信封）。
 //
 // 参考实现：terminal / webssh 两个项目的同名文件（`secret.go` / `internal/secret`）。
 //
 // **威胁模型（如实写清，别夸大）**：这一层防的是「拿到磁盘快照 / 备份 / 卷拷贝的人直接
 // 读到明文命令 / 账号 token」。它**不防**「已经能以同权限读取数据目录的攻击者」——master.key
-// 就躺在密文旁边，能读密文的人多半也能读密钥。想避免密钥与密文同放，用 HARNESS_MASTER_KEY
+// 就躺在密文旁边，能读密文的人多半也能读密钥。想避免密钥与密文同放，用 OPENCODE_MASTER_KEY
 // 从外部注入（平台启动脚本 / 容器 secret 提供），这样数据目录的备份里就没有可用密钥。
 // 也**不防** opencode 侧那份 `.credentials.yaml`：那个文件必须明文（opencode 逐字读 payload 里的 token
 // 当 Bearer 用，塞密文进去等于把密文发给平台），见 accountvault.go 的说明。
 //
-// AAD 绑定 `harness:v1:quickcmd:<指令 id>:<作用域>`：把某条指令的密文剪到另一条指令上
+// AAD 绑定 `opencode:v1:quickcmd:<指令 id>:<作用域>`：把某条指令的密文剪到另一条指令上
 // 会直接解密失败（GCM 的认证标签覆盖 AAD），而不是悄悄把甲的命令接到乙的按钮上（按钮上
-// 写的是乙的名字，点下去跑的是甲的内容）。账号库用 `harness:v1:accountvault:<作用域>`，
+// 写的是乙的名字，点下去跑的是甲的内容）。账号库用 `opencode:v1:accountvault:<作用域>`，
 // 于是两份文件之间剪贴密文同样解不开（见 accountVaultAADField）。自定义环境变量用
-// `harness:v1:opencode-env:<变量名>:<作用域>`（见 dsh_env.go 的 dshEnvAADField）：同一张表里
+// `opencode:v1:opencode-env:<变量名>:<作用域>`（见 opencode_env.go 的 opencodeEnvAADField）：同一张表里
 // 两条变量的密文互换位置会解密失败。
 
 const (
@@ -51,7 +51,7 @@ const (
 
 // quickCmdAADField 是命令内容密文的 AAD 字段名：把**指令 id** 绑进去。
 //
-// AAD 形态是 `harness:v1:<field>:<scope>`：field 这一格放指令 id，scope 那一格放表的
+// AAD 形态是 `opencode:v1:<field>:<scope>`：field 这一格放指令 id，scope 那一格放表的
 // 作用域（本项目只有全局表 = quickCmdScopeGlobal）。于是「同一张表里两条指令的密文互换
 // 位置」会在解密时直接失败，而不是悄悄把 A 的命令接到 B 的按钮上（按钮上写的是 B 的名字，
 // 点下去跑的是 A 的内容）。
@@ -74,8 +74,8 @@ type cryptor struct {
 // masterKeyPath 解析主密钥文件路径：已解析的运行时路径优先，否则退回统一数据目录下的
 // master.key。与 quickCmdsPath 同一套兜底写法（单测会构造空的 RuntimeEnv）。
 //
-// 它跟着数据目录走，**没有单独设置路径的环境变量**：换位置就是换 HARNESS_DATA_DIR
-// （见 AGENTS.md 规则 2）。要「不让密钥与密文同放」就注入 HARNESS_MASTER_KEY。
+// 它跟着数据目录走，**没有单独设置路径的环境变量**：换位置就是换 OPENCODE_DATA_DIR
+// （见 AGENTS.md 规则 2）。要「不让密钥与密文同放」就注入 OPENCODE_MASTER_KEY。
 func masterKeyPath(renv *RuntimeEnv) string {
 	if renv != nil && renv.MasterKeyFile != "" {
 		return renv.MasterKeyFile
@@ -97,7 +97,7 @@ func loadCryptor(keyPath, envKey string) (*cryptor, error) {
 	if strings.TrimSpace(envKey) != "" {
 		k, err := decodeMasterKey(envKey)
 		if err != nil {
-			return nil, fmt.Errorf("HARNESS_MASTER_KEY is unusable: %w", err)
+			return nil, fmt.Errorf("OPENCODE_MASTER_KEY is unusable: %w", err)
 		}
 		key = k
 	} else {
@@ -182,7 +182,7 @@ func loadOrCreateMasterKey(path string) ([]byte, error) {
 
 // aad 是本项目的附加认证数据：版本 + 字段名 + 作用域。
 func (c *cryptor) aad(field, scope string) []byte {
-	return []byte(fmt.Sprintf("harness:v%d:%s:%s", secretVersion, field, scope))
+	return []byte(fmt.Sprintf("opencode:v%d:%s:%s", secretVersion, field, scope))
 }
 
 // encrypt 加密一个字段。明文为空串时返回 nil（表示「没有这个值」）。

@@ -1,7 +1,7 @@
 /**
  * Workspace folders offered as one-click entry points in the picker footer.
  *
- * "Authorized" here means "already in use by this dsh": every entry is a live
+ * "Authorized" here means "already in use by this opencode": every entry is a live
  * workspace folder, so its access was granted when the workspace was added and
  * the same folder is usually opened again when a subfolder becomes its own
  * workspace. The row only fills the picker's path input and submits it — it

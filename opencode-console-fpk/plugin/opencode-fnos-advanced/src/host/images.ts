@@ -2,7 +2,7 @@
  * Image byte bridge.
  *
  * The picker only ever reports paths. A file reference (`@path`) needs no bytes,
- * but an image does: dsh uploads it so the model can see it. This route hands
+ * but an image does: opencode uploads it so the model can see it. This route hands
  * out a one-time token for one supported image, then streams exactly that file.
  *
  * It is deliberately narrow: absolute path, no hidden segment, not inside
@@ -23,10 +23,10 @@ import {
   writeJSON,
   writeMethodNotAllowed,
 } from './http.ts';
-import { dshHome, errorMessage, hasHiddenSegment, isInsidePath } from './paths.ts';
+import { opencodeHome, errorMessage, hasHiddenSegment, isInsidePath } from './paths.ts';
 import { readSettings } from './settings.ts';
 
-/** Image formats dsh accepts as vision attachments. */
+/** Image formats opencode accepts as vision attachments. */
 const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, string>> = Object.freeze({
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -92,7 +92,7 @@ function openImageForRead(input: unknown): OpenedImage {
   // Re-check after resolving symlinks: the link itself may live in a visible
   // directory while pointing at a hidden one.
   if (hasHiddenSegment(real)) throw httpError(403, '不允许读取隐藏路径');
-  if (isInsidePath(real, dshHome())) throw httpError(403, '不允许读取 dsh 数据目录');
+  if (isInsidePath(real, opencodeHome())) throw httpError(403, '不允许读取 opencode 数据目录');
 
   const mime = IMAGE_MIME_BY_EXTENSION[extname(real).toLowerCase()];
   if (!mime) throw httpError(415, '只支持 PNG/JPEG/WebP/GIF 图片');

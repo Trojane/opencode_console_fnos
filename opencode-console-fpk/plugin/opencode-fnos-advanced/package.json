@@ -27,9 +27,9 @@
     "LICENSE"
   ],
   "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "deepseek-harness",
+    "opencode",
+    "opencode-plugin",
+    "deepseek-opencode",
     "fnos",
     "workspace",
     "directory-picker",
@@ -40,13 +40,13 @@
   "author": "shuangji66",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shuangji66/dsh.git",
-    "directory": "dsh-fnos-advanced"
+    "url": "git+https://github.com/shuangji66/opencode.git",
+    "directory": "opencode-fnos-advanced"
   },
   "engines": {
     "node": ">=22.18"
   },
-  "dsh": {
+  "opencode": {
     "bundle": {
       "patch": "./cordis.patch.yml"
     },

@@ -193,11 +193,11 @@ type pluginManifest struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Engines struct {
-		Dsh *string `json:"opencode"`
+		Opencode *string `json:"opencode"`
 	} `json:"engines"`
 	PeerDependencies map[string]string `json:"peerDependencies"`
 	Dependencies     map[string]string `json:"dependencies"`
-	Dsh              struct {
+	Opencode              struct {
 		Bundle *struct {
 			Patch json.RawMessage `json:"patch"`
 		} `json:"bundle"`
@@ -222,10 +222,10 @@ func readPluginManifest(profileWebDir, name string) (*pluginManifest, error) {
 // 带 patch 声明的包当作 bundle（`opencode.bundle: {}` 不算）；控制台的插件页也只对它们
 // 开放启停开关（见 PluginInfo.Bundle 与 profile.go 的 setPluginBundleEnabled）。
 func (m *pluginManifest) declaresBundle() bool {
-	if m == nil || m.Dsh.Bundle == nil {
+	if m == nil || m.Opencode.Bundle == nil {
 		return false
 	}
-	patch := bytes.TrimSpace(m.Dsh.Bundle.Patch)
+	patch := bytes.TrimSpace(m.Opencode.Bundle.Patch)
 	if len(patch) == 0 || bytes.Equal(patch, []byte("null")) {
 		return false
 	}
@@ -247,7 +247,7 @@ func (m *pluginManifest) hasClientPart() bool {
 	if m == nil {
 		return false
 	}
-	raw := bytes.TrimSpace(m.Dsh.Client)
+	raw := bytes.TrimSpace(m.Opencode.Client)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) || bytes.Equal(raw, []byte("false")) {
 		return false
 	}
@@ -465,8 +465,8 @@ func pluginCompatibilityIssues(meta *pluginManifest, runtimeVersion string) (iss
 	if meta == nil {
 		return nil, true
 	}
-	if meta.Engines.Dsh != nil {
-		rangeSpec := *meta.Engines.Dsh
+	if meta.Engines.Opencode != nil {
+		rangeSpec := *meta.Engines.Opencode
 		satisfied, ok := semverSatisfies(runtimeVersion, rangeSpec)
 		if !ok {
 			// 解析不了 = 无效范围：按官方语义算不满足，同时把解析缺口标出来。

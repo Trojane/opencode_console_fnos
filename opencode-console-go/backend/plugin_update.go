@@ -89,7 +89,7 @@ func (m *AdminMux) handlePluginUpdateCheck(w http.ResponseWriter, r *http.Reques
 			"检查更新失败（镜像源：%s）：%s", "mirror", mirror.Slug, "detail", err.Error())
 		return
 	}
-	latest := newestCompatiblePluginVersion(versions, installed, m.opencode.selectedDshVersion())
+	latest := newestCompatiblePluginVersion(versions, installed, m.opencode.selectedOpencodeVersion())
 	hasUpdate := latest != "" && installed.Version != "" && compareVersion(latest, installed.Version) > 0
 	// 只在确实有更新时记一行：这张卡片的检查按钮是用户随手点的，没更新也记会把日志刷满。
 	if hasUpdate {
@@ -230,7 +230,7 @@ func (m *UpdateManager) checkPagePluginsWith(list pluginList) {
 		return
 	}
 	profileWebDir := filepath.Join(m.opencode.effectiveHome(), ".opencode", "profiles", "web")
-	runtimeVersion := m.opencode.selectedDshVersion()
+	runtimeVersion := m.opencode.selectedOpencodeVersion()
 	mirror := selectedNpmMirror()
 	client := mirrorClient()
 

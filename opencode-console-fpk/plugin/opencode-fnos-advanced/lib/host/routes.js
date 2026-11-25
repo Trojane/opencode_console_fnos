@@ -21,10 +21,10 @@ const HEALTH_PATH = `${ROUTE_PREFIX}/health`;
 const WORKSPACE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 /**
  * The fnOS app identity is injected by the system when it starts the app.
- * `Harness` is the shipped console app and also the fallback for source runs.
+ * `Opencode` is the shipped console app and also the fallback for source runs.
  */
 function appName() {
-    return process.env.TRIM_APPNAME || 'Harness';
+    return process.env.TRIM_APPNAME || 'Opencode';
 }
 /**
  * Optional override for deployments that do not expose the fnOS gateway on the
@@ -114,7 +114,7 @@ async function handleSettings(req, res) {
     }
     writeMethodNotAllowed(res, 'GET, HEAD, POST');
 }
-/** Prefix handler registered on dsh's web server. */
+/** Prefix handler registered on opencode's web server. */
 export async function handle(req, res) {
     const pathname = requestPathname(req);
     if (pathname === null) {

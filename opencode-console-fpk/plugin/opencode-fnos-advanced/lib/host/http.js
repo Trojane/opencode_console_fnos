@@ -68,7 +68,7 @@ export function isHttpError(error) {
 }
 /**
  * Only same-origin browsers may call the byte/health routes. This is not
- * authentication (dsh itself has no server-side auth); it keeps the route from
+ * authentication (opencode itself has no server-side auth); it keeps the route from
  * becoming a cross-site read from another origin.
  */
 export function sameOriginRequest(req) {
@@ -79,7 +79,7 @@ export function sameOriginRequest(req) {
         return true;
     if (site)
         return false;
-    // Harness' reverse proxy rewrites Host/Origin to the dsh upstream but leaves
+    // Opencode' reverse proxy rewrites Host/Origin to the opencode upstream but leaves
     // Referer pointing at the public origin, so accept the forwarded host too.
     const hosts = new Set([
         String(req.headers.host || ''),

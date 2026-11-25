@@ -56,16 +56,62 @@ kill_pid_file() {
   fi
 }
 
+# 清理上次运行/升级遗留的 opencode 进程。
+# 控制台只按自己的 pid 文件停进程，升级或异常退出时子进程会活下来，继续占着
+# opencode 端口，下一次启动就会报 "Failed to start server. Is port 13080 in use?"。
+# 只匹配 cmdline 里同时带本应用数据目录和 opencode 的进程，不碰其他应用。
+kill_orphan_opencode() {
+  [ -d /proc ] || return 0
+  orphans=""
+  for d in /proc/[0-9]*; do
+    pid="${d#/proc/}"
+    [ "$pid" = "$$" ] && continue
+    cmdline="$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" || continue
+    case "$cmdline" in
+      *"$VARDIR"*opencode*) orphans="$orphans $pid" ;;
+    esac
+  done
+  [ -n "$orphans" ] || return 0
+  for pid in $orphans; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  i=0
+  while [ "$i" -lt 20 ]; do
+    alive=0
+    for pid in $orphans; do
+      kill -0 "$pid" 2>/dev/null && alive=1
+    done
+    [ "$alive" = "0" ] && return 0
+    sleep 0.2
+    i=$((i+1))
+  done
+  for pid in $orphans; do
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+  return 0
+}
+
 start() {
   is_alive && exit 0
   [ -x "$BIN" ] || die "缺少可执行文件 $BIN"
+  kill_orphan_opencode
   inject_node_path
-  export HARNESS_DATA_DIR="$VARDIR"
+  # 飞牛的 cmd 环境不保证给一个可写的 HOME。opencode 启动时会往 HOME 下建配置/缓存
+  # 目录，HOME 不存在或不可写时 `opencode --version` 会直接 exit 1（安装校验因此
+  # 失败）。与上游 opencode 保持一致：优先用应用数据共享目录，没声明就退回应用数据目录。
+  HOME="${TRIM_DATA_SHARE_PATHS%%:*}"
+  [ -n "$HOME" ] || HOME="$VARDIR/home"
+  if ! mkdir -p "$HOME" 2>/dev/null; then
+    HOME="$VARDIR/home"
+    mkdir -p "$HOME" 2>/dev/null || true
+  fi
+  export HOME
+  export OPENCODE_DATA_DIR="$VARDIR"
   export TRIM_APPDEST="$APPDIR"
   export TRIM_APPNAME="opencodeconsole"
-  export HARNESS_ADMIN_SOCK="$APPDIR/opencodeconsole.sock"
-  export HARNESS_ADMIN_BASEURL="/app/opencodeconsole"
-  export HARNESS_AUTOSTART="${HARNESS_AUTOSTART:-1}"
+  export OPENCODE_ADMIN_SOCK="$APPDIR/opencodeconsole.sock"
+  export OPENCODE_ADMIN_BASEURL="/app/opencodeconsole"
+  export OPENCODE_AUTOSTART="${OPENCODE_AUTOSTART:-1}"
   # opencode serve 内部端口（用户可在设置页改），与反代端口分离
   export TARGET_PORT="${TARGET_PORT:-13080}"
   nohup "$BIN" >> "$LOG_FILE" 2>&1 &
@@ -91,6 +137,7 @@ stop() {
     curl -fsS -X POST "http://127.0.0.1:${PORT}/app/opencodeconsole/api/opencode/stop" >/dev/null 2>&1 || true
   fi
   kill_pid_file
+  kill_orphan_opencode
   exit 0
 }
 

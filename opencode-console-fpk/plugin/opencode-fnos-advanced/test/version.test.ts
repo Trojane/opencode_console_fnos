@@ -9,6 +9,6 @@ const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url
 
 test('VERSION tracks package.json', () => {
   // Both halves report this value (host `/config` + `/health`, client
-  // diagnostics); a stale copy shows up as a bogus "restart dsh" warning.
+  // diagnostics); a stale copy shows up as a bogus "restart opencode" warning.
   assert.equal(VERSION, pkg.version);
 });

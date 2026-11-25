@@ -1,14 +1,14 @@
 /**
  * File-path helpers shared by the composer intake (pure, unit-tested).
  *
- * dsh decides between an uploaded image and a zero-copy `@path` reference from
+ * opencode decides between an uploaded image and a zero-copy `@path` reference from
  * the browser `File` object: images are always uploaded (vision needs bytes),
  * everything else becomes a reference when `__DSH_HOST_PATHS__` reports a real
  * path. These helpers keep that split in one place instead of scattering
  * extension checks through the DOM code.
  */
 
-/** Image formats dsh accepts as vision attachments. */
+/** Image formats opencode accepts as vision attachments. */
 export const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, string>> = Object.freeze({
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -37,7 +37,7 @@ export function isImagePath(value: unknown): boolean {
 }
 
 /**
- * Image formats users commonly have on a NAS but dsh cannot feed to vision.
+ * Image formats users commonly have on a NAS but opencode cannot feed to vision.
  *
  * HEIC/HEIF is the iPhone camera default, so silently turning it into a path
  * reference (the model then cannot see it) is the most confusing outcome. The
@@ -66,7 +66,7 @@ export function unsupportedImageFormat(value: unknown): string {
 /**
  * Resolve a workspace-relative path against its session root.
  *
- * dsh's change review publishes paths relative to the session cwd (absolute
+ * opencode's change review publishes paths relative to the session cwd (absolute
  * only when the file lies outside it), while "open in fnOS" always needs the
  * absolute path. An unknown root leaves the result empty instead of guessing.
  */
