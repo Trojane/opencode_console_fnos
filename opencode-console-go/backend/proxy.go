@@ -318,6 +318,48 @@ const bootstrapScript = `(function () {
   //    的产物里都在，注入失去目标，连同 AppConfig.BrowserCompat 开关整体移除 —— 真机实测：
   //    关掉开关后 iPhone 上模型 / 推理等级菜单一切正常。
 
+  // 7. 清理失效的「上次会话」路由（opencode 2.1+ 的 opencode.pwa.last-route）
+  //
+  //    opencode 在地址是站点根时会从 localStorage 恢复上次打开的会话；会话被删除/换版本后
+  //    仍会恢复到旧 ID，页面就停在「找不到此会话」。这里在应用脚本读取该键之前，用一次
+  //    同步 HEAD/GET 向本机 API 确认会话是否还存在：404 就删掉这个键（以及当前正停在旧
+  //    会话路径时回首页），让 opencode 正常回到会话列表。
+  //
+  //    只处理 *last-route 键、只对同源 /session/<id> 且 id 以 ses_ 开头的值发请求，网络失败
+  //    或非 404 一律不动，避免把正常会话误清。
+  try {
+    var lastRouteRe = /(^|[.:_-])last-route$/i;
+    var pm = location.pathname.match(/^(.*?\/opencode)(?:\/|$)/);
+    var P = pm ? pm[1] : "";
+    for (var li = localStorage.length - 1; li >= 0; li--) {
+      var lk = localStorage.key(li);
+      if (!lk || !lastRouteRe.test(lk)) continue;
+      var lv = localStorage.getItem(lk);
+      if (!lv) continue;
+      var lu;
+      try { lu = new URL(lv, location.origin); } catch (_e) { continue; }
+      if (lu.origin !== location.origin) continue;
+      var sm = lu.pathname.match(/\/session\/([^/]+)\/?$/);
+      if (!sm) continue;
+      var sid = decodeURIComponent(sm[1]);
+      if (!/^ses_/.test(sid)) continue;
+      try {
+        var sx = new XMLHttpRequest();
+        sx.open("GET", P + "/api/session/" + encodeURIComponent(sid), false);
+        sx.setRequestHeader("Accept", "application/json");
+        sx.send(null);
+        if (sx.status === 404) {
+          localStorage.removeItem(lk);
+          console.warn("[opencode-console] cleared stale session route", sid);
+          if (location.pathname.indexOf("/session/" + sid) >= 0) {
+            location.replace(P + "/");
+            return;
+          }
+        }
+      } catch (_e) {}
+    }
+  } catch (_e) {}
+
   // 调试标记：页面加载后可用 window.__DSH_OPEN_IN_APP_BLOCKED__ 确认 open-in-app 屏蔽生效。
   try { window.__DSH_OPEN_IN_APP_BLOCKED__ = true; } catch (_e) {}
 })();`

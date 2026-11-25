@@ -183,13 +183,13 @@ onMounted(() => {
           :class="collapsed ? 'justify-center px-1' : 'justify-start px-1.5'"
           :title="collapsed ? t('sidebar_expand') : t('sidebar_collapse')"
         >
-          <!-- 「展开/折叠」按钮的图标：鲸鱼（icons.whale，自带配色，父级的 text-* 不影响它）。
-               源 SVG 带 800px 固定尺寸，已去掉并改为由这里的 w-6 h-6（24px）控制 ——
-               在 32px 的圆角方框里留出呼吸感，与导航图标（20px）比例协调。 -->
+          <!-- 「展开/折叠」按钮的图标：控制台品牌图标（icons.opencode，圆角方块里的终端提示符）。
+               不再使用 opencode 官方鲸鱼 Logo —— 飞牛应用中心里这是「OpenCode 控制台」，
+               与上游 opencode 本体区分开。 -->
           <span
             class="w-8 h-8 rounded-xl bg-brand/10 flex items-center justify-center shrink-0 transition-transform duration-500 group-hover:scale-110"
           >
-            <span class="w-6 h-6 inline-block" v-html="icons.whale"></span>
+            <span class="w-6 h-6 inline-block text-brand" v-html="icons.opencode"></span>
           </span>
           <span
             class="font-display text-sm font-semibold whitespace-nowrap overflow-hidden text-ink dark:text-white transition-all duration-300 ease-in-out"

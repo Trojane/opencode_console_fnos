@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.2.1
+version=2.2.2
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -13,4 +13,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.2.1：修复 opencode 2.0.x 在网关子路径下无法加载（停在「加载中」）——①修正 2.0.x 服务基址锚点正则（原先多写了一个反斜杠，从未命中）；②改写 API 客户端的 new URL(path,baseUrl)，绝对路径不再覆盖挂载前缀；③预加载助手写死的根路径补前缀；④版本自带 CSP 中登记网关注入脚本的哈希，注入不再被浏览器拦截；⑤路由 pathname 去前缀后首页正常渲染；实测 2.0.0 可完整显示项目与会话列表，SSE 稳定
+changelog=2.2.2：①默认端口改为 14567（旧配置里的 13080 自动迁移；启动脚本不再复用旧包）；②侧边栏改用控制台品牌图标，不再显示 opencode 鲸鱼；③「添加目录」改为点击时同步预开授权窗口，避免弹窗拦截导致无反应，宿主选择器/文件管理器增加超时提示；④备份/恢复覆盖 opencode 2.x 的 ~/.local/share/opencode（会话库 opencode.db）与 ~/.config/opencode，修复备份失败和恢复后会话丢失；⑤启动时清理指向已删除会话的 last-route，不再停在「找不到此会话」

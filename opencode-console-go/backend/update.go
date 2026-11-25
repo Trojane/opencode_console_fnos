@@ -1141,13 +1141,22 @@ func tgzDirAs(srcDir, destFile, rootName string) error {
 // 否则进程被杀/平台重启留下的半成品会与完成包同名同目录，而备份恢复是「先删 ~/.opencode
 // 再解压」，拿半成包恢复等于直接丢数据（见 BackupOpencodeData / RestoreOpencodeData）。
 func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) error {
+	return tgzRootsAsProgress([]opencodeBackupRoot{{Src: srcDir, Name: rootName}}, destFile, prog)
+}
+
+// tgzRootsAsProgress 是「多个数据根写进同一个 tar.gz」的打包实现。每个 root.Name 是
+// tar 内的顶层前缀（相对 HOME），例如 .opencode/、.local/share/opencode/。恢复时把整份
+// 归档解压回 HOME 即可还原多个目录；旧备份只有 .opencode/，同样兼容。
+//
+// 产物分两步落盘（.part → rename），失败/取消一律删掉半成品：恢复是「先删旧数据再解压」，
+// 拿半成包恢复等于直接丢数据。
+func tgzRootsAsProgress(roots []opencodeBackupRoot, destFile string, prog *tgzProgress) error {
 	partFile := destFile + backupPartSuffix
 	out, err := os.Create(partFile)
 	if err != nil {
 		return err
 	}
 	defer out.Close()
-	// 没走到「改名成功」的出口一律删掉半成品（失败、取消、进程内 panic 都算）。
 	committed := false
 	defer func() {
 		if !committed {
@@ -1155,12 +1164,7 @@ func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) erro
 			os.Remove(partFile)
 		}
 	}()
-	gz := gzip.NewWriter(out)
-	tw := tar.NewWriter(gz)
-	base := filepath.Clean(srcDir)
-	// destFile 可能是相对路径，而 walk 回调里的 p 基于 base（可能是绝对路径），
-	// 两侧都换算成绝对路径再比较，避免漏排除而把半写状态的备份包读进去。
-	// 产物自身（`.part` 与最终名）都要排除：正常部署下它们不在 srcDir 里，属防御性规则。
+
 	destAbs, derr := filepath.Abs(destFile)
 	if derr != nil {
 		destAbs = filepath.Clean(destFile)
@@ -1169,13 +1173,54 @@ func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) erro
 	if perr != nil {
 		partAbs = filepath.Clean(partFile)
 	}
+
+	gz := gzip.NewWriter(out)
+	tw := tar.NewWriter(gz)
+	for _, root := range roots {
+		if err := tgzWriteRoot(tw, root, destAbs, partAbs, prog); err != nil {
+			// 失败与取消都会走到这里：关掉两个 writer 后退出，半成品由上面的 defer 删掉。
+			tw.Close()
+			gz.Close()
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		gz.Close()
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(partFile, destFile); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+// tgzWriteRoot 把一个数据根写进 tar。root.Name 必须是不含 .. 的 HOME 相对路径；
+// 调用方（opencodeBackupRoots）已经过滤过，这里再挡一次目录穿越。
+func tgzWriteRoot(tw *tar.Writer, root opencodeBackupRoot, destAbs, partAbs string, prog *tgzProgress) error {
+	base := filepath.Clean(root.Src)
+	rootName := strings.Trim(filepath.ToSlash(root.Name), "/")
+	if rootName == "" || rootName == "." || strings.HasPrefix(rootName, "../") || rootName == ".." {
+		return fmt.Errorf("非法的备份根目录: %q", root.Name)
+	}
 	baseAbs, berr := filepath.Abs(base)
 	if berr != nil {
 		baseAbs = base
 	}
-	root := strings.Trim(rootName, "/")
-	err = filepath.Walk(base, func(p string, info os.FileInfo, err error) error {
+	return filepath.Walk(base, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
+			// 活着的 opencode 会不断轮转日志、重建 SQLite 的 -wal/-shm。遍历途中条目消失
+			// （或个别文件不可读）不该让整次备份失败 —— 跳过并留一条 WARN，其余数据照常打包。
+			if os.IsNotExist(err) || os.IsPermission(err) {
+				logWarn("[backup] skipping inaccessible entry %s: %v", p, err)
+				return nil
+			}
 			return err
 		}
 		// 每个条目（目录/文件）都查一次取消：大目录里点取消能立刻停下，
@@ -1189,9 +1234,9 @@ func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) erro
 		}
 		var name string
 		if p == base {
-			name = root + "/"
+			name = rootName + "/"
 		} else {
-			name = root + "/" + rel
+			name = rootName + "/" + filepath.ToSlash(rel)
 		}
 		// 只排除本次备份产物自身（见函数注释），不要按扩展名整类排除。
 		if abs := filepath.Join(baseAbs, rel); abs == destAbs || abs == partAbs {
@@ -1208,14 +1253,39 @@ func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) erro
 			hdr.Name = name
 			return tw.WriteHeader(hdr)
 		}
+		// 先打开再写 header：活文件可能在 stat 与 open 之间消失；先写 header 再 open
+		// 失败会留下「有 header 没数据」的坏 tar，整份备份都不可用。
+		var f *os.File
+		if info.Mode()&os.ModeSymlink == 0 {
+			// FIFO/设备文件不是 opencode 的数据；os.Open 一个 FIFO 会直接把备份卡死。
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			var ferr error
+			f, ferr = os.Open(p)
+			if ferr != nil {
+				if os.IsNotExist(ferr) || os.IsPermission(ferr) {
+					logWarn("[backup] skipping unreadable file %s: %v", p, ferr)
+					return nil
+				}
+				return ferr
+			}
+		}
 		hdr, herr := tar.FileInfoHeader(info, "")
 		if herr != nil {
+			if f != nil {
+				f.Close()
+			}
 			return herr
 		}
 		hdr.Name = name
 		if info.Mode()&os.ModeSymlink != 0 {
 			link, lerr := os.Readlink(p)
 			if lerr != nil {
+				if os.IsNotExist(lerr) || os.IsPermission(lerr) {
+					logWarn("[backup] skipping unreadable symlink %s: %v", p, lerr)
+					return nil
+				}
 				return lerr
 			}
 			hdr.Typeflag = tar.TypeSymlink
@@ -1224,11 +1294,8 @@ func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) erro
 			return tw.WriteHeader(hdr)
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
+			f.Close()
 			return err
-		}
-		f, ferr := os.Open(p)
-		if ferr != nil {
-			return ferr
 		}
 		if prog != nil && prog.onFile != nil {
 			prog.onFile()
@@ -1237,29 +1304,6 @@ func tgzDirAsProgress(srcDir, destFile, rootName string, prog *tgzProgress) erro
 		f.Close()
 		return cerr
 	})
-	if err != nil {
-		// 失败与取消都会走到这里：关掉两个 writer 后退出，半成品由上面的 defer 删掉
-		// （取消时也要删 —— 半个 .tar.gz 留在备份列表里比没有更糟）。
-		tw.Close()
-		gz.Close()
-		return err
-	}
-	if err := tw.Close(); err != nil {
-		gz.Close()
-		return err
-	}
-	if err := gz.Close(); err != nil {
-		return err
-	}
-	// 写句柄都关掉之后再改名：改名成功才算是「一份可用备份」。
-	if err := out.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(partFile, destFile); err != nil {
-		return err
-	}
-	committed = true
-	return nil
 }
 
 // cancelledNow 报告是否已请求取消（prog 为空时恒为 false）。
@@ -1607,10 +1651,62 @@ func (m *UpdateManager) CancelOpencodeBackup() OpencodeBackupStatus {
 	return opencodeBackup.status()
 }
 
-// BackupOpencodeData 启动一次 opencode 数据备份（异步）：
-// 把当前 HOME 下的 ~/.opencode 打包为 opencode-data-<版本>-<时间戳>.tar.gz 放进统一备份目录。
+// opencodeBackupRoot 是一个要纳入备份的数据根：Src 是磁盘路径，Name 是它在 HOME 下
+// 的相对路径（tar 里的顶层前缀）。恢复时按 Name 删除旧目录并解压回 HOME。
+type opencodeBackupRoot struct {
+	Src  string
+	Name string
+}
+
+// opencodeBackupRoots 返回 opencode 可能使用的数据根（不判断是否存在）。备份时再筛掉
+// 不存在的目录；恢复时必须保留完整清单，否则「当前目录已被删、只剩备份」的场景会识别
+// 不出备份里的 .opencode。
 //
-// 立即返回：只做「主目录 / .opencode 存在性」与互斥检查，打包在 goroutine 里进行。
+// opencode 2.x 把数据拆成了三处（见官方 troubleshooting / opencode.db）：
+//   - $DSH_HOME（默认 ~/.opencode）：profiles、凭据、插件；
+//   - ~/.local/share/opencode：opencode.db（项目、会话、消息）、auth.json、snapshot；
+//   - ~/.config/opencode：opencode.json 等配置。
+//
+// 旧实现只打包 ~/.opencode，2.x 上会直接报「.opencode 目录不存在」，而且即使成功也
+// 不含会话库 —— 恢复后历史会话全部消失。这里把存在的数据根都收进来，统一以
+// HOME 相对路径作为 tar 前缀；旧备份（只有 .opencode/）仍可正常恢复。
+func (m *UpdateManager) opencodeBackupRoots(home string) []opencodeBackupRoot {
+	if home == "" {
+		return nil
+	}
+	candidates := make([]opencodeBackupRoot, 0, 3)
+	add := func(src, name string) {
+		src = filepath.Clean(src)
+		if src == "" || name == "" || name == "." || strings.HasPrefix(name, "..") {
+			return
+		}
+		for _, existing := range candidates {
+			if existing.Src == src {
+				return
+			}
+		}
+		candidates = append(candidates, opencodeBackupRoot{Src: src, Name: filepath.ToSlash(name)})
+	}
+
+	// DSH_HOME 是 opencode 认的数据根；只有落在 HOME 内时才适合用 HOME 相对路径备份。
+	if dsh := opencodeHomeDir(m.renv); dsh != "" {
+		if rel, err := filepath.Rel(home, dsh); err == nil {
+			add(dsh, rel)
+		}
+	}
+	// DSH_HOME 未设置/在 HOME 之外时，旧版默认数据根仍是 ~/.opencode；存在就一起备份。
+	add(filepath.Join(home, ".opencode"), ".opencode")
+	add(filepath.Join(home, ".local", "share", "opencode"), ".local/share/opencode")
+	add(filepath.Join(home, ".config", "opencode"), ".config/opencode")
+	return candidates
+}
+
+// BackupOpencodeData 启动一次 opencode 数据备份（异步）：
+// 把当前 HOME 下 opencode 的数据根（~/.opencode、~/.local/share/opencode、
+// ~/.config/opencode，存在的都打包）压缩为 opencode-data-<版本>-<时间戳>.tar.gz
+// 放进统一备份目录。
+//
+// 立即返回：只做「主目录 / 数据根存在性」与互斥检查，打包在 goroutine 里进行。
 // 因此前端请求超时、弹窗关闭、页面刷新都不会影响这次备份；进度与结果经
 // GetOpencodeBackupStatus 读取，取消走 CancelOpencodeBackup。
 func (m *UpdateManager) BackupOpencodeData() error {
@@ -1618,15 +1714,22 @@ func (m *UpdateManager) BackupOpencodeData() error {
 	if home == "" {
 		return uiErr("err_backup_no_home", "无法获取当前主目录")
 	}
-	src := filepath.Join(home, ".opencode")
-	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
-		return uiErr("err_backup_no_opencode_dir", ".opencode 目录不存在")
+	roots := m.opencodeBackupRoots(home)
+	existing := roots[:0]
+	for _, root := range roots {
+		if fi, err := os.Stat(root.Src); err == nil && fi.IsDir() {
+			existing = append(existing, root)
+		}
+	}
+	roots = existing
+	if len(roots) == 0 {
+		return uiErr("err_backup_no_data_dir", "未找到 opencode 数据目录（.opencode 或 .local/share/opencode）")
 	}
 	// 一次只允许一个备份：并发打包会让共享的进度状态互相覆盖，也没人需要两份同样的包。
 	if !m.backupMu.TryLock() {
 		return busyf("err_backup_running", "已有备份任务正在进行")
 	}
-	// 备份要读整个 ~/.opencode，而“恢复 opencode 数据 / 重置插件 / 安装更新”会删目录或替换产物。
+	// 备份要读多个数据根，而“恢复 opencode 数据 / 重置插件 / 安装更新”会删目录或替换产物。
 	// 用与恢复同一把 applying 互斥（TryLock 不阻塞请求线程）：拿不到就拒绝，不产生副作用。
 	// 两者都拿 applying，互斥才是**双向**的（恢复侧另有友好提示，见 RestoreOpencodeData）。
 	if !m.applying.TryLock() {
@@ -1645,14 +1748,14 @@ func (m *UpdateManager) BackupOpencodeData() error {
 		defer m.backupMu.Unlock()
 		// 预扫描一遍待打包的原始总量（只 stat，不读内容）用于百分比。刻意放在这里而不是
 		// 接口里：接口只做校验后立刻返回（弹窗只是观察者，关掉它不影响备份），而这次
-		// 全目录遍历在大 ~/.opencode 上要按秒计。扫描失败不阻塞备份，只是退化为「总量未知」。
-		opencodeBackup.setTotals(scanDirSize(src, dest))
+		// 全目录遍历在大数据目录上要按秒计。扫描失败不阻塞备份，只是退化为「总量未知」。
+		opencodeBackup.setTotals(scanRootsSize(roots, dest))
 		prog := &tgzProgress{
 			onBytes:   opencodeBackup.addBytes,
 			onFile:    opencodeBackup.addFile,
 			cancelled: opencodeBackup.cancelled,
 		}
-		err := tgzDirAsProgress(src, dest, ".opencode", prog)
+		err := tgzRootsAsProgress(roots, dest, prog)
 		switch {
 		case err == nil:
 			var size int64
@@ -1662,7 +1765,7 @@ func (m *UpdateManager) BackupOpencodeData() error {
 			opencodeBackup.finish(true, false, nil, size)
 			logInfo("[backup] opencode data backed up to %s (%d bytes)", dest, size)
 		case errors.Is(err, errBackupCancelled):
-			// tgzDirAsProgress 只写 .part、失败/取消时自己删掉；这里再清一次最终名与
+			// tgzRootsAsProgress 只写 .part、失败/取消时自己删掉；这里再清一次最终名与
 			// .part，纯属防御（留着半个包比没有更糟）。
 			os.Remove(dest)
 			os.Remove(dest + backupPartSuffix)
@@ -1688,6 +1791,18 @@ func (m *UpdateManager) opencodeDataBackupVersion() string {
 		return v
 	}
 	return "unknown"
+}
+
+// scanRootsSize 汇总多个数据根的待打包字节数与文件数（进度条用）。
+func scanRootsSize(roots []opencodeBackupRoot, destFile string) (int64, int) {
+	var total int64
+	var files int
+	for _, root := range roots {
+		b, f := scanDirSize(root.Src, destFile)
+		total += b
+		files += f
+	}
+	return total, files
 }
 
 // scanDirSize 统计 srcDir 下待打包的原始字节数与常规文件数，供备份进度用。
@@ -1763,7 +1878,8 @@ func (m *UpdateManager) GetOpencodeRestoreStatus() OpencodeRestoreStatus {
 	return opencodeRestore.status()
 }
 
-// RestoreOpencodeData 执行 opencode 数据恢复：停止 opencode → 删除 ~/.opencode → 解压备份到 HOME → 启动 opencode。异步。
+// RestoreOpencodeData 执行 opencode 数据恢复：停止 opencode → 删除备份中存在的旧数据根
+// （.opencode / .local/share/opencode / .config/opencode）→ 解压备份到 HOME → 启动 opencode。异步。
 func (m *UpdateManager) RestoreOpencodeData(backupPath string) error {
 	dir := m.backupDir()
 	if filepath.Dir(backupPath) != dir {
@@ -1808,12 +1924,51 @@ func (m *UpdateManager) RestoreOpencodeData(backupPath string) error {
 	return nil
 }
 
+// backupArchiveRoots 读出备份包里实际存在的数据根（.opencode / .local/share/opencode /
+// .config/opencode）。恢复只删除包里确实有的目录，避免把用户当前有、但这份旧备份没有的
+// 数据（例如升级前只备份 .opencode 的包）误删。
+func backupArchiveRoots(backupPath string, candidates []opencodeBackupRoot) ([]opencodeBackupRoot, error) {
+	f, err := os.Open(backupPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	found := make([]bool, len(candidates))
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		name := strings.TrimPrefix(filepath.ToSlash(hdr.Name), "./")
+		for i, c := range candidates {
+			if name == c.Name || strings.HasPrefix(name, c.Name+"/") {
+				found[i] = true
+			}
+		}
+	}
+	var out []opencodeBackupRoot
+	for i, c := range candidates {
+		if found[i] {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func (m *UpdateManager) doRestoreOpencodeData(backupPath string) error {
 	home := m.opencode.effectiveHome()
 	if home == "" {
 		return fmt.Errorf("无法获取主目录")
 	}
-	opencodeDir := filepath.Join(home, ".opencode")
 	logInfo("[restore] restoring opencode data from backup %s", backupPath)
 
 	// 这条路径会删掉整个 ~/.opencode 并重建，先确认没有插件操作在跑：正在装的插件会被
@@ -1829,14 +1984,33 @@ func (m *UpdateManager) doRestoreOpencodeData(backupPath string) error {
 		logError("[restore] failed to stop opencode: %v", err)
 	}
 
-	// 2. 删除当前 ~/.opencode 目录
-	logInfo("[restore] removing current ~/.opencode at %s", opencodeDir)
-	if err := os.RemoveAll(opencodeDir); err != nil {
-		return uiErr("err_restore_remove_failed", "删除 ~/.opencode 目录失败: %s", "detail", err.Error())
+	// 2. 确认备份里实际有哪些数据根，再逐个删除当前目录。
+	//    旧备份只有 .opencode/；新备份还含 .local/share/opencode（会话库）与 .config/opencode。
+	//    只删备份里存在的根：旧包不会顺手删掉当前会话库。
+	candidates := m.opencodeBackupRoots(home)
+	present, err := backupArchiveRoots(backupPath, candidates)
+	if err != nil {
+		return uiErr("err_restore_archive_read_failed", "读取备份内容失败: %s", "detail", err.Error())
+	}
+	if len(present) == 0 {
+		return uiErr("err_restore_no_roots", "备份中没有可识别的 opencode 数据目录")
+	}
+	for _, root := range present {
+		dir := filepath.Join(home, filepath.FromSlash(root.Name))
+		cleanHome := filepath.Clean(home)
+		cleanDir := filepath.Clean(dir)
+		if cleanDir == cleanHome || !strings.HasPrefix(cleanDir, cleanHome+string(os.PathSeparator)) {
+			return fmt.Errorf("备份数据根越界: %s", root.Name)
+		}
+		logInfo("[restore] removing current %s at %s", root.Name, dir)
+		if err := os.RemoveAll(dir); err != nil {
+			return uiErr("err_restore_remove_failed", "删除 %s 目录失败: %s", "name", root.Name, "detail", err.Error())
+		}
 	}
 
-	// 3. 解压备份到 HOME（tar 中顶层为 .opencode/，解压后在 HOME 下还原 ~/.opencode）。
-	//    数据备份恒为 .tar.gz（tgzDirAs），故直接用 gz 解压器。
+	// 3. 解压备份到 HOME（tar 中顶层为 HOME 相对路径，如 .opencode/、
+	//    .local/share/opencode/），解压后在 HOME 下还原对应目录。
+	//    数据备份恒为 .tar.gz（tgzRootsAsProgress），故直接用 gz 解压器。
 	logInfo("[restore] extracting backup to %s", home)
 	if err := extractTarGz(backupPath, home); err != nil {
 		return uiErr("err_restore_extract_failed", "解压备份失败: %s", "detail", err.Error())

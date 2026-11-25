@@ -15,7 +15,10 @@ import (
 
 // AppConfig holds the settings editable from the frontend.
 type AppConfig struct {
-	OpencodePort int `json:"opencodePort"`
+	// ConfigVersion 是配置结构/默认值的迁移版本。0（旧配置没有该字段）表示 2.2.1 之前的
+	// 配置，加载时按当前版本做一次性迁移（例如旧默认端口 13080 → 14567）。
+	ConfigVersion int `json:"configVersion,omitempty"`
+	OpencodePort  int `json:"opencodePort"`
 	// ProxyPort 是反向代理（TCP 根挂载）的监听端口，默认 3079，随配置持久化。
 	// 它只决定 opencode 自身监听哪个端口对外提供 opencode 界面，不再是
 	// 「opencode 端口」的对偶（opencode 只监听本机，由反代转发），因此改端口只影响反代自身：
@@ -223,6 +226,15 @@ func loadRuntimeEnv() RuntimeEnv {
 	}
 }
 
+// currentConfigVersion 是当前配置迁移版本。只在默认值/语义发生不兼容变化时递增，
+// 让 loadJSONFile 能把旧配置一次性迁移到新默认值（见 migrateConfig）。
+const currentConfigVersion = 1
+
+// legacyDefaultOpencodePort 是 2.1.x 及更早版本的 opencode 默认端口。2.2.1 起默认值
+// 改为 14567；旧 config.json 里如果没有显式改过端口，值仍是 13080。加载时按
+// ConfigVersion 迁移，避免升级后“默认端口不是 14567”。
+const legacyDefaultOpencodePort = 13080
+
 func defaultConfig() AppConfig {
 	opencodePort := atoi(envOr("opencode_port", envOr("TARGET_PORT", "14567")))
 	// 反代端口：优先平台注入的服务端口（FPK manifest service_port → TRIM_SERVICE_PORT），
@@ -231,10 +243,11 @@ func defaultConfig() AppConfig {
 	authEnabled := envBool(envOr("auth_mode", envOr("PROXY_AUTH", "true")))
 	proxyEnabled := os.Getenv("proxy_mode") == "1"
 	return AppConfig{
-		OpencodePort: opencodePort,
-		ProxyPort:    proxyPort,
-		ProxyEnabled: proxyEnabled,
-		ProxyAddr:    envOr("proxy_addr", "http://127.0.0.1:7890"),
+		ConfigVersion: currentConfigVersion,
+		OpencodePort:  opencodePort,
+		ProxyPort:     proxyPort,
+		ProxyEnabled:  proxyEnabled,
+		ProxyAddr:     envOr("proxy_addr", "http://127.0.0.1:7890"),
 		// npm 镜像源默认阿里云（见 server.go 的 npmMirror / npmRegistryDefault）。
 		NpmRegistry:  npmRegistryDefault,
 		AuthEnabled:  authEnabled,
@@ -428,6 +441,20 @@ func loadJSONFile(path string, def *AppConfig) *AppConfig {
 			v.NpmRegistry, npmRegistryDefault)
 		v.NpmRegistry = npmRegistryDefault
 	}
+	// 旧配置没有 configVersion 字段：先归 0，再按当前版本做一次性迁移。不能直接信任
+	// 从 def 播种进来的值，否则旧文件会被误认为已经是新配置。
+	if !hasJSONField(data, "configVersion") {
+		v.ConfigVersion = 0
+	}
+	if v.ConfigVersion < currentConfigVersion {
+		// 2.1.x 的默认端口是 13080；2.2.1 改为 14567。旧配置里保留的 13080 多半是
+		// 默认值而不是用户特意选的端口，升级时跟着新默认走。用户之后仍可在设置页改回。
+		if v.OpencodePort == legacyDefaultOpencodePort {
+			logInfo("[config] migrating legacy default opencodePort %d -> %d", v.OpencodePort, def.OpencodePort)
+			v.OpencodePort = def.OpencodePort
+		}
+		v.ConfigVersion = currentConfigVersion
+	}
 	// opencode 端口：只在**配置文件里显式写了非法值**时回退（历史上保存过 0/超范围的值会
 	// 让 opencode 起不来、反代常驻等待页）。字段缺失时保留 def 的值 —— 平台可能通过
 	// opencode_port/TARGET_PORT 环境变量播种它，不能在这里改写平台的决定。
@@ -475,6 +502,8 @@ func SaveConfig(renv *RuntimeEnv, next *AppConfig, lockedPorts bool) error {
 		// 反代端口可随时改，保存后即时重绑。
 		next.OpencodePort = cfg.OpencodePort
 	}
+	// 配置一旦保存就视为已迁移到当前版本，旧默认值迁移不会在下次加载时重复执行。
+	next.ConfigVersion = currentConfigVersion
 	cfg = *next
 	data, err := json.MarshalIndent(*next, "", "  ")
 	cfgLock.Unlock()

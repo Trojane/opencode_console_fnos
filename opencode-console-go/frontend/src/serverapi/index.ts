@@ -137,6 +137,8 @@ export interface ProvidersPayload {
 }
 
 export interface AppConfig {
+  // 配置迁移版本：0/缺省 = 2.2.1 之前的旧配置。前端原样回传，不要自行改写。
+  configVersion?: number
   opencodePort: number
   // 反向代理监听端口（外部端口访问），默认 3079，随配置持久化。
   // 与 opencodePort 不同：它由 opencode 自己监听，保存后即时重绑生效，无需重启 opencode。

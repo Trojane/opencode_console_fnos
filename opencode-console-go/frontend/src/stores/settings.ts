@@ -12,7 +12,7 @@ export const MEM_LIMIT_WARN_MB = 800
 
 export const useSettingsStore = defineStore('settings', () => {
   const config = ref<AppConfig>({
-    opencodePort: 13080,
+    opencodePort: 14567,
     proxyPort: 3079,
     proxyEnabled: false,
     proxyAddr: 'http://127.0.0.1:7890',

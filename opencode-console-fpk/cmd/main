@@ -58,7 +58,7 @@ kill_pid_file() {
 
 # 清理上次运行/升级遗留的 opencode 进程。
 # 控制台只按自己的 pid 文件停进程，升级或异常退出时子进程会活下来，继续占着
-# opencode 端口，下一次启动就会报 "Failed to start server. Is port 13080 in use?"。
+# opencode 端口，下一次启动就会报 "Failed to start server. Is port 14567 in use?"。
 # 只匹配 cmdline 里同时带本应用数据目录和 opencode 的进程，不碰其他应用。
 kill_orphan_opencode() {
   [ -d /proc ] || return 0
