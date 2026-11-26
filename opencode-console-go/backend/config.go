@@ -235,6 +235,11 @@ const currentConfigVersion = 1
 // ConfigVersion 迁移，避免升级后“默认端口不是 14567”。
 const legacyDefaultOpencodePort = 13080
 
+// legacyWizardOpencodePort 是 2.2.0~2.2.2 安装向导写进 config.json 的默认端口。
+// 那个向导已删除：用户装完看到的就是 4096，绝大多数人不会去改它，所以和 13080 一样
+// 按“历史默认值”迁移到 14567（用户之后仍可在设置页改回 4096）。
+const legacyWizardOpencodePort = 4096
+
 func defaultConfig() AppConfig {
 	opencodePort := atoi(envOr("opencode_port", envOr("TARGET_PORT", "14567")))
 	// 反代端口：优先平台注入的服务端口（FPK manifest service_port → TRIM_SERVICE_PORT），
@@ -447,9 +452,10 @@ func loadJSONFile(path string, def *AppConfig) *AppConfig {
 		v.ConfigVersion = 0
 	}
 	if v.ConfigVersion < currentConfigVersion {
-		// 2.1.x 的默认端口是 13080；2.2.1 改为 14567。旧配置里保留的 13080 多半是
-		// 默认值而不是用户特意选的端口，升级时跟着新默认走。用户之后仍可在设置页改回。
-		if v.OpencodePort == legacyDefaultOpencodePort {
+		// 2.1.x 的默认端口是 13080，2.2.0~2.2.2 的安装向导默认写 4096；2.2.1 起默认值
+		// 改为 14567。这两个历史默认值多半不是用户特意选的端口，升级时跟着新默认走。
+		// 用户之后仍可在设置页改回。
+		if v.OpencodePort == legacyDefaultOpencodePort || v.OpencodePort == legacyWizardOpencodePort {
 			logInfo("[config] migrating legacy default opencodePort %d -> %d", v.OpencodePort, def.OpencodePort)
 			v.OpencodePort = def.OpencodePort
 		}

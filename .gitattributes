@@ -1,0 +1,20 @@
+# 统一行尾：Windows 上编辑后提交进仓库的必须是 LF，
+# 否则 cmd/ 下的 bash 脚本在飞牛（Linux）上会因 \r 报 "bad interpreter"。
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.py   text eol=lf
+*.go   text eol=lf
+*.md   text eol=lf
+*.json text eol=lf
+
+# FPK 外壳里的生命周期脚本和向导没有扩展名，单独指定
+cmd/*    text eol=lf
+wizard/* text eol=lf
+manifest text eol=lf
+
+*.png binary
+*.PNG binary
+*.jpg binary
+*.ico binary
+*.fpk binary

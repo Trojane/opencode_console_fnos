@@ -14,13 +14,19 @@ else
   done
 fi
 
+# 安装向导已移除（wizard/install 不存在），这里生成的是一份开箱默认配置：
+# 端口必须与后端 defaultConfig() 一致（14567），configVersion 必须写当前值，
+# 否则后端会把这份配置当成旧配置再迁移一遍。
+#
+# 保留 wizard_* 读取只是为了兼容仍带向导的旧包升级路径；新包不会传这些变量。
 if [ -n "$NODE_BIN" ] && [ ! -f "$VARDIR/config.json" ]; then
   OC_VAR_DIR="$VARDIR" "$NODE_BIN" - <<'NODE'
 const fs = require('fs');
 const path = require('path');
 const varDir = process.env.OC_VAR_DIR;
 const cfg = {
-  opencodePort: Number(process.env.wizard_opencode_port || 4096),
+  configVersion: 1,
+  opencodePort: Number(process.env.wizard_opencode_port || 14567),
   opencodePassword: process.env.wizard_opencode_password || 'opencode-console',
   registry: process.env.wizard_registry || 'https://registry.npmmirror.com',
   customRegistry: process.env.wizard_custom_registry || '',

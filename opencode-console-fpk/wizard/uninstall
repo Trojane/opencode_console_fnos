@@ -3,8 +3,24 @@
     "stepTitle": "卸载 OpenCode 控制台",
     "items": [
       {
+        "type": "radio",
+        "field": "remove_data",
+        "label": "卸载后如何处理应用数据",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留数据（配置、日志、已下载的 OpenCode 版本，重装后可直接恢复）",
+            "value": "keep"
+          },
+          {
+            "label": "删除全部数据（配置、日志、已下载版本，不可恢复）",
+            "value": "remove"
+          }
+        ]
+      },
+      {
         "type": "tips",
-        "helpText": "卸载会停止控制台与 OpenCode 服务。var 目录中的配置、日志和已下载版本会保留；如需彻底清理，请在卸载后手动删除应用数据。"
+        "helpText": "卸载会先停止控制台与 OpenCode 服务。无论选择哪一项，opencode 的会话数据（~/.opencode、~/.local/share/opencode）都不会被删除；如需彻底清理，请在卸载后手动删除。"
       }
     ]
   }

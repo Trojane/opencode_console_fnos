@@ -3,4 +3,26 @@ set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 "$SCRIPT_DIR/main" stop >/dev/null 2>&1 || true
+
+# 卸载向导选择：keep（默认，保留数据）| remove（删除全部数据）。
+# 字段名 remove_data 在 wizard/uninstall 里定义，平台以 wizard_<field> 传入。
+MODE="${wizard_remove_data:-keep}"
+VARDIR="${TRIM_PKGVAR:-}"
+
+if [ "$MODE" = "remove" ]; then
+  # 只允许删除应用自己的 var 目录。环境变量缺失/异常时宁可保留，也不能让
+  # rm -rf 打到 / 或 /var。
+  case "$VARDIR" in
+    ""|"/"|"/var"|"/var/apps"|"/var/apps/")
+      echo "卸载：数据目录异常（'$VARDIR'），已保留数据。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+      exit 0
+      ;;
+  esac
+  if [ -d "$VARDIR" ]; then
+    rm -rf -- "$VARDIR"
+  fi
+fi
+
+# 无论保留还是删除，都不动 opencode 的会话数据（~/.opencode、~/.local/share/opencode），
+# 那是用户资产，需要彻底清理时由用户手动删除。
 exit 0
