@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.3.0
+version=2.3.1
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -13,4 +13,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.3.0：①工作目录改走飞牛网页授权页（扩展宿主里 SDK 的 pickFile 无响应、pickUserFile 是未实现占位），点击后打开 /app-auth/pick-user-file，选完目录自动回填并启动 opencode；②支持在新标签完成授权后自动收起引导；③设置页工作目录同步改用该授权页
+changelog=2.3.1：①移除工作目录选择功能（不再弹新窗口）；②默认工作目录固定为 @appshare/opencode-console/workspace，安装与启动时自动创建；③设置页只读显示默认位置；④插件页只保留「本地上传」；⑤配置为空时后端使用该默认路径，绝不回退到应用安装目录

@@ -583,32 +583,36 @@ func (m *OpencodeManager) effectiveHome() string {
 // 而失效。启动前必须再校验一次：一个不存在的 cwd 会让 exec.Start 直接失败，表现为
 // 「opencode 起不来」，比退回安装目录糟得多。校验失败只记 WARN（并在状态里体现），
 // 不阻断启动。
-// workspaceDir 返回 opencode 进程的工作目录（cwd）：必须是用户在安装向导里填写、
-// 或在控制台「设置 → 工作目录」里选择的绝对路径。
+// validWorkspace 校验一个目录能否作为 opencode 的 cwd：绝对路径、存在、是目录。
+func validWorkspace(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || !filepath.IsAbs(p) {
+		return ""
+	}
+	st, err := os.Stat(p)
+	if err != nil || !st.IsDir() {
+		return ""
+	}
+	return p
+}
+
+// workspaceDir 返回 opencode 进程的工作目录（cwd）。
 //
-// 2.2.7 起**不再回退到应用安装目录**（TRIM_APPDEST，即 /volx/@appcenter/<app>）：
-// target 是只读的应用代码目录，按飞牛规范不能当作用户工作目录；回退会表现为
-// 「新建项目落在 /vol2/@appcenter/opencodeconsole」。未配置/失效时返回空字符串，
-// 由 Start 明确报错并引导用户去设置。
+// 顺序：配置里的 workspace → 默认值（@appshare/opencode-console/workspace，
+// 由 cmd/main 通过 OPENCODE_DEFAULT_WORKSPACE 注入）→ 空。
+// 2.2.7 起**绝不回退到应用安装目录**（TRIM_APPDEST，/volx/@appcenter/<app>）：
+// target 是只读的应用代码目录，回退会表现为「新建项目落在 @appcenter」。
+// 返回空由 Start 明确报错，而不是静默用错目录。
 func (m *OpencodeManager) workspaceDir() string {
-	ws := GetConfig().Workspace
-	if ws == "" {
-		return ""
+	if ws := validWorkspace(GetConfig().Workspace); ws != "" {
+		return ws
 	}
-	if !filepath.IsAbs(ws) {
-		m.logWarn("[opencode] configured workspace %q is not an absolute path", ws)
-		return ""
+	if m.renv != nil {
+		if ws := validWorkspace(m.renv.DefaultWorkspace); ws != "" {
+			return ws
+		}
 	}
-	st, err := os.Stat(ws)
-	if err != nil {
-		m.logWarn("[opencode] configured workspace %q is not accessible (%v)", ws, err)
-		return ""
-	}
-	if !st.IsDir() {
-		m.logWarn("[opencode] configured workspace %q is not a directory", ws)
-		return ""
-	}
-	return ws
+	return ""
 }
 
 // bindAddr 返回 opencode 的绑定地址（仅用于日志与界面展示，真正生效的是启动参数）。
@@ -637,19 +641,9 @@ type WorkspaceInfo struct {
 func (m *OpencodeManager) WorkspaceInfo() WorkspaceInfo {
 	cfg := GetConfig()
 	info := WorkspaceInfo{Path: cfg.Workspace, Effective: m.workspaceDir()}
-	info.Configured = cfg.Workspace != ""
-	if cfg.Workspace != "" {
-		if !filepath.IsAbs(cfg.Workspace) {
-			info.Configured = false
-			info.Error = "not an absolute path"
-		} else if st, err := os.Stat(cfg.Workspace); err != nil {
-			info.Configured = false
-			info.Error = err.Error()
-		} else if !st.IsDir() {
-			info.Configured = false
-			info.Error = "not a directory"
-		}
-	} else {
+	// 默认路径（@appshare/opencode-console/workspace）也算已配置
+	info.Configured = info.Effective != ""
+	if !info.Configured {
 		info.Error = "workspace not configured"
 	}
 	m.mu.Lock()

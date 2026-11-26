@@ -9,8 +9,6 @@ import { useConsolePluginsStore } from '@/stores/consolePlugins'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { copyText } from '@/utils/clipboard'
-import { buildFnosAuthURL, rememberFnosAuthState } from '@/utils/fnosAuth'
-import { randomId } from '@/utils/randomId'
 import { icons } from '@/utils/icons'
 
 // 「OpenCode 设置」页：只放 opencode 服务本身的东西（运行状态、绑定地址、工作目录、
@@ -28,7 +26,6 @@ const consolePlugins = useConsolePluginsStore()
 const ws = ref<WorkspaceInfo | null>(null)
 const remoteBusy = ref(false)
 const restarting = ref(false)
-const pickingWorkspace = ref(false)
 
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
@@ -213,36 +210,6 @@ async function enableRemoteAndRestart() {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
     fixing.value = false
-  }
-}
-
-// 选择工作目录：走飞牛平台网页授权页（/app-auth/pick-user-file）。
-// 扩展宿主里 SDK 的 pickUserFile 是未实现占位、pickFile 宿主不应答，只有这条通路可靠。
-// 授权完成后整页回到设置页，结果由 App 级的 WorkspaceSetupGate 按 ws_pick 标记消费。
-async function pickWorkspace() {
-  if (pickingWorkspace.value) return
-  pickingWorkspace.value = true
-  try {
-    let appName = settings.runtime?.appName || ''
-    if (!appName) {
-      await settings.load()
-      appName = settings.runtime?.appName || 'opencodeconsole'
-    }
-    const state = randomId()
-    rememberFnosAuthState(state)
-    const url = new URL(document.baseURI)
-    url.searchParams.set('view', 'ocsettings')
-    url.searchParams.set('ws_pick', '1')
-    const auth = buildFnosAuthURL({
-      appName,
-      redirectUri: url.toString(),
-      state,
-      directory: true
-    })
-    window.location.replace(auth)
-  } catch (e) {
-    toast.show(uiErrText(e, t('common_op_failed')), 'error')
-    pickingWorkspace.value = false
   }
 }
 
@@ -432,11 +399,9 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="ws?.restartRequired" class="text-[11px] text-warning-ink mt-1">{{ t('oc_workdir_pending') }}</div>
         </div>
-        <div class="mt-auto pt-4">
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="pickingWorkspace" @click="pickWorkspace">
-            {{ pickingWorkspace ? t('oc_workdir_picking') : t('oc_workdir_pick') }}
-          </button>
-        </div>
+        <p class="mt-auto pt-4 text-[11px] text-ink-faint dark:text-[#8A8A92]">
+          {{ t('oc_workdir_default_hint') }}
+        </p>
       </section>
 
       <!-- ⑥ 更多设置：与工作目录并排，凑满两列 -->

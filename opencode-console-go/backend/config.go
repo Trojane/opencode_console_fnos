@@ -127,6 +127,10 @@ type RuntimeEnv struct {
 	TRIMAppName     string
 	Path            string
 	Home            string
+	// DefaultWorkspace 是「配置里没有工作目录」时的默认值：数据共享目录下的
+	// opencode-console/workspace（由 cmd/main 通过 OPENCODE_DEFAULT_WORKSPACE 注入）。
+	// 注意仍然**不回退**到应用安装目录（target 是只读代码目录）。
+	DefaultWorkspace string
 	// OpencodeHome 是 opencode 的**数据根**（`$DSH_HOME`，opencode 自己解析为「显式配置 > $DSH_HOME >
 	// ~/.opencode」，见 @opencode/cli-home-paths 的 resolveOpencodeHome）。平台启动脚本会注入它
 	// （实测本机为 $HOME/.opencode），控制台里只有凭据文件按它定位（见 accountCredentialsPath）——
@@ -201,24 +205,25 @@ func loadRuntimeEnv() RuntimeEnv {
 	quickCmdsFile := quickCmdsFileFor(dataDir)
 	sessionDir := sessionDirFor(dataDir)
 	return RuntimeEnv{
-		DataDir:         dataDir,
-		ConfigFile:      filepath.Join(dataDir, "config.json"),
-		AdminSock:       envOr("OPENCODE_ADMIN_SOCK", filepath.Join(appDest, "app.sock")),
-		AdminBaseURL:    envOr("OPENCODE_ADMIN_BASEURL", "/app/OpenCode"),
-		LogFile:         filepath.Join(dataDir, "opencode.log"),
-		PidFile:         filepath.Join(dataDir, "opencode-console.pid"),
-		OpencodePidFile: filepath.Join(dataDir, "opencode.pid"),
-		TRIMApiToken:    os.Getenv("TRIM_API_TOKEN"),
-		TRIMAppDest:     appDest,
-		TRIMAppName:     appName,
-		Path:            os.Getenv("PATH"),
-		Home:            home,
-		OpencodeHome:    opencodeHome,
-		PnpmHome:        os.Getenv("PNPM_HOME"),
-		Lang:            os.Getenv("TRIM_SYS_LANGUAGE"),
-		QuickCmdsFile:   quickCmdsFile,
-		SessionDir:      sessionDir,
-		OpencodeEnvFile: filepath.Join(dataDir, opencodeEnvFileName),
+		DataDir:          dataDir,
+		ConfigFile:       filepath.Join(dataDir, "config.json"),
+		AdminSock:        envOr("OPENCODE_ADMIN_SOCK", filepath.Join(appDest, "app.sock")),
+		AdminBaseURL:     envOr("OPENCODE_ADMIN_BASEURL", "/app/OpenCode"),
+		LogFile:          filepath.Join(dataDir, "opencode.log"),
+		PidFile:          filepath.Join(dataDir, "opencode-console.pid"),
+		OpencodePidFile:  filepath.Join(dataDir, "opencode.pid"),
+		TRIMApiToken:     os.Getenv("TRIM_API_TOKEN"),
+		TRIMAppDest:      appDest,
+		TRIMAppName:      appName,
+		Path:             os.Getenv("PATH"),
+		Home:             home,
+		DefaultWorkspace: os.Getenv("OPENCODE_DEFAULT_WORKSPACE"),
+		OpencodeHome:     opencodeHome,
+		PnpmHome:         os.Getenv("PNPM_HOME"),
+		Lang:             os.Getenv("TRIM_SYS_LANGUAGE"),
+		QuickCmdsFile:    quickCmdsFile,
+		SessionDir:       sessionDir,
+		OpencodeEnvFile:  filepath.Join(dataDir, opencodeEnvFileName),
 		// 主密钥：优先 OPENCODE_MASTER_KEY（外部注入的 32 字节 base64/hex），
 		// 否则用数据目录里的 master.key（缺失时自动生成 0600）。
 		MasterKey:     os.Getenv("OPENCODE_MASTER_KEY"),

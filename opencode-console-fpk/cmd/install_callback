@@ -12,14 +12,18 @@ if [ -x "$SCRIPT_DIR/migrate_data" ]; then
   "$SCRIPT_DIR/migrate_data" >/dev/null 2>&1 || true
 fi
 
-# 工作目录不在安装阶段收集：飞牛向导只有文本/下拉等控件，没有目录选择器。
-# 装完首次打开控制台时由 WorkspaceSetupGate 调飞牛目录选择器（选择即授权）写入。
-# 这里只在旧包/手工传了 wizard_workspace 时透传一个合法值，空值保持空、交给前端引导。
-WORKSPACE=$(printf '%s' "${wizard_workspace:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-case "$WORKSPACE" in
-  /*) ;;
-  *) WORKSPACE="" ;;
-esac
+# 默认工作目录：数据共享目录下的 workspace（用户可在文件管理器里查看/备份）。
+# 这里只负责把目录建出来；config.json 不写 workspace，后端在配置为空时用
+# OPENCODE_DEFAULT_WORKSPACE 作为默认值（见 cmd/main 与 backend/opencode_manager.go）。
+SHARE_ROOT="${TRIM_DATA_SHARE_PATHS%%:*}"
+if [ -z "$SHARE_ROOT" ]; then
+  for cand in /vol*/@appshare/opencode-console /var/apps/opencodeconsole/share/opencode-console; do
+    if [ -d "$cand" ]; then SHARE_ROOT="$cand"; break; fi
+  done
+fi
+if [ -n "$SHARE_ROOT" ]; then
+  mkdir -p "$SHARE_ROOT/workspace" 2>/dev/null || true
+fi
 
 NODE_BIN=""
 if command -v node >/dev/null 2>&1; then
@@ -30,16 +34,16 @@ else
   done
 fi
 
-# 生成/修补 config.json：
+# 生成 config.json：
 #   - 首次安装：写一份完整默认配置（端口与后端 defaultConfig 一致 14567，configVersion=2）；
-#   - 保留数据重装：已有配置原样保留，只在 workspace 为空时补上向导值，
-#     不覆盖用户之前改过的端口/密码/镜像源。
+#   - 保留数据重装：已有配置原样保留，不覆盖用户改过的端口/密码/镜像源。
+# 不写 workspace：默认位置由 cmd/main 的 OPENCODE_DEFAULT_WORKSPACE 提供，
+# 这样换存储空间/换卷时路径会自动跟着共享目录走，不会留下写死的旧路径。
 if [ -n "$NODE_BIN" ]; then
-  OC_VAR_DIR="$VARDIR" OC_WORKSPACE="$WORKSPACE" "$NODE_BIN" - <<'NODE'
+  OC_VAR_DIR="$VARDIR" "$NODE_BIN" - <<'NODE'
 const fs = require('fs');
 const path = require('path');
 const varDir = process.env.OC_VAR_DIR;
-const workspace = process.env.OC_WORKSPACE || '';
 const target = path.join(varDir, 'config.json');
 
 let cfg = null;
@@ -55,8 +59,8 @@ if (!cfg || typeof cfg !== 'object') {
     testUrl: 'https://registry.npmjs.org'
   };
 }
-// 只在没有工作目录时补：重装保留数据时尊重用户上次的选择
-if (!cfg.workspace) cfg.workspace = workspace;
+// 不写 workspace：配置里留空时后端会用 OPENCODE_DEFAULT_WORKSPACE
+// （@appshare/opencode-console/workspace），换存储空间也能自动跟随。
 
 fs.writeFileSync(target, JSON.stringify(cfg, null, 2) + '\n');
 NODE

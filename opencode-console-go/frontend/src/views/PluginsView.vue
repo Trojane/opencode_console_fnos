@@ -16,8 +16,6 @@ import PluginInstallDialog from '@/components/PluginInstallDialog.vue'
 import PluginDetailDialog from '@/components/PluginDetailDialog.vue'
 import { icons } from '@/utils/icons'
 import { copyText } from '@/utils/clipboard'
-import { buildFnosAuthURL, rememberFnosAuthState } from '@/utils/fnosAuth'
-import { randomId } from '@/utils/randomId'
 import { captureScroll, restoreScroll } from '@/utils/scroll'
 import { usePluginInstall } from '@/composables/usePluginInstall'
 import { usePluginUpdateChecks } from '@/composables/usePluginUpdateChecks'
@@ -30,9 +28,6 @@ const { plugins, pluginsLoading } = storeToRefs(store)
 // 对应页签（例如增强插件带 features:["directories"] → 侧边栏出现「目录」）。
 const consolePlugins = useConsolePluginsStore()
 const consoleFileInput = ref<HTMLInputElement | null>(null)
-// 「上传插件包」先选来源：NAS（宿主文件选择器）/ 本地（input[type=file]）。
-// 不再让用户手填 NAS 路径 —— 普通用户拿不到绝对路径，输错只会得到一条报错。
-const uploadMenuOpen = ref(false)
 const consoleBusy = ref('')
 const consoleUploading = ref(false)
 // 装完如果需要重启才生效，就弹这个：opencode 可直接重启，应用本身只能提示去应用中心
@@ -86,13 +81,7 @@ async function uninstallConsolePlugin(id: string) {
   }
 }
 
-function toggleUploadMenu() {
-  if (consoleUploading.value) return
-  uploadMenuOpen.value = !uploadMenuOpen.value
-}
-
 function pickConsolePackage() {
-  uploadMenuOpen.value = false
   consoleFileInput.value?.click()
 }
 
@@ -113,36 +102,6 @@ async function onConsoleFilePicked(ev: Event) {
   }
 }
 
-// 从 NAS 选择：走飞牛平台网页授权页（扩展宿主里 SDK 的选择器都不可用）。
-// 选完平台带着 path 跳回插件页，由 App 级的 WorkspaceSetupGate 按 plugin_pick
-// 标记调用安装接口；页面整体重载后插件列表自然是最新的。
-async function pickNasPackage() {
-  uploadMenuOpen.value = false
-  if (consoleBusy.value) return
-  consoleBusy.value = 'nas'
-  try {
-    let appName = settingsStore.runtime?.appName || ''
-    if (!appName) {
-      await settingsStore.load()
-      appName = settingsStore.runtime?.appName || 'opencodeconsole'
-    }
-    const state = randomId()
-    rememberFnosAuthState(state)
-    const url = new URL(document.baseURI)
-    url.searchParams.set('view', 'plugins')
-    url.searchParams.set('plugin_pick', '1')
-    const auth = buildFnosAuthURL({
-      appName,
-      redirectUri: url.toString(),
-      state,
-      directory: false
-    })
-    window.location.replace(auth)
-  } catch (e) {
-    toast.show(uiErrText(e, t('common_op_failed')), 'error')
-    consoleBusy.value = ''
-  }
-}
 const settingsStore = useSettingsStore()
 const toast = useToastStore()
 const { t } = useI18n()
@@ -591,32 +550,11 @@ onBeforeUnmount(() => {
           <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('console_plugin_title') }}</h2>
           <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('console_plugin_desc') }}</p>
         </div>
-        <div class="relative flex items-center gap-2 flex-shrink-0">
+        <div class="flex items-center gap-2 flex-shrink-0">
           <input ref="consoleFileInput" type="file" accept=".zip" class="hidden" @change="onConsoleFilePicked" />
-          <button
-            class="g-btn-secondary h-8 px-3 text-xs"
-            :disabled="consoleUploading"
-            :aria-expanded="uploadMenuOpen"
-            @click="toggleUploadMenu"
-          >
+          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="consoleUploading" @click="pickConsolePackage">
             {{ consoleUploading ? t('console_plugin_uploading') : t('console_plugin_upload') }}
           </button>
-          <!-- 点遮罩关闭菜单；菜单本体 z-20 -->
-          <div v-if="uploadMenuOpen" class="fixed inset-0 z-10" @click="uploadMenuOpen = false"></div>
-          <div
-            v-if="uploadMenuOpen"
-            class="absolute right-0 top-9 z-20 w-40 overflow-hidden rounded-lg border border-line bg-white shadow-lg dark:border-[#2A2A32] dark:bg-[#1C1C22]"
-          >
-            <button
-              class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
-              :disabled="!!consoleBusy"
-              @click="pickNasPackage"
-            >{{ t('console_plugin_from_nas') }}</button>
-            <button
-              class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
-              @click="pickConsolePackage"
-            >{{ t('console_plugin_from_local') }}</button>
-          </div>
         </div>
       </div>
 

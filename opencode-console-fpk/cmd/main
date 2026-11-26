@@ -117,6 +117,21 @@ start() {
   export OPENCODE_ADMIN_SOCK="$APPDIR/opencodeconsole.sock"
   export OPENCODE_ADMIN_BASEURL="/app/opencodeconsole"
   export OPENCODE_AUTOSTART="${OPENCODE_AUTOSTART:-1}"
+
+  # 默认工作目录：数据共享目录下的 workspace（用户能在文件管理器里看到、可备份）。
+  # 优先用平台注入的 TRIM_DATA_SHARE_PATHS；没有就按标准共享路径找。
+  # 只作为「配置为空时」的默认值，不再让用户选目录（2026-11-26 决定）。
+  SHARE_ROOT="${TRIM_DATA_SHARE_PATHS%%:*}"
+  if [ -z "$SHARE_ROOT" ]; then
+    for cand in /vol*/@appshare/opencode-console /var/apps/opencodeconsole/share/opencode-console; do
+      if [ -d "$cand" ]; then SHARE_ROOT="$cand"; break; fi
+    done
+  fi
+  if [ -n "$SHARE_ROOT" ]; then
+    DEFAULT_WORKSPACE="$SHARE_ROOT/workspace"
+    mkdir -p "$DEFAULT_WORKSPACE" 2>/dev/null || true
+    export OPENCODE_DEFAULT_WORKSPACE="$DEFAULT_WORKSPACE"
+  fi
   # opencode serve 内部端口（用户可在设置页改），与反代端口分离
   export TARGET_PORT="${TARGET_PORT:-14567}"
   nohup "$BIN" >> "$LOG_FILE" 2>&1 &
