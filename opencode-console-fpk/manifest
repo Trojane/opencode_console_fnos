@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.3.2
+version=2.3.3
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -13,4 +13,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.3.2：①插件页恢复「从 NAS 选择」，照增强插件的方式用 openAppAuth 打开平台文件授权页，callback.html 回传后自动安装；②宿主不支持时自动在新标签打开独立页面再拉起；③同时保留「从本地上传」
+changelog=2.3.3：①插件页「从 NAS 选择」改为列出共享目录里的插件包（.zip / 已解压目录），点选即安装，不再弹浏览器窗口；②把插件包放到 @appshare/opencode-console/ 即可在列表里看到；③保留从本地上传

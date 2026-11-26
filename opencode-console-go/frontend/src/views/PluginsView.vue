@@ -6,7 +6,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useConsolePluginsStore } from '@/stores/consolePlugins'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, uiText, useI18n, type I18nKey } from '@/composables/useI18n'
-import { api, type PluginInfo, type PluginUpdateEntry } from '@/serverapi'
+import { api, type PluginInfo, type PluginUpdateEntry, type ConsolePluginPackage } from '@/serverapi'
 import { countByFilter, filterPlugins, type FilterCounts, type PluginFilter } from '@/utils/pluginFilter'
 import { resolveCardUpdates } from '@/utils/pluginUpdates'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -16,7 +16,6 @@ import PluginInstallDialog from '@/components/PluginInstallDialog.vue'
 import PluginDetailDialog from '@/components/PluginDetailDialog.vue'
 import { icons } from '@/utils/icons'
 import { copyText } from '@/utils/clipboard'
-import { trimAppReady } from '@/utils/trimApp'
 import { captureScroll, restoreScroll } from '@/utils/scroll'
 import { usePluginInstall } from '@/composables/usePluginInstall'
 import { usePluginUpdateChecks } from '@/composables/usePluginUpdateChecks'
@@ -94,50 +93,33 @@ function pickConsolePackage() {
   consoleFileInput.value?.click()
 }
 
-// 从 NAS 选择插件包：照抄增强插件（opencode_console_provider_fnos）的做法 ——
-// 用 SDK 的 openAppAuth('pickUserFile') 打开平台网页授权页选文件，
-// 结果经 callback.html 用 postMessage 回传（见 onAuthMessage）。
-// 扩展宿主里 openAppAuth 若被拒，则在新标签打开独立页面（isStandaloneWeb），
-// 由那边再拉起授权。
-async function pickNasPackage() {
+const packagesOpen = ref(false)
+const packagesLoading = ref(false)
+const packages = ref<ConsolePluginPackage[]>([])
+const packagesDirs = ref<string[]>([])
+
+// 「从 NAS 选择」= 列出共享目录里的插件包。
+// 扩展宿主没有原生文件选择器（pickUserFile 是未实现占位、openAppAuth 只能开网页），
+// 所以不让用户弹窗浏览整个 NAS：把 .zip 放进共享目录，这里直接列出来点选。
+async function openPackages() {
   uploadMenuOpen.value = false
-  if (consoleBusy.value) return
-  const appName = settingsStore.runtime?.appName || 'opencodeconsole'
-  const basePath = new URL(document.baseURI).pathname.replace(/\/$/, '')
-  const redirectUri = window.location.origin + basePath + '/callback.html'
-  consoleBusy.value = 'nas'
+  packagesOpen.value = true
+  packagesLoading.value = true
+  packages.value = []
   try {
-    const sdk = await trimAppReady()
-    if (!sdk) throw new Error('host bridge not ready')
-    await sdk.openAppAuth('pickUserFile', {
-      appName,
-      redirectUri,
-      directory: false,
-      sidebarGroup: ['myFiles', 'external', 'favorites', 'team']
-    })
-    toast.show(t('console_plugin_nas_wait'), 'info', 4000)
-    return
-  } catch {
-    // 宿主不支持 openAppAuth：回退到独立页面
+    const r = await api.consolePluginPackages()
+    packagesDirs.value = r.dirs
+    packages.value = r.packages
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
-    consoleBusy.value = ''
+    packagesLoading.value = false
   }
-  const url = new URL(document.baseURI)
-  url.searchParams.set('view', 'plugins')
-  url.searchParams.set('nas_pick', '1')
-  window.open(url.toString(), '_blank')
 }
 
-// callback.html 把授权结果 postMessage 回当前窗口：成功就安装选中的插件包。
-function onAuthMessage(event: MessageEvent) {
-  if (event.origin !== window.location.origin) return
-  if (event.data?.type !== 'opencode:auth-result') return
-  const result = event.data.result
-  // parseAppAuthCallback 的 path 可能是数组，也可能被序列化成字符串，两种都兼容
-  const picked = Array.isArray(result?.path) ? result.path[0] : result?.path
-  if (result?.status === 'success' && typeof picked === 'string' && picked) {
-    void installPackageFromPath(picked)
-  }
+async function choosePackage(p: ConsolePluginPackage) {
+  packagesOpen.value = false
+  await installPackageFromPath(p.path)
 }
 
 async function installPackageFromPath(path: string) {
@@ -562,15 +544,6 @@ async function installUpdate(p: PluginInfo) {
 }
 
 onMounted(() => {
-  // 平台授权页 → callback.html → postMessage 回来，在这里接收并安装
-  window.addEventListener('message', onAuthMessage)
-  // 独立页面（iframe 里弹不出授权时的回退）：进页面就自动拉起选择
-  if (new URLSearchParams(window.location.search).get('nas_pick') === '1') {
-    const u = new URL(window.location.href)
-    u.searchParams.delete('nas_pick')
-    window.history.replaceState(window.history.state, '', u.toString())
-    void pickNasPackage()
-  }
   void consolePlugins.load()
   // 命中缓存则直接使用，避免切换子页面时重复命令拉取
   store.loadPlugins()
@@ -596,7 +569,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('message', onAuthMessage)
   headerObserver?.disconnect()
   headerObserver = null
   if (backgroundTimer !== null) {
@@ -648,8 +620,8 @@ onBeforeUnmount(() => {
             <button
               class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
               :disabled="!!consoleBusy"
-              @click="pickNasPackage"
-            >{{ t('console_plugin_from_nas') }}</button>
+              @click="openPackages"
+            >{{ t('console_plugin_from_share') }}</button>
             <button
               class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
               @click="pickConsolePackage"
@@ -988,6 +960,53 @@ onBeforeUnmount(() => {
               :disabled="pluginRestarting"
               @click="doRestartOpencode"
             >{{ pluginRestarting ? t('console_plugin_restarting') : t('console_plugin_restart_now') }}</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 共享目录里的插件包：不弹系统选择器，直接列表点选 -->
+    <Teleport to="body">
+      <div
+        v-if="packagesOpen"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+        @click.self="packagesOpen = false"
+      >
+        <div class="w-full max-w-lg rounded-2xl border border-line bg-white p-5 shadow-2xl dark:border-[#2A2A32] dark:bg-[#1C1C22]">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('console_plugin_share_title') }}</h2>
+              <p class="mt-1 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('console_plugin_share_desc') }}</p>
+            </div>
+            <button class="g-btn-secondary h-8 flex-shrink-0 px-3 text-xs" @click="packagesOpen = false">
+              {{ t('console_plugin_share_close') }}
+            </button>
+          </div>
+          <div class="mt-4 max-h-[45vh] divide-y divide-line overflow-y-auto dark:divide-[#2A2A32]">
+            <button
+              v-for="pkg in packages"
+              :key="pkg.path"
+              class="flex w-full items-center justify-between gap-3 py-2.5 text-left"
+              @click="choosePackage(pkg)"
+            >
+              <span class="min-w-0">
+                <span class="block truncate text-sm text-ink dark:text-white">{{ pkg.name }}</span>
+                <span class="block truncate font-mono text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ pkg.path }}</span>
+              </span>
+              <span class="flex-shrink-0 rounded bg-brand/10 px-1.5 py-0.5 text-[10px] text-brand">
+                {{ pkg.kind === 'zip' ? 'ZIP' : t('console_plugin_share_dir') }}
+              </span>
+            </button>
+            <p v-if="packagesLoading" class="py-3 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('console_plugin_share_loading') }}</p>
+            <p v-else-if="!packages.length" class="py-3 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('console_plugin_share_empty') }}</p>
+          </div>
+          <div v-if="packagesDirs.length" class="mt-3 border-t border-line pt-3 dark:border-[#2A2A32]">
+            <p class="text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('console_plugin_share_dirs') }}</p>
+            <code
+              v-for="d in packagesDirs"
+              :key="d"
+              class="mt-0.5 block break-all font-mono text-[11px] text-ink-soft dark:text-[#A6A6AD]"
+            >{{ d }}</code>
           </div>
         </div>
       </div>

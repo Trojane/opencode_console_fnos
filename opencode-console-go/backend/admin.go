@@ -1484,6 +1484,8 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleConsolePluginUpload(w, r)
 		case p == "/api/console-plugins/install-path" && r.Method == http.MethodPost:
 			m.handleConsolePluginInstallPath(w, r)
+		case p == "/api/console-plugins/packages" && r.Method == http.MethodGet:
+			m.handleConsolePluginPackages(w, r)
 		case p == "/api/console-plugins/uninstall" && r.Method == http.MethodPost:
 			m.handleConsolePluginUninstall(w, r)
 		// 模型供应商（控制台插件 opencode-fnos-provider 的后端，见 providers.go）：

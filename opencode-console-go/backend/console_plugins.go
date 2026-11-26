@@ -456,3 +456,72 @@ func extractZipTo(zipPath, dst string) error {
 	}
 	return nil
 }
+
+// --- 共享目录里的插件包 ---
+
+// pluginPackageDirs 返回可以放插件包的目录：数据共享目录（TRIM_DATA_SHARE_PATHS）。
+//
+// 为什么需要：扩展宿主（飞牛桌面 iframe）里没有原生文件选择器，SDK 的 pickUserFile
+// 是未实现占位、openAppAuth 只能打开网页授权页。与其每次弹一个浏览器窗口，不如让
+// 用户把 plugin.zip 放进共享目录（文件管理器里就能上传），控制台直接列出来点选。
+func (m *AdminMux) pluginPackageDirs() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			return
+		}
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	if v := os.Getenv("TRIM_DATA_SHARE_PATHS"); v != "" {
+		for _, p := range strings.Split(v, ":") {
+			add(p)
+		}
+	}
+	if len(out) == 0 {
+		if matches, _ := filepath.Glob("/vol*/@appshare/opencode-console"); len(matches) > 0 {
+			for _, p := range matches {
+				add(p)
+			}
+		}
+	}
+	// 兜底：用户没授权共享目录时，至少有个固定的投放位置
+	add(filepath.Join(dataDirFromEnv(), "plugin-packages"))
+	return out
+}
+
+// handleConsolePluginPackages 列出共享目录下可安装的插件包：
+//   - 以 .zip 结尾的文件；
+//   - 含合法 plugin.json 的子目录（已解压的插件）。
+func (m *AdminMux) handleConsolePluginPackages(w http.ResponseWriter, r *http.Request) {
+	dirs := m.pluginPackageDirs()
+	type pkgEntry struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+		Kind string `json:"kind"` // zip | dir
+	}
+	list := make([]pkgEntry, 0)
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			if e.IsDir() {
+				if readConsolePlugin(p) != nil {
+					list = append(list, pkgEntry{Name: e.Name(), Path: p, Kind: "dir"})
+				}
+				continue
+			}
+			if strings.HasSuffix(strings.ToLower(e.Name()), ".zip") {
+				list = append(list, pkgEntry{Name: e.Name(), Path: p, Kind: "zip"})
+			}
+		}
+	}
+	writeJSON(w, map[string]interface{}{"dirs": dirs, "packages": list})
+}

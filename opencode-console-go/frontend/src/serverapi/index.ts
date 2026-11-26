@@ -73,6 +73,19 @@ export interface ConsolePluginsPayload {
   builtinDir: string
 }
 
+// 共享目录里可安装的插件包（GET /api/console-plugins/packages）。
+// 扩展宿主没有原生文件选择器，插件页改为列出共享目录里的 .zip / 已解压目录供点选。
+export interface ConsolePluginPackage {
+  name: string
+  path: string
+  kind: 'zip' | 'dir'
+}
+
+export interface ConsolePluginPackagesPayload {
+  dirs: string[]
+  packages: ConsolePluginPackage[]
+}
+
 // ===== 模型供应商（控制台插件 opencode-fnos-provider）=====
 //
 // 后端把 opencode.json 的两种供应商形态（老 provider / 新 providers）抹平成同一份结构，
@@ -867,6 +880,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ path })
     }),
+  // 共享目录里可安装的插件包（.zip / 已解压目录）：不弹系统选择器，直接列表选
+  consolePluginPackages: () =>
+    request<ConsolePluginPackagesPayload>('/api/console-plugins/packages'),
   uninstallConsolePlugin: (id: string) =>
     request<{ ok: boolean }>('/api/console-plugins/uninstall', {
       method: 'POST',
