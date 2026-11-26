@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.3.6
+version=2.3.7
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -16,4 +16,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.3.6：①修复对话报错 400 /「创建会话失败 Expected object」——反代补回原始 Content-Length，避免 chunked 转发让 opencode 读到空 body；②不再把应用安装目录（TRIM_APPDEST）传给 opencode，「打开目录」里不再出现 /volx/@appcenter/<app>
+changelog=2.3.7：①打开 opencode 版本弹窗时强制刷新版本列表；②版本弹窗的上游仓库改为 opencode 官方仓库（sst/opencode）；③反代在 chunked 请求时先读出 body 再补 Content-Length，彻底修复对话报错 400 /「创建会话失败 Expected object」

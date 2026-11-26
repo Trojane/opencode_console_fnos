@@ -194,18 +194,13 @@ function hasServerVersions(): boolean {
   return (serverVersions.value?.versions?.length ?? 0) > 0
 }
 
-// openServerDialog 打开 opencode 版本列表：先用后端快照兜底显示，再拉一次（避免显示别人
-// 刷新前的旧列表）；加载期间按钮禁用，不阻塞已装版本的切换/删除。
+// openServerDialog 打开 opencode 版本列表：先用后端快照兜底显示，同时**强制刷新一次**。
+// 列表会随上游发版变化，缓存可能是几分钟前的；有旧快照时先显示旧数据、刷新后替换，
+// 不会白屏。用户明确要求「打开就刷新」，所以不再判断 serverVersions 是否为空。
 async function openServerDialog() {
   serverDialogMounted.value = true
   serverDialogVisible.value = true
-  if (serverVersions.value) return
-  await refreshServerVersions(false)
-  // 后端缓存还没热（进程刚起、或从没联网拉过）时列表是空的：补一次强制刷新。
-  // 否则用户打开弹窗看到空列表，会以为「版本下载坏了」。
-  if (!hasServerVersions()) {
-    await refreshServerVersions(true)
-  }
+  await refreshServerVersions(true)
 }
 
 // refreshServerVersions 拉取版本列表；force 为 true 时强制联网刷新镜像源列表。

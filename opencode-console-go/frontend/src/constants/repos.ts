@@ -8,8 +8,8 @@
 export const repoSlugs = {
   // 本仓库（控制台与增强插件的源码；设置页「关于」弹窗用它）
   console: 'shuangji66/opencode',
-  // opencode 服务：上游 DeepSeek Opencode 仓库
-  opencode: 'deepseek-ai/deepseek-opencode',
+  // opencode 服务：官方仓库（版本来自 npm 的 opencode-ai 包）
+  opencode: 'sst/opencode',
   // 插件市场：opencode-market
   market: 'opencode-market/opencode-market',
   // 增强插件（opencode-fnos-advanced）：本仓库（包在该目录下）

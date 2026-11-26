@@ -1534,17 +1534,29 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		return
 	}
 	upstream := "http://" + checker.hostPort()
-	outReq, err := http.NewRequest(r.Method, upstream+r.URL.RequestURI(), r.Body)
+	// 请求体必须带着明确的 Content-Length 交给 opencode：
+	//   - http.NewRequest 对 io.ReadCloser 不推断长度，默认走 chunked；
+	//   - opencode（Node/Bun）在「chunked 且没有 content-length」时会把 POST body 读成空，
+	//     所有写接口报 400 `Expected object`（新建会话、refresh 等）。
+	// 长度未知（上游用 chunked 转发）时先把 body 读出来再重建，拿到确定长度。
+	var reqBody io.Reader = r.Body
+	contentLength := r.ContentLength
+	if r.Body != nil && r.ContentLength < 0 {
+		buf, rerr := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+		if rerr != nil {
+			http.Error(w, "Bad request body", http.StatusBadRequest)
+			return
+		}
+		reqBody = bytes.NewReader(buf)
+		contentLength = int64(len(buf))
+	}
+	outReq, err := http.NewRequest(r.Method, upstream+r.URL.RequestURI(), reqBody)
 	if err != nil {
 		http.Error(w, "Bad upstream request", http.StatusBadRequest)
 		return
 	}
-	// 必须显式带上原始 Content-Length。http.NewRequest 对 io.ReadCloser 不推断长度，
-	// 默认走 chunked；opencode（Node/Bun）在 chunked 且无 length 时会把 POST body
-	// 读成空，于是所有写接口报 400 `Expected object`（新建会话、刷新等）。
-	// 只在长度已知时设置，并清掉 TransferEncoding，避免两个 framing 头打架。
-	if r.ContentLength >= 0 {
-		outReq.ContentLength = r.ContentLength
+	if contentLength >= 0 {
+		outReq.ContentLength = contentLength
 		outReq.TransferEncoding = nil
 	}
 	outReq.Header = r.Header.Clone()
@@ -1588,6 +1600,13 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		return
 	}
 	defer resp.Body.Close()
+	// 诊断：opencode 对写请求返回 4xx/5xx 时记一条（只记方法、路径、状态和实际发出的
+	// content-length，不记 body —— 可能含用户提示词）。用来区分「body 没送到」和
+	// 「opencode 自己拒绝了请求」，排查 400 Expected object 这类问题。
+	if resp.StatusCode >= 400 && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		logWarn("[proxy] %s %s -> %d (content-length=%d, sent-length=%d, transfer-encoding=%v)",
+			r.Method, r.URL.Path, resp.StatusCode, r.ContentLength, outReq.ContentLength, r.TransferEncoding)
+	}
 
 	// opencode 市场（opencode-market）一键自重启检测：前端点击“立即重启”会对
 	// POST /opencode-market/restart 发起请求，opencode-market 排定自重启后返回 200

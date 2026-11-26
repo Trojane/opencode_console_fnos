@@ -189,7 +189,7 @@ const {
         >
           <DialogCloseButton :label="t('dialog_close')" @close="emit('close')" />
 
-          <!-- 标题 + 上游仓库（deepseek-ai/deepseek-opencode）的 GitHub 裸图标外链，
+          <!-- 标题 + 上游仓库（sst/opencode）的 GitHub 裸图标外链，
                紧靠标题；右侧留出 X 的位置。与市场弹窗同一形态。 -->
           <div class="flex items-center gap-2 pr-11 mb-2">
             <h3 class="g-dialog-title !pr-0">{{ t('opencode_ver_dialog_title') }}</h3>
