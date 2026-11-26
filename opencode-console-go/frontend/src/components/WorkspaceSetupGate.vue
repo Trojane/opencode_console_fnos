@@ -2,83 +2,166 @@
 // 首次启动的工作目录引导。
 //
 // 为什么不在安装向导里选：飞牛 wizard 只有 text/password/radio/checkbox/select/
-// switch/tips 七种控件，**没有目录选择器**，只能让用户手填绝对路径 —— 既容易写错，
-// 也不会完成目录授权。这里改成「装完首次打开控制台时强制选一次」：
-//   - 调飞牛宿主目录选择器（pickUserFile directory:true），选择动作本身完成授权；
-//   - 没选之前盖一层不可关闭的遮罩，opencode 也不会启动（后端同样拒绝启动）；
-//   - 浏览器直连（无宿主）时给出明确提示，而不是让按钮点了没反应。
-import { onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+// switch/tips 七种控件，没有目录选择器。
+// 为什么不用 SDK 的原生选择器：在扩展宿主（飞牛桌面 iframe）里
+//   - pickUserFile / pickSharedFile 是 `Te()` 占位，调用即抛 NotSupportedInExtensionHost；
+//   - pickFile 走 request 但宿主不应答（timeoutMs 为 null），Promise 永久 pending。
+// 唯一可靠的通路是平台网页授权页 `/app-auth/pick-user-file`（见 utils/fnosAuth.ts）：
+// 打开它选目录 → 平台带着 status/path 跳回控制台 → 这里解析并写入 workspace。
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, type WorkspaceInfo } from '@/serverapi'
-import { trimAppReady } from '@/utils/trimApp'
+import {
+  buildFnosAuthURL,
+  readFnosAuthReturn,
+  rememberFnosAuthState,
+  stripFnosAuthReturn,
+  takeFnosAuthState
+} from '@/utils/fnosAuth'
+import { randomId } from '@/utils/randomId'
+import { useSettingsStore } from '@/stores/settings'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { useToastStore } from '@/stores/toast'
 
 const { t } = useI18n()
 const toast = useToastStore()
-const route = useRoute()
+const settings = useSettingsStore()
 
 const ws = ref<WorkspaceInfo | null>(null)
 const checking = ref(true)
 const picking = ref(false)
-const hostMissing = ref(false)
 // 错误直接显示在卡片里，不走 toast：遮罩层级高于 toast，弹在下面用户看不见。
 const errorText = ref('')
+let pollTimer: number | undefined
 
 async function refresh() {
   try {
     ws.value = await api.workspace()
   } catch {
-    // 未登录 / 后端未就绪：保持 null，不弹引导（登录后路由变化会再试）
+    // 未登录 / 后端未就绪：保持 null，不弹引导（登录后轮询会再试）
     ws.value = null
   } finally {
     checking.value = false
   }
 }
 
-onMounted(refresh)
-// 登录成功后会跳转一次路由：之前因 401 没拿到状态的，这里补一次。
-watch(
-  () => route.fullPath,
-  () => {
-    if (!ws.value) void refresh()
+/** 控制台自身的回跳地址：授权完成后平台把结果拼到这里。 */
+function workspaceReturnURL(): string {
+  const url = new URL(document.baseURI)
+  url.searchParams.set('ws_pick', '1')
+  return url.toString()
+}
+
+/**
+ * 消费平台授权页带回的结果（status / path / state）。
+ * 授权页可能在新标签完成（见 choose），也可能同窗口跳回来，两种都走这里。
+ *
+ * 一个入口服务两种用途，用 URL 标记区分：
+ *   ws_pick=1     → 选择好的目录写入 workspace
+ *   plugin_pick=1 → 选择好的 zip/目录当作插件包安装
+ */
+async function consumeAuthReturn() {
+  const ret = readFnosAuthReturn()
+  if (!ret) return
+  const isPluginPick = new URLSearchParams(window.location.search).get('plugin_pick') === '1'
+  const expected = takeFnosAuthState()
+  stripFnosAuthReturn()
+  // 两个用途标记只用于识别回跳，用完清掉（stripFnosAuthReturn 不管它们）
+  try {
+    const url = new URL(window.location.href)
+    let dirty = false
+    for (const key of ['ws_pick', 'plugin_pick']) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key)
+        dirty = true
+      }
+    }
+    if (dirty) window.history.replaceState(window.history.state, '', url.toString())
+  } catch {
+    /* 地址栏清理失败不影响结果 */
   }
-)
+
+  if (expected && ret.state && ret.state !== expected) {
+    errorText.value = t('common_op_failed')
+    return
+  }
+  if (ret.status === 'success' && ret.path[0]) {
+    try {
+      if (isPluginPick) {
+        await api.installConsolePluginPath(ret.path[0])
+        toast.show(t('console_plugin_installed'), 'success')
+      } else {
+        ws.value = await api.setWorkspace(ret.path[0])
+        toast.show(t('oc_workdir_saved'), 'success')
+        // opencode 之前因为没有工作目录启动失败：设好后自动拉起。
+        if (ws.value && !ws.value.running) {
+          await api.opencodeStart().catch(() => undefined)
+        }
+      }
+    } catch (e) {
+      errorText.value = uiErrText(e, t('common_op_failed'))
+    }
+    return
+  }
+  if (ret.status === 'cancel') {
+    errorText.value = t('ws_setup_no_selection')
+    return
+  }
+  errorText.value = ret.error || t('common_op_failed')
+}
 
 async function choose() {
   if (picking.value) return
-  hostMissing.value = false
   errorText.value = ''
-  // 先置 picking：等待宿主握手最多 10 秒，不给反馈用户会以为按钮坏了。
   picking.value = true
   try {
-    const sdk = await trimAppReady()
-    if (!sdk) {
-      hostMissing.value = true
-      return
+    let appName = settings.runtime?.appName || ''
+    if (!appName) {
+      await settings.load()
+      appName = settings.runtime?.appName || 'opencodeconsole'
     }
-    // pickFile 是飞牛桌面（extension host）里唯一可用的选择接口：
-    // pickUserFile / pickSharedFile 是 NotSupportedInExtensionHost 占位，调用即抛错。
-    // 返回值直接是路径数组，不需要 AppBridgeResponse 包装。
-    const paths = await sdk.pickFile({ directory: true })
-    const path = paths?.[0]
-    if (!path) {
-      errorText.value = t('ws_setup_no_selection')
-      return
+    const state = randomId()
+    rememberFnosAuthState(state)
+    const url = buildFnosAuthURL({
+      appName,
+      redirectUri: workspaceReturnURL(),
+      state,
+      directory: true
+    })
+    // 优先新标签：授权页在 iframe 里可能被平台的 sandbox / X-Frame-Options 拒绝。
+    // 弹窗被拦截时退回同窗口跳转（授权完成后整页回到控制台）。
+    let opened: Window | null = null
+    try {
+      opened = window.open(url, '_blank')
+    } catch {
+      opened = null
     }
-    ws.value = await api.setWorkspace(path)
-    toast.show(t('oc_workdir_saved'), 'success')
-    // opencode 之前因为没有工作目录启动失败：设好后自动拉起，用户不用再点一次。
-    if (ws.value && !ws.value.running) {
-      await api.opencodeStart().catch(() => undefined)
-    }
-    await refresh()
+    if (!opened) window.location.replace(url)
   } catch (e) {
     errorText.value = uiErrText(e, t('common_op_failed'))
   } finally {
     picking.value = false
   }
 }
+
+onMounted(async () => {
+  await consumeAuthReturn()
+  await refresh()
+  // 授权可能在新标签页完成：轮询后端，配置好了就自动收起遮罩。
+  pollTimer = window.setInterval(() => {
+    if (ws.value?.effective) {
+      if (pollTimer) {
+        window.clearInterval(pollTimer)
+        pollTimer = undefined
+      }
+      return
+    }
+    void refresh()
+  }, 2500)
+})
+
+onBeforeUnmount(() => {
+  if (pollTimer) window.clearInterval(pollTimer)
+})
 </script>
 
 <template>
@@ -97,9 +180,6 @@ async function choose() {
       </p>
       <p v-if="ws.error" class="mt-2 font-mono text-[11px] text-ink-faint dark:text-[#8A8A92]">
         {{ ws.error }}
-      </p>
-      <p v-if="hostMissing" class="mt-3 rounded-lg bg-warning/[0.08] px-3 py-2 text-xs leading-relaxed text-warning-ink">
-        {{ t('ws_setup_host_required') }}
       </p>
       <p v-if="errorText" class="mt-3 rounded-lg bg-warning/[0.08] px-3 py-2 text-xs leading-relaxed text-warning-ink">
         {{ errorText }}

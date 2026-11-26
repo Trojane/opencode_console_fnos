@@ -16,7 +16,8 @@ import PluginInstallDialog from '@/components/PluginInstallDialog.vue'
 import PluginDetailDialog from '@/components/PluginDetailDialog.vue'
 import { icons } from '@/utils/icons'
 import { copyText } from '@/utils/clipboard'
-import { trimAppReady } from '@/utils/trimApp'
+import { buildFnosAuthURL, rememberFnosAuthState } from '@/utils/fnosAuth'
+import { randomId } from '@/utils/randomId'
 import { captureScroll, restoreScroll } from '@/utils/scroll'
 import { usePluginInstall } from '@/composables/usePluginInstall'
 import { usePluginUpdateChecks } from '@/composables/usePluginUpdateChecks'
@@ -112,29 +113,33 @@ async function onConsoleFilePicked(ev: Event) {
   }
 }
 
-// 从 NAS 选择：走宿主桥接的文件选择器，拿到绝对路径后交给后端 install-path。
-// 浏览器直连（没有飞牛宿主）时没有这个选择器，给出明确提示而不是静默无响应。
+// 从 NAS 选择：走飞牛平台网页授权页（扩展宿主里 SDK 的选择器都不可用）。
+// 选完平台带着 path 跳回插件页，由 App 级的 WorkspaceSetupGate 按 plugin_pick
+// 标记调用安装接口；页面整体重载后插件列表自然是最新的。
 async function pickNasPackage() {
   uploadMenuOpen.value = false
   if (consoleBusy.value) return
-  const sdk = await trimAppReady()
-  if (!sdk) {
-    toast.show(t('console_plugin_nas_requires_app'), 'error')
-    return
-  }
+  consoleBusy.value = 'nas'
   try {
-    // pickFile 是扩展宿主（飞牛桌面）里唯一可用的选择接口：
-    // pickUserFile / pickSharedFile 都是 NotSupportedInExtensionHost 占位，调用即抛错。
-    const paths = await sdk.pickFile({ directory: false })
-    const path = paths?.[0]
-    if (!path) return
-    consoleBusy.value = 'nas'
-    const restart = await consolePlugins.installFromPath(path)
-    toast.show(t('console_plugin_installed'), 'success')
-    maybeAskRestart(restart, path)
+    let appName = settingsStore.runtime?.appName || ''
+    if (!appName) {
+      await settingsStore.load()
+      appName = settingsStore.runtime?.appName || 'opencodeconsole'
+    }
+    const state = randomId()
+    rememberFnosAuthState(state)
+    const url = new URL(document.baseURI)
+    url.searchParams.set('view', 'plugins')
+    url.searchParams.set('plugin_pick', '1')
+    const auth = buildFnosAuthURL({
+      appName,
+      redirectUri: url.toString(),
+      state,
+      directory: false
+    })
+    window.location.replace(auth)
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
-  } finally {
     consoleBusy.value = ''
   }
 }

@@ -9,7 +9,8 @@ import { useConsolePluginsStore } from '@/stores/consolePlugins'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { copyText } from '@/utils/clipboard'
-import { trimAppReady } from '@/utils/trimApp'
+import { buildFnosAuthURL, rememberFnosAuthState } from '@/utils/fnosAuth'
+import { randomId } from '@/utils/randomId'
 import { icons } from '@/utils/icons'
 
 // 「OpenCode 设置」页：只放 opencode 服务本身的东西（运行状态、绑定地址、工作目录、
@@ -215,27 +216,32 @@ async function enableRemoteAndRestart() {
   }
 }
 
-// 选择工作目录：走飞牛宿主目录选择器（选完顺带把目录授权给本应用）。
-// 「目录」页签已随内置插件移除，这里是安装之后修改工作目录的唯一入口。
+// 选择工作目录：走飞牛平台网页授权页（/app-auth/pick-user-file）。
+// 扩展宿主里 SDK 的 pickUserFile 是未实现占位、pickFile 宿主不应答，只有这条通路可靠。
+// 授权完成后整页回到设置页，结果由 App 级的 WorkspaceSetupGate 按 ws_pick 标记消费。
 async function pickWorkspace() {
   if (pickingWorkspace.value) return
-  const sdk = await trimAppReady()
-  if (!sdk) {
-    toast.show(t('directory_host_bridge_lost'), 'error')
-    return
-  }
   pickingWorkspace.value = true
   try {
-    // pickFile 是扩展宿主（飞牛桌面）里唯一可用的接口，pickUserFile 是未实现占位。
-    const paths = await sdk.pickFile({ directory: true })
-    const path = paths?.[0]
-    if (!path) return
-    ws.value = await api.setWorkspace(path)
-    toast.show(t('oc_workdir_saved'), 'success')
-    if (ws.value?.restartRequired) toast.show(t('oc_workdir_pending'), 'info', 5000)
+    let appName = settings.runtime?.appName || ''
+    if (!appName) {
+      await settings.load()
+      appName = settings.runtime?.appName || 'opencodeconsole'
+    }
+    const state = randomId()
+    rememberFnosAuthState(state)
+    const url = new URL(document.baseURI)
+    url.searchParams.set('view', 'ocsettings')
+    url.searchParams.set('ws_pick', '1')
+    const auth = buildFnosAuthURL({
+      appName,
+      redirectUri: url.toString(),
+      state,
+      directory: true
+    })
+    window.location.replace(auth)
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
-  } finally {
     pickingWorkspace.value = false
   }
 }
