@@ -1550,6 +1550,18 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		reqBody = bytes.NewReader(buf)
 		contentLength = int64(len(buf))
 	}
+	// opencode 2.4.x 的 POST /api/session 强制要求 JSON object body
+	// （{location:{directory}}，见其 OpenAPI：requestBody Required + object），
+	// 但它的前端在「新建会话」草稿页会发空 body，于是稳定返回 400 Expected object。
+	// 这里只对「创建会话且确实没有 body」这一种情况补一个最小合法载荷，
+	// 不改其它请求；directory 用当前生效的工作目录。
+	if r.Method == http.MethodPost && contentLength == 0 && strings.HasSuffix(r.URL.Path, "/api/session") {
+		if ws := p.opencode.workspaceDir(); ws != "" {
+			payload := fmt.Sprintf(`{"location":{"directory":%q}}`, ws)
+			reqBody = strings.NewReader(payload)
+			contentLength = int64(len(payload))
+		}
+	}
 	outReq, err := http.NewRequest(r.Method, upstream+r.URL.RequestURI(), reqBody)
 	if err != nil {
 		http.Error(w, "Bad upstream request", http.StatusBadRequest)
