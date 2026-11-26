@@ -12,19 +12,13 @@ if [ -x "$SCRIPT_DIR/migrate_data" ]; then
   "$SCRIPT_DIR/migrate_data" >/dev/null 2>&1 || true
 fi
 
-# 安装向导必填项：workspace（OpenCode 的工作目录）。
-# 只校验格式，不在这里 mkdir：安装脚本以 package 用户运行，用户目录通常要等
-# 应用内通过飞牛目录选择器授权后才可写。路径不存在/没权限时，控制台启动会给出
-# 明确提示，用户到「设置 → 工作目录」重新选择即可。
-WORKSPACE="${wizard_workspace:-}"
-# 去掉首尾空白（用户在向导里复制粘贴常带空格）
-WORKSPACE=$(printf '%s' "$WORKSPACE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+# 工作目录不在安装阶段收集：飞牛向导只有文本/下拉等控件，没有目录选择器。
+# 装完首次打开控制台时由 WorkspaceSetupGate 调飞牛目录选择器（选择即授权）写入。
+# 这里只在旧包/手工传了 wizard_workspace 时透传一个合法值，空值保持空、交给前端引导。
+WORKSPACE=$(printf '%s' "${wizard_workspace:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 case "$WORKSPACE" in
   /*) ;;
-  *)
-    echo "工作目录必须是绝对路径（例如 /vol1/1000/Workspace/opencode），当前值：'${WORKSPACE}'" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
-    exit 1
-    ;;
+  *) WORKSPACE="" ;;
 esac
 
 NODE_BIN=""

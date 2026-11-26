@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.2.7
+version=2.2.8
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -13,4 +13,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.2.7：①安装向导新增必填的「工作目录」，未配置时 opencode 不再把新建项目放到应用安装目录（/volx/@appcenter/<app>）；②设置页「工作目录」改用飞牛目录选择器，选择即授权，可直接修改；③修复插件页「从 NAS 选择」点击后不弹窗的问题；④未配置工作目录时给出明确提示而不是静默回退
+changelog=2.2.8：①工作目录改为「首次打开控制台时用飞牛目录选择器强制选择」，不再让用户手填路径（向导本身没有目录选择器）；②设置页「工作目录」也用同一个目录选择器修改，选择即授权；③安装向导只保留流程说明，不收集任何字段；④未选择工作目录前 opencode 不会启动，选完自动拉起

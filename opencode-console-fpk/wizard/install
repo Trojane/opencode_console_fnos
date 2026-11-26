@@ -4,17 +4,7 @@
     "items": [
       {
         "type": "tips",
-        "helpText": "请填写 OpenCode 的工作目录：新建项目 / 新会话默认落在这里。<b>必须是 NAS 上已存在的目录绝对路径</b>（例如 /vol1/1000/Workspace/opencode），不要填应用安装目录。安装后也可以在控制台「设置 → 工作目录」修改。"
-      },
-      {
-        "type": "text",
-        "field": "workspace",
-        "label": "工作目录（必填）",
-        "initValue": "",
-        "rules": [
-          { "required": true, "message": "请填写工作目录的绝对路径" },
-          { "pattern": "^/", "message": "必须是绝对路径，例如 /vol1/1000/Workspace/opencode" }
-        ]
+        "helpText": "安装完成后，<b>首次打开控制台时</b>会调用飞牛目录选择器，让你选择 OpenCode 的工作目录（新建项目 / 会话的默认位置）。安装阶段不需要填写任何路径。"
       }
     ]
   }

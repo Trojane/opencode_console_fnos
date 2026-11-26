@@ -190,12 +190,10 @@ if "wizard/install" in names:
         for it in st.get("items", [])
         if it.get("field")
     ]
-    if "workspace" not in fields:
-        sys.exit("自检失败：wizard/install 缺少 workspace 字段")
-    forbidden = {"opencode_port", "opencode_password", "registry", "custom_registry", "proxy", "test_url"}
-    bad = [f for f in fields if f in forbidden]
-    if bad:
-        sys.exit(f"自检失败：wizard/install 又带回了旧配置项 {bad}")
+    # 2.2.8 起安装向导只放说明，不收集任何字段：工作目录改由首次启动的
+    # WorkspaceSetupGate 调飞牛目录选择器完成（向导没有目录选择器）。
+    if fields:
+        sys.exit(f"自检失败：wizard/install 不应收集字段（当前 {fields}）")
 if "wizard/config" in names:
     sys.exit("自检失败：wizard/config 还在包里，应用设置里会多出「运行设置」页")
 if "wizard/uninstall" not in names:
@@ -204,4 +202,4 @@ if "wizard/uninstall" not in names:
 if cr_files:
     sys.exit(f"自检失败：以下文本文件仍含 CR：{cr_files}")
 
-print(f"自检通过：version={version}，端口 14567，安装向导仅 workspace，无运行设置向导，有卸载向导，文本全为 LF")
+print(f"自检通过：version={version}，端口 14567，安装向导只放说明页，无运行设置向导，有卸载向导，文本全为 LF")

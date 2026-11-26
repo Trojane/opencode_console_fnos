@@ -5,6 +5,7 @@ import { useTheme } from '@/composables/useTheme'
 import { useI18n } from '@/composables/useI18n'
 import { useKeyboardInset } from '@/composables/useKeyboardInset'
 import Toast from '@/components/Toast.vue'
+import WorkspaceSetupGate from '@/components/WorkspaceSetupGate.vue'
 import router from './router'
 import { icons } from '@/utils/icons'
 import { useConsolePluginsStore } from '@/stores/consolePlugins'
@@ -305,5 +306,8 @@ onMounted(() => {
         <RouterView />
       </KeepAlive>
     </main>
+
+    <!-- 首次启动的工作目录引导：未配置时全屏遮罩，强制用飞牛目录选择器选一次 -->
+    <WorkspaceSetupGate />
   </div>
 </template>

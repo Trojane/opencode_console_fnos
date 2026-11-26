@@ -308,6 +308,11 @@ const zh = {
   oc_pair_empty: '还没有配对码。生成后这里会显示二维码和可直接粘贴的配对链接。',
   oc_copy: '复制',
   oc_copied: '已复制',
+  // 首次启动的工作目录引导（WorkspaceSetupGate）
+  ws_setup_title: '选择工作目录',
+  ws_setup_desc: 'OpenCode 还没有工作目录。请选择一个飞牛上的目录，作为新建项目 / 会话的默认位置；选择后会同时把该目录授权给本应用。',
+  ws_setup_pick: '选择目录',
+  ws_setup_host_required: '当前不在飞牛桌面内，无法调起目录选择器。请用飞牛桌面或 App 打开控制台后再选择。',
   oc_workdir: '工作目录',
   oc_workdir_desc: 'OpenCode 新建项目 / 新会话的默认目录。安装时已设置，可在这里重新选择（选择时会同时把目录授权给应用）。',
   oc_workdir_pick: '选择目录',
@@ -1198,6 +1203,11 @@ const en: Record<keyof typeof zh, string> = {
   oc_pair_empty: 'No pairing code yet. Once generated, the QR code and paste-ready links appear here.',
   oc_copy: 'Copy',
   oc_copied: 'Copied',
+  // First-run workspace setup (WorkspaceSetupGate)
+  ws_setup_title: 'Choose a working directory',
+  ws_setup_desc: 'OpenCode has no working directory yet. Pick a directory on the NAS as the default location for new projects and sessions; it will also be authorized to this app.',
+  ws_setup_pick: 'Choose directory',
+  ws_setup_host_required: 'The directory picker is only available inside the fnOS desktop or app. Open the console there and try again.',
   oc_workdir: 'Working directory',
   oc_workdir_desc: 'Default directory for new OpenCode projects and sessions. Set during installation; choose again here (the directory is also authorized to the app).',
   oc_workdir_pick: 'Choose directory',
