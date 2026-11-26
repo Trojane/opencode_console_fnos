@@ -24,7 +24,6 @@ const settings = useSettingsStore()
 const consolePlugins = useConsolePluginsStore()
 
 const ws = ref<WorkspaceInfo | null>(null)
-const lanBusy = ref(false)
 const remoteBusy = ref(false)
 const restarting = ref(false)
 
@@ -70,7 +69,6 @@ onActivated(() => {
 })
 
 const running = computed(() => settings.status?.running === true)
-const lanDirect = computed(() => settings.config.lanDirect === true)
 const remoteTunnel = computed(() => settings.config.remoteTunnel === true)
 const tunnelURL = computed(() => settings.status?.tunnelURL || '')
 
@@ -87,13 +85,6 @@ function openDiag() {
   window.open(diagURL.value, '_blank', 'noopener')
 }
 
-// 局域网直连卡片的状态文案：隧道模式同样会把 opencode 绑到 0.0.0.0，
-// 只看 lanDirect 会显示成「只监听 127.0.0.1」，与事实不符。
-const lanStateText = computed(() => {
-  if (lanDirect.value) return t('oc_lan_state_on')
-  if (remoteTunnel.value) return t('oc_lan_state_tunnel')
-  return t('oc_lan_state_off')
-})
 // 后端保证 links 是数组；这里再兜一层 —— 任何原因拿到 null 时，模板里的 .length
 // 会直接抛错并让整页变白（页面级兜底见 ViewSwitcher 的 onErrorCaptured）。
 const pairLinks = computed(() => pair.value?.links ?? [])
@@ -127,23 +118,6 @@ async function refresh() {
     ws.value = await api.workspace()
   } catch {
     ws.value = null
-  }
-}
-
-async function onLanToggle(e: Event) {
-  const on = (e.target as HTMLInputElement).checked
-  lanBusy.value = true
-  try {
-    await api.setLanDirect(on)
-    settings.config.lanDirect = on
-    toast.show(on ? t('oc_lan_on_toast') : t('oc_lan_off_toast'), 'success')
-    if (running.value) toast.show(t('oc_lan_restart'), 'info', 5000)
-  } catch (err) {
-    toast.show(uiErrText(err, t('common_op_failed')), 'error')
-    // 回滚开关视觉：重新拉一次配置，避免 UI 与后端不一致
-    await settings.load()
-  } finally {
-    lanBusy.value = false
   }
 }
 
@@ -210,15 +184,16 @@ async function generatePair() {
   }
 }
 
-// 一键把配对的前置条件补齐：打开局域网直连 → 重启 opencode → 等凭据就绪 → 重新生成。
+// 一键把配对的前置条件补齐：开启公网访问（隧道会强制 opencode 监听 0.0.0.0，
+// 局域网同时可用）→ 重启 opencode → 等凭据就绪 → 重新生成。
 // 之所以要用户点一下而不是自动做：重启会终止 opencode 里正在跑的会话，不能偷偷来。
-async function enableLanAndRestart() {
+async function enableRemoteAndRestart() {
   if (fixing.value) return
   fixing.value = true
   try {
-    if (!lanDirect.value) {
-      await api.setLanDirect(true)
-      settings.config.lanDirect = true
+    if (!remoteTunnel.value) {
+      await api.setRemoteTunnel(true)
+      settings.config.remoteTunnel = true
     }
     if (running.value) await api.opencodeRestart()
     else await api.opencodeStart()
@@ -312,13 +287,13 @@ onBeforeUnmount(() => {
               <button
                 class="g-btn-secondary h-8 px-3 text-xs mt-2"
                 :disabled="fixing"
-                @click="enableLanAndRestart"
+                @click="enableRemoteAndRestart"
               >
                 <span
                   v-if="fixing"
                   class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
                 ></span>
-                {{ lanDirect ? t('oc_pair_apply_restart') : t('oc_pair_enable_lan') }}
+                {{ remoteTunnel ? t('oc_pair_apply_restart') : t('oc_pair_enable_remote') }}
               </button>
             </div>
           </div>
@@ -327,45 +302,9 @@ onBeforeUnmount(() => {
         <p v-else class="mt-4 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('oc_pair_empty') }}</p>
       </section>
 
-      <!-- ② 局域网直连 -->
-      <section class="g-card g-card-hover p-5 flex flex-col">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_lan_title') }}</h2>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_lan_desc') }}</p>
-          </div>
-          <label class="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-1">
-            <input
-              type="checkbox"
-              class="sr-only peer"
-              :checked="lanDirect"
-              :disabled="lanBusy"
-              :aria-label="t('oc_lan_title')"
-              @change="onLanToggle"
-            >
-            <span class="w-11 h-6 bg-[#E8E8EC] dark:bg-[#2A2A32] rounded-full peer peer-checked:bg-brand transition-colors"></span>
-            <span class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></span>
-          </label>
-        </div>
-
-        <div class="mt-4 rounded-lg px-3 py-2.5 text-xs leading-relaxed"
-          :class="lanDirect
-            ? 'bg-brand/[0.06] text-ink-soft dark:text-[#A6A6AD]'
-            : 'bg-black/[0.03] dark:bg-white/[0.05] text-ink-soft dark:text-[#A6A6AD]'"
-        >
-          <p>{{ lanStateText }}</p>
-          <p class="mt-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_lan_risk') }}</p>
-        </div>
-
-        <div class="mt-auto pt-4 flex flex-wrap items-center gap-2">
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartOpencode">
-            {{ t('oc_apply_restart') }}
-          </button>
-          <span class="text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_apply_hint') }}</span>
-        </div>
-      </section>
-
-      <!-- ③ 公网访问（OpenTunnel）：opencode 自带的隧道，配对地址会变成 https 子域名 -->
+      <!-- ② 公网访问（OpenTunnel）：opencode 自带的隧道，配对地址会变成 https 子域名。
+           开启后会强制 opencode 监听 0.0.0.0，局域网同时可直连，因此不再单独提供
+           「局域网直连」开关（用户要求：开公网就等于开局域网）。 -->
       <section class="g-card g-card-hover p-5 flex flex-col">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">

@@ -235,10 +235,8 @@ func (m *AdminMux) handlePair(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if cfg.RemoteTunnel {
 		res.Warning = "公网隧道正在建立（首次需要约 1 分钟），暂时没有可用地址。请稍后重新生成；如果一直不出现，检查 NAS 能否访问外网。"
-	} else if cfg.LanDirect {
-		res.Warning = "opencode 仍只监听 127.0.0.1：局域网直连已开启但还没重启服务，请重启 opencode 后重新生成配对码。"
 	} else {
-		res.Warning = "opencode 目前只监听 127.0.0.1，配对码只能被本机使用。要配对其他设备，请先打开「允许局域网直连」并重启 opencode。"
+		res.Warning = "opencode 目前只监听 127.0.0.1，配对码只能被本机使用。要配对其他设备，请先打开「公网访问」并重启 opencode（开启后局域网也会同时放开）。"
 	}
 	writeJSON(w, res)
 }

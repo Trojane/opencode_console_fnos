@@ -65,5 +65,40 @@ do
   log "remove done rc=$rc exists=$([ -e "$real" ] && echo yes || echo no)"
 done
 
+# 旧版本（<= 2.2.4）把 opencode 的 HOME 放在数据共享目录里（TRIM_DATA_SHARE_PATHS）。
+# 2.2.5 安装时 migrate_data 会搬走；这里再兜底清一次，避免「选了删除全部、
+# 重装后会话还在」——共享目录不在 var 下，前面的循环删不到。
+LEGACY_DIRS=""
+SHARES="${TRIM_DATA_SHARE_PATHS:-}"
+if [ -n "$SHARES" ]; then
+  OLD_IFS="$IFS"
+  IFS=':'
+  for sh in $SHARES; do
+    [ -n "$sh" ] && LEGACY_DIRS="$LEGACY_DIRS $sh"
+  done
+  IFS="$OLD_IFS"
+fi
+# 卸载时平台不一定注入该变量，按标准共享路径再找一遍
+for sh in /vol*/@appshare/opencode-console /vol*/@appshare/opencodeconsole; do
+  [ -d "$sh" ] && LEGACY_DIRS="$LEGACY_DIRS $sh"
+done
+
+for sh in $LEGACY_DIRS; do
+  for d in .opencode .local .config .agents; do
+    target="$sh/$d"
+    [ -e "$target" ] || [ -L "$target" ] || continue
+    real=$(readlink -f -- "$target" 2>/dev/null || echo "$target")
+    case "$real" in
+      ""|"/"|"/var"|"/vol1"|"/vol2"|"/vol1/"|"/vol2/")
+        log "skip unsafe legacy: '$real'"
+        continue
+        ;;
+    esac
+    log "remove legacy '$target' -> '$real'"
+    rm -rf -- "$real" 2>>"$LOG_FILE"
+    [ -L "$target" ] && rm -f -- "$target" 2>>"$LOG_FILE"
+  done
+done
+
 log "finished"
 exit 0

@@ -176,8 +176,17 @@ func validVersionArg(v string) bool {
 // 「opencode 各版本装在哪」只有下面两个函数一个入口：OpencodeManager（PATH 注入、启动）与
 // ServerManager（列表/安装/删除/切换）共用，避免两处各拼一次路径而漂移。
 
-// serverRootFor 返回 opencode 版本根目录：统一数据目录下的 server/
-// （默认即 ${TRIM_PKGVAR}/server）。renv 为空时退回环境变量解析（单测用）。
+// OpencodeClientDirName 是 opencode 本体（桌面图标 opencode_client）的数据目录名。
+// 2.2.5 起统一成：
+//
+//	${DataDir}/opencode_client/server    各版本安装目录
+//	${DataDir}/opencode_client/opencode  opencode 的 HOME（.opencode / .local / .config）
+//
+// 以前版本目录直接放 ${DataDir}/server、HOME 放共享目录，卸载删不干净、两处分散。
+const OpencodeClientDirName = "opencode_client"
+
+// serverRootFor 返回 opencode 版本根目录：统一数据目录下的 opencode_client/server/
+// （默认即 ${TRIM_PKGVAR}/opencode_client/server）。renv 为空时退回环境变量解析（单测用）。
 func serverRootFor(renv *RuntimeEnv) string {
 	dir := ""
 	if renv != nil && renv.DataDir != "" {
@@ -185,7 +194,36 @@ func serverRootFor(renv *RuntimeEnv) string {
 	} else {
 		dir = dataDirFromEnv()
 	}
-	return filepath.Join(dir, "server")
+	return filepath.Join(dir, OpencodeClientDirName, "server")
+}
+
+// migrateServerRoot 把旧版 ${DataDir}/server 整体挪到 ${DataDir}/opencode_client/server。
+// 只在旧目录存在、新目录不存在时执行（同盘 rename，瞬时完成）；失败只记 WARN，
+// 最多表现为「版本列表为空」，重新下载即可。
+func migrateServerRoot(renv *RuntimeEnv) {
+	base := ""
+	if renv != nil && renv.DataDir != "" {
+		base = renv.DataDir
+	} else {
+		base = dataDirFromEnv()
+	}
+	oldRoot := filepath.Join(base, "server")
+	newRoot := filepath.Join(base, OpencodeClientDirName, "server")
+	if _, err := os.Stat(oldRoot); err != nil {
+		return
+	}
+	if _, err := os.Stat(newRoot); err == nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Join(base, OpencodeClientDirName), 0o755); err != nil {
+		logWarn("[migrate] create %s: %v", OpencodeClientDirName, err)
+		return
+	}
+	if err := os.Rename(oldRoot, newRoot); err != nil {
+		logWarn("[migrate] move %s -> %s: %v", oldRoot, newRoot, err)
+		return
+	}
+	logInfo("[migrate] opencode 版本目录已迁移: %s -> %s", oldRoot, newRoot)
 }
 
 // versionDirFor 返回某个 opencode 版本的安装目录。
@@ -347,9 +385,9 @@ type ServerVersions struct {
 
 // ServerManager 管理 opencode 各版本的列表、安装、删除与切换。
 type ServerManager struct {
-	renv *RuntimeEnv
-	opencode  *OpencodeManager
-	upd  *UpdateManager
+	renv     *RuntimeEnv
+	opencode *OpencodeManager
+	upd      *UpdateManager
 
 	// mu 保护下面的缓存字段与 install 状态。
 	mu       sync.Mutex

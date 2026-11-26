@@ -99,9 +99,14 @@ start() {
   # 飞牛的 cmd 环境不保证给一个可写的 HOME。opencode 启动时会往 HOME 下建配置/缓存
   # 目录，HOME 不存在或不可写时 `opencode --version` 会直接 exit 1（安装校验因此
   # 失败）。与上游 opencode 保持一致：优先用应用数据共享目录，没声明就退回应用数据目录。
-  HOME="${TRIM_DATA_SHARE_PATHS%%:*}"
-  [ -n "$HOME" ] || HOME="$VARDIR/home"
+  # opencode 的 HOME（数据/配置）统一放 ${VARDIR}/opencode_client/opencode：
+  #   - 和版本目录 ${VARDIR}/opencode_client/server 放在一起，卸载删 var 就一起清掉；
+  #   - 以前用共享目录（TRIM_DATA_SHARE_PATHS）作 HOME，共享目录在卸载时不会被删，
+  #     表现就是「选了删除全部，重装后会话还在」。
+  # 旧数据由 cmd/migrate_data 在安装/升级时搬过来。
+  HOME="$VARDIR/opencode_client/opencode"
   if ! mkdir -p "$HOME" 2>/dev/null; then
+    # 兜底：var 不可写时退回旧的 var/home（至少能启动）
     HOME="$VARDIR/home"
     mkdir -p "$HOME" 2>/dev/null || true
   fi

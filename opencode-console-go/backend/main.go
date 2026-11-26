@@ -107,6 +107,11 @@ func main() {
 	adoptLegacyEnv()
 	renv := loadRuntimeEnv()
 
+	// 2.2.5：opencode 版本目录从 ${DataDir}/server 挪到 ${DataDir}/opencode_client/server。
+	// 安装/升级脚本也会搬（cmd/migrate_data），这里再兜一次底 —— 用户手动换二进制
+	// 或脚本没跑到时，版本列表也不会凭空消失。
+	migrateServerRoot(&renv)
+
 	cleanupLog := setupLogFile(renv.LogFile)
 	defer cleanupLog()
 

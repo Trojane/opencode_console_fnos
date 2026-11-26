@@ -1,0 +1,51 @@
+#!/bin/bash
+# 2.2.5 数据布局迁移（一次性、幂等）：
+#   旧版本目录 ${VARDIR}/server                          -> ${VARDIR}/opencode_client/server
+#   旧 HOME（共享目录）/.opencode|.local|.config|.agents -> ${VARDIR}/opencode_client/opencode/<同名>
+#
+# 只在目标不存在时搬，绝不覆盖已有数据；mv 优先（同盘瞬时），跨卷失败退回 cp -a。
+# 由 install_callback / upgrade_callback 调用；失败只写日志，不阻断安装。
+set -u
+
+APPDIR="${TRIM_APPDEST:-$(CDPATH= cd -- "$(dirname -- "$0")/../app" && pwd)}"
+VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
+CLIENT_DIR="$VARDIR/opencode_client"
+NEW_HOME="$CLIENT_DIR/opencode"
+LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
+
+mkdir -p "$CLIENT_DIR" "$NEW_HOME" 2>/dev/null || true
+
+move_one() {
+  src="$1"
+  dst="$2"
+  [ -e "$src" ] || return 0
+  # 目标已存在就保持现状：宁可少搬，也不能把新数据覆盖掉
+  [ -e "$dst" ] && return 0
+  mkdir -p "$(dirname "$dst")" 2>/dev/null || true
+  if mv -- "$src" "$dst" 2>/dev/null; then
+    echo "$(date '+%F %T') migrated: $src -> $dst" >> "$LOG"
+    return 0
+  fi
+  if cp -a -- "$src" "$dst" 2>/dev/null; then
+    rm -rf -- "$src" 2>/dev/null || true
+    echo "$(date '+%F %T') copied: $src -> $dst" >> "$LOG"
+    return 0
+  fi
+  echo "$(date '+%F %T') migrate failed: $src -> $dst" >> "$LOG"
+  return 1
+}
+
+# 1) 版本目录
+move_one "$VARDIR/server" "$CLIENT_DIR/server"
+
+# 2) 旧 HOME：2.2.4 及更早把 HOME 指向共享目录（TRIM_DATA_SHARE_PATHS 第一项）
+OLD_HOME="${TRIM_DATA_SHARE_PATHS%%:*}"
+if [ -n "$OLD_HOME" ] && [ "$OLD_HOME" != "$NEW_HOME" ] && [ -d "$OLD_HOME" ]; then
+  for d in .opencode .local .config .agents; do
+    [ -e "$OLD_HOME/$d" ] || continue
+    [ -e "$NEW_HOME/$d" ] && continue
+    move_one "$OLD_HOME/$d" "$NEW_HOME/$d"
+  done
+fi
+
+exit 0

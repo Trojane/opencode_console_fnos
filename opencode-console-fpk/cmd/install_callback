@@ -5,6 +5,13 @@ APPDIR="${TRIM_APPDEST:-$(CDPATH= cd -- "$(dirname -- "$0")/../app" && pwd)}"
 VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
 mkdir -p "$VARDIR" "$APPDIR/versions"
 
+# 2.2.5 数据布局迁移：旧 ${VARDIR}/server、旧共享目录 HOME 统一搬到
+# ${VARDIR}/opencode_client/{server,opencode}。失败只记日志，不影响安装。
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$SCRIPT_DIR/migrate_data" ]; then
+  "$SCRIPT_DIR/migrate_data" >/dev/null 2>&1 || true
+fi
+
 NODE_BIN=""
 if command -v node >/dev/null 2>&1; then
   NODE_BIN=$(command -v node)

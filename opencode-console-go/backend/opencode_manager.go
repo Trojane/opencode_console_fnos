@@ -93,7 +93,7 @@ type OpencodeManager struct {
 	// PID 的 opencode.pid 完全分离，互不影响。
 	opencodePidFile    string
 	opencodePidFilePid int // 最近一次写入 opencode PID 文件的 PID，用于避免重复写入（0 表示未写过）
-	pidMu         sync.Mutex
+	pidMu              sync.Mutex
 
 	// pluginCmdMu 保护 pluginCmdN：正在执行的 `opencode plugin …` 命令计数。
 	// 这些命令会在 opencode 进程内持有 profile 写锁（plugin-manager 的
@@ -544,9 +544,9 @@ func (m *OpencodeManager) ExchangeToken() error {
 
 func NewOpencodeManager(renv *RuntimeEnv) *OpencodeManager {
 	return &OpencodeManager{
-		renv:       renv,
+		renv:            renv,
 		opencodePidFile: renv.OpencodePidFile,
-		logf:       logAt,
+		logf:            logAt,
 	}
 }
 
@@ -610,9 +610,9 @@ func (m *OpencodeManager) workspaceDir() string {
 
 // bindAddr 返回 opencode 的绑定地址（仅用于日志与界面展示，真正生效的是启动参数）。
 func (m *OpencodeManager) bindAddr(cfg AppConfig) string {
-	// 公网隧道也要求 0.0.0.0（实测：绑 127.0.0.1 时 opencode 不会建立隧道），
-	// 所以界面上必须如实显示「所有网卡」，而不是只看 lanDirect 开关。
-	if cfg.LanDirect || cfg.RemoteTunnel {
+	// 公网隧道要求 0.0.0.0（实测：绑 127.0.0.1 时 opencode 不会建立隧道），
+	// 开启后局域网也同时可直接连接 —— 「局域网直连」开关已移除。
+	if cfg.RemoteTunnel {
 		return "0.0.0.0"
 	}
 	return "127.0.0.1"
@@ -1461,11 +1461,11 @@ func (m *OpencodeManager) Start() error {
 	m.resetAuthProbe()
 	m.cancelAuthRepair()
 
-	// 绑定地址：默认只监听 127.0.0.1（外部统一走控制台反代）；打开「局域网直连」后
-	// 绑 0.0.0.0，供配对后的桌面端 / 手机 App 直接连 opencode 端口。
-	// 公网隧道同样要求 0.0.0.0：OpenTunnel 的 target 是这台机器的监听端口。
+	// 绑定地址：默认只监听 127.0.0.1（外部统一走控制台反代）。打开「公网访问」
+	// 后绑 0.0.0.0 —— OpenTunnel 的 target 是本机监听端口，同时局域网设备也就
+	// 能直连了，所以不再单独提供「局域网直连」开关（2.2.5 起）。
 	args := []string{"serve", "--port", strconv.Itoa(cfg.OpencodePort)}
-	if cfg.LanDirect || cfg.RemoteTunnel {
+	if cfg.RemoteTunnel {
 		args = append(args, "--hostname", "0.0.0.0")
 	}
 	// 公网隧道：service 模式 + service.json 里的 remote.route。启动前必须把密码与
@@ -1665,11 +1665,11 @@ func (m *OpencodeManager) Status() map[string]interface{} {
 	cfg := GetConfig()
 	cpu, mem := m.Stats()
 	st := map[string]interface{}{
-		"running":   running,
-		"pid":       pid,
-		"startedAt": startedAt.Format(time.RFC3339),
-		"opencodePort":   cfg.OpencodePort,
-		"proxyPort": cfg.ProxyPort,
+		"running":      running,
+		"pid":          pid,
+		"startedAt":    startedAt.Format(time.RFC3339),
+		"opencodePort": cfg.OpencodePort,
+		"proxyPort":    cfg.ProxyPort,
 		// lanDirect 决定 opencode 的绑定地址：false=127.0.0.1（只经控制台反代），
 		// true=0.0.0.0（局域网可直连）。概览的服务卡直接展示它，避免用户为了看
 		// 「监听地址」再开一个页面。

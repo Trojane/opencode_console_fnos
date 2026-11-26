@@ -228,7 +228,9 @@ func loadRuntimeEnv() RuntimeEnv {
 
 // currentConfigVersion 是当前配置迁移版本。只在默认值/语义发生不兼容变化时递增，
 // 让 loadJSONFile 能把旧配置一次性迁移到新默认值（见 migrateConfig）。
-const currentConfigVersion = 1
+//
+// v2（2.2.5）：移除「局域网直连」开关，绑定地址只由「公网访问」决定。
+const currentConfigVersion = 2
 
 // legacyDefaultOpencodePort 是 2.1.x 及更早版本的 opencode 默认端口。2.2.1 起默认值
 // 改为 14567；旧 config.json 里如果没有显式改过端口，值仍是 13080。加载时按
@@ -459,6 +461,9 @@ func loadJSONFile(path string, def *AppConfig) *AppConfig {
 			logInfo("[config] migrating legacy default opencodePort %d -> %d", v.OpencodePort, def.OpencodePort)
 			v.OpencodePort = def.OpencodePort
 		}
+		// 2.2.5：移除「局域网直连」开关。旧值不再影响绑定地址（只看 RemoteTunnel），
+		// 这里清掉，避免设置页/日志里继续出现误导性的 true。
+		v.LanDirect = false
 		v.ConfigVersion = currentConfigVersion
 	}
 	// opencode 端口：只在**配置文件里显式写了非法值**时回退（历史上保存过 0/超范围的值会
