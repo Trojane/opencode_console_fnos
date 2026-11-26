@@ -27,7 +27,6 @@ opencode-console-fpk/
   config/ wizard/   安装向导与资源声明
   ui/               桌面图标与入口配置（ui/config）
   app/              打包时的应用目录（bin/opencode 启动包装、ui 静态资源）
-  plugin/           随包内置的增强插件 opencode-fnos-advanced
   build.sh          一键构建脚本（递增版本号 → 编译 → fnpack 打包）
 ```
 

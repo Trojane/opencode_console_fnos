@@ -1,8 +1,0 @@
-# opencode-fnos-advanced bundle patch.
-#
-# One host row is enough: the browser half is discovered from the package.json
-# `opencode.client` declaration, and the host half serves the fnOS auth callback
-# plus a tiny config endpoint.
-- insert:
-    - id: opencode-fnos-advanced
-      name: opencode-fnos-advanced

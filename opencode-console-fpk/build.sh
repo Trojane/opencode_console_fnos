@@ -46,7 +46,7 @@ mkdir -p "$ROOT/app/bin"
 # 以前会把 plugin/opencode-fnos-advanced 复制到 app/builtin-plugins 随包发布，
 # 并带一份 app/console-plugins/<id>/plugin.json 作为内置插件清单。用户要求
 # 「不再内置插件」：插件统一从控制台「插件」页上传安装，包里不再携带任何插件代码。
-# 注意：plugin/ 目录仍保留在仓库里作为插件源码；只是不再打进 FPK。
+# plugin/ 源码目录也已从本仓库移除，插件源码单独维护在 workbuddy/opencode_console_plugin。
 rm -rf "$ROOT/app/builtin-plugins" "$ROOT/app/console-plugins"
 # 当前主机架构二进制（fnpack platform=all 主包用）
 HOST_ARCH=$(uname -m)

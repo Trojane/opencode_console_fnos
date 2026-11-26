@@ -65,19 +65,22 @@ opencode-console-fpk/
 ├── config/
 │   ├── privilege             # run-as: package
 │   └── resource              # data-share 声明
-├── plugin/
-│   └── opencode-fnos-advanced/  # 飞牛目录桥插件源码（选目录/文件进对话、文件树、权限体检；移植自 opencode-fnos-advanced，后续按 opencode 插件机制适配）
 ├── wizard/                   # 安装/配置/升级/卸载向导
 └── app/                      # 安装后映射到 target/
     ├── bin/opencode-console  # Go 后端单二进制（前端已 embed）
     └── ui/                   # 桌面入口：直连（TCP 反代 → opencode UI）+ 网关（控制台 Vue UI）
 var/                          # 数据目录（TRIM_PKGVAR）
-    ├── config.json           # 配置
+    ├── config.json           # 控制台配置
     ├── console.log           # 控制台日志（[OpenCode] 前缀 + opencode 子进程输出透传）
-    └── server/               # 版本隔离目录（照 Opencode）
-        ├── <version>/        # 每个版本独立 node_modules
-        └── .bin/opencode     # 稳定入口软链 → 当前选中版本
+    └── opencode_client/      # opencode 本体（2.2.5 起统一到这里）
+        ├── opencode/         # HOME：.opencode / .local/share/opencode（会话库）/ .config/opencode
+        └── server/           # 版本隔离目录（照 Opencode）
+            ├── <version>/    # 每个版本独立 node_modules
+            └── .bin/opencode # 稳定入口软链 → 当前选中版本
 ```
+
+> 插件不再随包内置（2.2.6 起）：需要在控制台「插件」页上传插件包安装。
+> 插件源码单独维护在 `workbuddy/opencode_console_plugin` 仓库。
 
 ## 构建
 
