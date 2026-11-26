@@ -5,24 +5,17 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 GO_SRC="${ROOT}/../opencode-console-go"
 cd "$ROOT"
 
-# ===== 版本号自动递增（每次构建 patch +1）=====
+# ===== 版本号：只读 manifest，绝不改写 =====
+# manifest 是仓库里的静态源文件：版本号、changelog 都由人直接编辑它。
+# 构建脚本只读取，不做自动 +1、不覆盖 changelog、不改 README ——
+# 否则每构建一次，工作区就被改脏一次，版本号也不受控。
 CUR_VERSION=$(sed -n 's/^version=//p' manifest | head -1 | tr -d '\r')
-if [ -z "$CUR_VERSION" ]; then CUR_VERSION="1.0.0"; fi
-MAJOR=$(echo "$CUR_VERSION" | cut -d. -f1)
-MINOR=$(echo "$CUR_VERSION" | cut -d. -f2)
-PATCH=$(echo "$CUR_VERSION" | cut -d. -f3)
-[ -z "$PATCH" ] && PATCH=0
-NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
-
-sed -i "s/^version=.*/version=${NEW_VERSION}/" manifest
-sed -i "s/^changelog=.*/changelog=修复安装：仅装当前平台二进制(1.1GB→270MB)、代理注入npm、放宽超时并落盘安装日志；增强插件改为随包内置(消除npm 404)；插件命令适配opencode(移除--profile)/" manifest
-sed -i \
-  -e "s/v${CUR_VERSION}/v${NEW_VERSION}/g" \
-  -e "s/opencodeconsole_${CUR_VERSION}\.fpk/opencodeconsole_${NEW_VERSION}.fpk/g" \
-  -e "s/opencodeconsole_x86_${CUR_VERSION}\.fpk/opencodeconsole_x86_${NEW_VERSION}.fpk/g" \
-  -e "s/opencodeconsole_arm_${CUR_VERSION}\.fpk/opencodeconsole_arm_${NEW_VERSION}.fpk/g" \
-  README.md
-echo "版本号递增：${CUR_VERSION} → ${NEW_VERSION}"
+if [ -z "$CUR_VERSION" ]; then
+  echo "manifest 缺少 version= 字段" >&2
+  exit 1
+fi
+NEW_VERSION="$CUR_VERSION"
+echo "构建版本：${CUR_VERSION}（读取自 manifest）"
 
 # ===== 编译 Go 后端（前端已 embed 在 opencode-console-go/backend/embed）=====
 if command -v /usr/local/go1.27/bin/go >/dev/null 2>&1; then
@@ -111,8 +104,9 @@ for ARCH in amd64 arm64; do
   echo "编译 ${ARCH} Go 后端..."
   ( cd "$GO_SRC/backend" && CGO_ENABLED=0 GOARCH=$ARCH go build -trimpath -ldflags='-s -w' \
     -o "$BUILD_DIR/app/bin/opencode-console" . )
+  # 只改临时副本的 platform（一个包只能填一个架构值）；os_min_version 等其它字段
+  # 一律沿用 manifest，不再在构建时覆盖。
   sed -i "s/^platform=.*/platform=${TAG}/" "$BUILD_DIR/manifest"
-  sed -i 's/^os_min_version=.*/os_min_version=1.0.0/' "$BUILD_DIR/manifest"
   cd "$ROOT/.."
   if [ "${FNPACK_SIGN:-0}" = "1" ]; then
     "$FNPACK_BIN" build --directory "$BUILD_DIR" >/dev/null
