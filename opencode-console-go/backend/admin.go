@@ -656,7 +656,8 @@ func (m *AdminMux) handleSetWorkspace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, m.opencode.WorkspaceInfo())
 }
 
-// handleClearWorkspace 取消工作目录（DELETE /api/workspace），回到应用安装目录。
+// handleClearWorkspace 取消工作目录（DELETE /api/workspace）。
+// 清空后 opencode 不会启动（没有工作目录），必须先重新选择；不再回退到应用安装目录。
 func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) {
 	next := GetConfig()
 	if next.Workspace != "" {
@@ -665,7 +666,7 @@ func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) 
 			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 			return
 		}
-		logInfo("[workspace] opencode working directory cleared; falling back to %s", m.renv.TRIMAppDest)
+		logInfo("[workspace] opencode working directory cleared; opencode will not start until a new one is chosen")
 	}
 	writeJSON(w, m.opencode.WorkspaceInfo())
 }

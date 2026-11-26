@@ -123,8 +123,16 @@ async function pickNasPackage() {
     return
   }
   try {
-    const res = await sdk.pickUserFile({ directory: false })
-    const picked = res?.data?.[0]
+    // pickSharedFile 明确是「选文件」；pickUserFile 在不同宿主版本对 directory:false
+    // 支持不一致（实测点了不弹窗）。优先 pickSharedFile，抛错再退回 pickUserFile。
+    let picked: unknown
+    try {
+      const res = await sdk.pickSharedFile()
+      picked = res?.data?.[0]
+    } catch {
+      const res = await sdk.pickUserFile({ directory: false })
+      picked = res?.data?.[0]
+    }
     // 桥接返回 string[]；不同版本可能是路径字符串或 { path } 对象，两种都兼容
     const path =
       typeof picked === 'string' ? picked : (picked as unknown as { path?: string } | undefined)?.path

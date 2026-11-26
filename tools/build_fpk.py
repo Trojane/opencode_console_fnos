@@ -14,6 +14,7 @@
 """
 
 import io
+import json
 import os
 import re
 import sys
@@ -160,6 +161,11 @@ with tarfile.open(OUT, "r:gz") as tf:
     packed_ver = re.search(r"^version=(.+)$", packed_manifest, re.M).group(1).strip()
     main_sh = tf.extractfile("cmd/main").read().decode("utf-8")
     port_ok = "TARGET_PORT:-14567" in main_sh
+    install_raw = (
+        tf.extractfile("wizard/install").read().decode("utf-8")
+        if "wizard/install" in names
+        else ""
+    )
     # CR 检查：Linux 端执行带 \r 的脚本会 bad interpreter，必须挡住。
     cr_files = []
     for m in tf.getmembers():
@@ -172,7 +178,24 @@ if packed_ver != version:
 if not port_ok:
     sys.exit("自检失败：cmd/main 里没有 TARGET_PORT:-14567（是不是又复用了旧包？）")
 if "wizard/install" in names:
-    sys.exit("自检失败：wizard/install 还在包里，安装时会弹配置页")
+    # 2.2.7 起安装向导只允许有 workspace 一项；旧的端口/密码/镜像源/代理不许回来。
+    raw = install_raw
+    try:
+        steps = json.loads(raw)
+    except Exception as e:
+        sys.exit(f"自检失败：wizard/install 不是合法 JSON：{e}")
+    fields = [
+        it.get("field")
+        for st in steps
+        for it in st.get("items", [])
+        if it.get("field")
+    ]
+    if "workspace" not in fields:
+        sys.exit("自检失败：wizard/install 缺少 workspace 字段")
+    forbidden = {"opencode_port", "opencode_password", "registry", "custom_registry", "proxy", "test_url"}
+    bad = [f for f in fields if f in forbidden]
+    if bad:
+        sys.exit(f"自检失败：wizard/install 又带回了旧配置项 {bad}")
 if "wizard/config" in names:
     sys.exit("自检失败：wizard/config 还在包里，应用设置里会多出「运行设置」页")
 if "wizard/uninstall" not in names:
@@ -181,4 +204,4 @@ if "wizard/uninstall" not in names:
 if cr_files:
     sys.exit(f"自检失败：以下文本文件仍含 CR：{cr_files}")
 
-print(f"自检通过：version={version}，端口 14567，无安装/运行设置向导，有卸载向导，文本全为 LF")
+print(f"自检通过：version={version}，端口 14567，安装向导仅 workspace，无运行设置向导，有卸载向导，文本全为 LF")

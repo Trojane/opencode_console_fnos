@@ -9,6 +9,7 @@ import { useConsolePluginsStore } from '@/stores/consolePlugins'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { copyText } from '@/utils/clipboard'
+import { trimAppReady } from '@/utils/trimApp'
 import { icons } from '@/utils/icons'
 
 // 「OpenCode 设置」页：只放 opencode 服务本身的东西（运行状态、绑定地址、工作目录、
@@ -26,6 +27,7 @@ const consolePlugins = useConsolePluginsStore()
 const ws = ref<WorkspaceInfo | null>(null)
 const remoteBusy = ref(false)
 const restarting = ref(false)
+const pickingWorkspace = ref(false)
 
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
@@ -213,6 +215,32 @@ async function enableRemoteAndRestart() {
   }
 }
 
+// 选择工作目录：走飞牛宿主目录选择器（选完顺带把目录授权给本应用）。
+// 「目录」页签已随内置插件移除，这里是安装之后修改工作目录的唯一入口。
+async function pickWorkspace() {
+  if (pickingWorkspace.value) return
+  const sdk = await trimAppReady()
+  if (!sdk) {
+    toast.show(t('directory_host_bridge_lost'), 'error')
+    return
+  }
+  pickingWorkspace.value = true
+  try {
+    const res = await sdk.pickUserFile({ directory: true })
+    const picked = res?.data?.[0]
+    const path =
+      typeof picked === 'string' ? picked : (picked as unknown as { path?: string } | undefined)?.path
+    if (!path) return
+    ws.value = await api.setWorkspace(path)
+    toast.show(t('oc_workdir_saved'), 'success')
+    if (ws.value?.restartRequired) toast.show(t('oc_workdir_pending'), 'info', 5000)
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    pickingWorkspace.value = false
+  }
+}
+
 async function copy(text: string) {
   try {
     await copyText(text)
@@ -391,13 +419,18 @@ onBeforeUnmount(() => {
         <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_workdir') }}</h2>
         <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_workdir_desc') }}</p>
         <div class="mt-3 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-          <div class="font-mono text-xs text-ink dark:text-[#EDEDF0] break-all">
-            {{ ws?.effective || '—' }}
+          <div
+            class="font-mono text-xs break-all"
+            :class="ws?.effective ? 'text-ink dark:text-[#EDEDF0]' : 'text-warning-ink'"
+          >
+            {{ ws?.effective || t('oc_workdir_unset') }}
           </div>
           <div v-if="ws?.restartRequired" class="text-[11px] text-warning-ink mt-1">{{ t('oc_workdir_pending') }}</div>
         </div>
         <div class="mt-auto pt-4">
-          <button class="g-btn-secondary h-8 px-3 text-xs" @click="goto('directory')">{{ t('oc_workdir_manage') }}</button>
+          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="pickingWorkspace" @click="pickWorkspace">
+            {{ pickingWorkspace ? t('oc_workdir_picking') : t('oc_workdir_pick') }}
+          </button>
         </div>
       </section>
 

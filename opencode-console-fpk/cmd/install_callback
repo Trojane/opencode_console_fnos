@@ -12,6 +12,21 @@ if [ -x "$SCRIPT_DIR/migrate_data" ]; then
   "$SCRIPT_DIR/migrate_data" >/dev/null 2>&1 || true
 fi
 
+# 安装向导必填项：workspace（OpenCode 的工作目录）。
+# 只校验格式，不在这里 mkdir：安装脚本以 package 用户运行，用户目录通常要等
+# 应用内通过飞牛目录选择器授权后才可写。路径不存在/没权限时，控制台启动会给出
+# 明确提示，用户到「设置 → 工作目录」重新选择即可。
+WORKSPACE="${wizard_workspace:-}"
+# 去掉首尾空白（用户在向导里复制粘贴常带空格）
+WORKSPACE=$(printf '%s' "$WORKSPACE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+case "$WORKSPACE" in
+  /*) ;;
+  *)
+    echo "工作目录必须是绝对路径（例如 /vol1/1000/Workspace/opencode），当前值：'${WORKSPACE}'" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    exit 1
+    ;;
+esac
+
 NODE_BIN=""
 if command -v node >/dev/null 2>&1; then
   NODE_BIN=$(command -v node)
@@ -21,27 +36,35 @@ else
   done
 fi
 
-# 安装向导已移除（wizard/install 不存在），这里生成的是一份开箱默认配置：
-# 端口必须与后端 defaultConfig() 一致（14567），configVersion 必须写当前值，
-# 否则后端会把这份配置当成旧配置再迁移一遍。
-#
-# 保留 wizard_* 读取只是为了兼容仍带向导的旧包升级路径；新包不会传这些变量。
-if [ -n "$NODE_BIN" ] && [ ! -f "$VARDIR/config.json" ]; then
-  OC_VAR_DIR="$VARDIR" "$NODE_BIN" - <<'NODE'
+# 生成/修补 config.json：
+#   - 首次安装：写一份完整默认配置（端口与后端 defaultConfig 一致 14567，configVersion=2）；
+#   - 保留数据重装：已有配置原样保留，只在 workspace 为空时补上向导值，
+#     不覆盖用户之前改过的端口/密码/镜像源。
+if [ -n "$NODE_BIN" ]; then
+  OC_VAR_DIR="$VARDIR" OC_WORKSPACE="$WORKSPACE" "$NODE_BIN" - <<'NODE'
 const fs = require('fs');
 const path = require('path');
 const varDir = process.env.OC_VAR_DIR;
-const cfg = {
-  configVersion: 1,
-  opencodePort: Number(process.env.wizard_opencode_port || 14567),
-  opencodePassword: process.env.wizard_opencode_password || 'opencode-console',
-  registry: process.env.wizard_registry || 'https://registry.npmmirror.com',
-  customRegistry: process.env.wizard_custom_registry || '',
-  proxy: process.env.wizard_proxy || '',
-  testUrl: 'https://registry.npmjs.org'
-};
+const workspace = process.env.OC_WORKSPACE || '';
 const target = path.join(varDir, 'config.json');
-if (!fs.existsSync(target)) fs.writeFileSync(target, JSON.stringify(cfg, null, 2) + '\n');
+
+let cfg = null;
+try { cfg = JSON.parse(fs.readFileSync(target, 'utf8')); } catch (_) {}
+if (!cfg || typeof cfg !== 'object') {
+  cfg = {
+    configVersion: 2,
+    opencodePort: 14567,
+    opencodePassword: 'opencode-console',
+    registry: 'https://registry.npmmirror.com',
+    customRegistry: '',
+    proxy: '',
+    testUrl: 'https://registry.npmjs.org'
+  };
+}
+// 只在没有工作目录时补：重装保留数据时尊重用户上次的选择
+if (!cfg.workspace) cfg.workspace = workspace;
+
+fs.writeFileSync(target, JSON.stringify(cfg, null, 2) + '\n');
 NODE
 fi
 

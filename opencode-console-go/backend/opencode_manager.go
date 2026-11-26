@@ -583,27 +583,30 @@ func (m *OpencodeManager) effectiveHome() string {
 // 而失效。启动前必须再校验一次：一个不存在的 cwd 会让 exec.Start 直接失败，表现为
 // 「opencode 起不来」，比退回安装目录糟得多。校验失败只记 WARN（并在状态里体现），
 // 不阻断启动。
+// workspaceDir 返回 opencode 进程的工作目录（cwd）：必须是用户在安装向导里填写、
+// 或在控制台「设置 → 工作目录」里选择的绝对路径。
+//
+// 2.2.7 起**不再回退到应用安装目录**（TRIM_APPDEST，即 /volx/@appcenter/<app>）：
+// target 是只读的应用代码目录，按飞牛规范不能当作用户工作目录；回退会表现为
+// 「新建项目落在 /vol2/@appcenter/opencodeconsole」。未配置/失效时返回空字符串，
+// 由 Start 明确报错并引导用户去设置。
 func (m *OpencodeManager) workspaceDir() string {
-	fallback := ""
-	if m.renv != nil {
-		fallback = m.renv.TRIMAppDest
-	}
 	ws := GetConfig().Workspace
 	if ws == "" {
-		return fallback
+		return ""
 	}
 	if !filepath.IsAbs(ws) {
-		m.logWarn("[opencode] configured workspace %q is not an absolute path; falling back to %s", ws, fallback)
-		return fallback
+		m.logWarn("[opencode] configured workspace %q is not an absolute path", ws)
+		return ""
 	}
 	st, err := os.Stat(ws)
 	if err != nil {
-		m.logWarn("[opencode] configured workspace %q is not accessible (%v); falling back to %s", ws, err, fallback)
-		return fallback
+		m.logWarn("[opencode] configured workspace %q is not accessible (%v)", ws, err)
+		return ""
 	}
 	if !st.IsDir() {
-		m.logWarn("[opencode] configured workspace %q is not a directory; falling back to %s", ws, fallback)
-		return fallback
+		m.logWarn("[opencode] configured workspace %q is not a directory", ws)
+		return ""
 	}
 	return ws
 }
@@ -620,9 +623,9 @@ func (m *OpencodeManager) bindAddr(cfg AppConfig) string {
 
 // WorkspaceInfo 是工作目录的对外快照（GET /api/workspace）。
 type WorkspaceInfo struct {
-	Path      string `json:"path"`      // 配置里设置的工作目录，空表示未设置（用安装目录）
-	Effective string `json:"effective"` // 实际生效的目录（含回退）
-	// Configured 表示配置值当前是否真的可用（存在、是目录）。false 时 opencode 启动会回退。
+	Path      string `json:"path"`      // 配置里设置的工作目录，空表示未配置（opencode 不会启动）
+	Effective string `json:"effective"` // 实际生效的目录；未配置/不可用时为空
+	// Configured 表示配置值当前是否真的可用（存在、是目录）。false 时 opencode 拒绝启动。
 	Configured bool   `json:"configured"`
 	Error      string `json:"error,omitempty"`
 	Running    bool   `json:"running"`
@@ -634,7 +637,7 @@ type WorkspaceInfo struct {
 func (m *OpencodeManager) WorkspaceInfo() WorkspaceInfo {
 	cfg := GetConfig()
 	info := WorkspaceInfo{Path: cfg.Workspace, Effective: m.workspaceDir()}
-	info.Configured = true
+	info.Configured = cfg.Workspace != ""
 	if cfg.Workspace != "" {
 		if !filepath.IsAbs(cfg.Workspace) {
 			info.Configured = false
@@ -646,6 +649,8 @@ func (m *OpencodeManager) WorkspaceInfo() WorkspaceInfo {
 			info.Configured = false
 			info.Error = "not a directory"
 		}
+	} else {
+		info.Error = "workspace not configured"
 	}
 	m.mu.Lock()
 	started := m.workspaceAtStart
@@ -1481,9 +1486,14 @@ func (m *OpencodeManager) Start() error {
 		args = append(args, "--service")
 	}
 	cmd := exec.Command(bin, args...)
-	// 工作目录：目录页设为「工作目录」的已授权目录（opencode 的当前项目），未设置时
-	// 为应用安装目录。workspaceDir 已做存在性/类型校验，失效时自动回退。
-	cmd.Dir = m.workspaceDir()
+	// 工作目录必须显式配置（安装向导必填，之后可在控制台「设置 → 工作目录」修改）。
+	// 未配置/失效时拒绝启动：绝不能退到应用安装目录，否则新建项目会落到
+	// /volx/@appcenter/<app>（只读的应用代码目录，不符合飞牛规范）。
+	workspace := m.workspaceDir()
+	if workspace == "" {
+		return fmt.Errorf("未配置工作目录：请在控制台「设置 → 工作目录」选择一个目录后重试")
+	}
+	cmd.Dir = workspace
 	cmd.Env = m.buildEnv()
 	if remotePassword != "" {
 		// XDG_CONFIG_HOME 与 service.json 的写入位置保持一致（见 remoteConfigPath），

@@ -160,8 +160,9 @@ export interface AppConfig {
   // 「自定义环境变量」开关（默认关闭）：打开后把 opencode-env.json 里的变量注入 opencode 进程。
   // 变量值加密落盘（见后端 opencode_env.go）；保存配置后仍需重启 opencode 才生效。
   opencodeEnvEnabled: boolean
-  // opencode 的工作目录（进程 cwd，不是 HOME）：目录页「设为工作目录」写入，
-  // 空表示用应用安装目录。改动需要重启 opencode 才生效（见 WorkspaceInfo）。
+  // opencode 的工作目录（进程 cwd，不是 HOME）：安装向导必填，之后在
+  // 「设置 → 工作目录」用飞牛目录选择器修改。空 = 未配置，opencode 不会启动。
+  // 改动需要重启 opencode 才生效（见 WorkspaceInfo）。
   workspace?: string
   // 允许局域网直连：true 时 opencode 以 --hostname 0.0.0.0 启动，其他设备可直连
   // opencode 端口（配对 / 第三方客户端的前提）。改动需要重启 opencode 才生效。
