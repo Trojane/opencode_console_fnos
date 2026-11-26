@@ -22,6 +22,8 @@ const ws = ref<WorkspaceInfo | null>(null)
 const checking = ref(true)
 const picking = ref(false)
 const hostMissing = ref(false)
+// 错误直接显示在卡片里，不走 toast：遮罩层级高于 toast，弹在下面用户看不见。
+const errorText = ref('')
 
 async function refresh() {
   try {
@@ -46,19 +48,24 @@ watch(
 async function choose() {
   if (picking.value) return
   hostMissing.value = false
-  const sdk = await trimAppReady()
-  if (!sdk) {
-    hostMissing.value = true
-    return
-  }
+  errorText.value = ''
+  // 先置 picking：等待宿主握手最多 10 秒，不给反馈用户会以为按钮坏了。
   picking.value = true
   try {
-    const res = await sdk.pickUserFile({ directory: true })
-    const picked = res?.data?.[0]
-    // 桥接返回 string[]；不同版本可能是路径字符串或 { path } 对象，两种都兼容
-    const path =
-      typeof picked === 'string' ? picked : (picked as unknown as { path?: string } | undefined)?.path
-    if (!path) return
+    const sdk = await trimAppReady()
+    if (!sdk) {
+      hostMissing.value = true
+      return
+    }
+    // pickFile 是飞牛桌面（extension host）里唯一可用的选择接口：
+    // pickUserFile / pickSharedFile 是 NotSupportedInExtensionHost 占位，调用即抛错。
+    // 返回值直接是路径数组，不需要 AppBridgeResponse 包装。
+    const paths = await sdk.pickFile({ directory: true })
+    const path = paths?.[0]
+    if (!path) {
+      errorText.value = t('ws_setup_no_selection')
+      return
+    }
     ws.value = await api.setWorkspace(path)
     toast.show(t('oc_workdir_saved'), 'success')
     // opencode 之前因为没有工作目录启动失败：设好后自动拉起，用户不用再点一次。
@@ -67,7 +74,7 @@ async function choose() {
     }
     await refresh()
   } catch (e) {
-    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+    errorText.value = uiErrText(e, t('common_op_failed'))
   } finally {
     picking.value = false
   }
@@ -93,6 +100,9 @@ async function choose() {
       </p>
       <p v-if="hostMissing" class="mt-3 rounded-lg bg-warning/[0.08] px-3 py-2 text-xs leading-relaxed text-warning-ink">
         {{ t('ws_setup_host_required') }}
+      </p>
+      <p v-if="errorText" class="mt-3 rounded-lg bg-warning/[0.08] px-3 py-2 text-xs leading-relaxed text-warning-ink">
+        {{ errorText }}
       </p>
       <div class="mt-5 flex justify-end">
         <button class="g-btn-primary h-9 px-4 text-sm" :disabled="picking" @click="choose">

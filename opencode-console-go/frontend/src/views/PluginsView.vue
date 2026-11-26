@@ -123,19 +123,10 @@ async function pickNasPackage() {
     return
   }
   try {
-    // pickSharedFile 明确是「选文件」；pickUserFile 在不同宿主版本对 directory:false
-    // 支持不一致（实测点了不弹窗）。优先 pickSharedFile，抛错再退回 pickUserFile。
-    let picked: unknown
-    try {
-      const res = await sdk.pickSharedFile()
-      picked = res?.data?.[0]
-    } catch {
-      const res = await sdk.pickUserFile({ directory: false })
-      picked = res?.data?.[0]
-    }
-    // 桥接返回 string[]；不同版本可能是路径字符串或 { path } 对象，两种都兼容
-    const path =
-      typeof picked === 'string' ? picked : (picked as unknown as { path?: string } | undefined)?.path
+    // pickFile 是扩展宿主（飞牛桌面）里唯一可用的选择接口：
+    // pickUserFile / pickSharedFile 都是 NotSupportedInExtensionHost 占位，调用即抛错。
+    const paths = await sdk.pickFile({ directory: false })
+    const path = paths?.[0]
     if (!path) return
     consoleBusy.value = 'nas'
     const restart = await consolePlugins.installFromPath(path)

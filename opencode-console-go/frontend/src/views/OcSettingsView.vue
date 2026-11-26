@@ -226,10 +226,9 @@ async function pickWorkspace() {
   }
   pickingWorkspace.value = true
   try {
-    const res = await sdk.pickUserFile({ directory: true })
-    const picked = res?.data?.[0]
-    const path =
-      typeof picked === 'string' ? picked : (picked as unknown as { path?: string } | undefined)?.path
+    // pickFile 是扩展宿主（飞牛桌面）里唯一可用的接口，pickUserFile 是未实现占位。
+    const paths = await sdk.pickFile({ directory: true })
+    const path = paths?.[0]
     if (!path) return
     ws.value = await api.setWorkspace(path)
     toast.show(t('oc_workdir_saved'), 'success')

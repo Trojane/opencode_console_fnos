@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.2.8
+version=2.2.9
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -13,4 +13,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.2.8：①工作目录改为「首次打开控制台时用飞牛目录选择器强制选择」，不再让用户手填路径（向导本身没有目录选择器）；②设置页「工作目录」也用同一个目录选择器修改，选择即授权；③安装向导只保留流程说明，不收集任何字段；④未选择工作目录前 opencode 不会启动，选完自动拉起
+changelog=2.2.9：①修复「选择目录」点击无反应——飞牛桌面（扩展宿主）里 pickUserFile/pickSharedFile 是未实现占位，调用即抛错，改用真正可用的 pickFile；②引导卡片的错误提示改为直接显示在卡片里，不再被遮罩挡住；③插件页「从 NAS 选择」同步修复，改走 pickFile
