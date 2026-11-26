@@ -16,6 +16,7 @@ import PluginInstallDialog from '@/components/PluginInstallDialog.vue'
 import PluginDetailDialog from '@/components/PluginDetailDialog.vue'
 import { icons } from '@/utils/icons'
 import { copyText } from '@/utils/clipboard'
+import { trimAppReady } from '@/utils/trimApp'
 import { captureScroll, restoreScroll } from '@/utils/scroll'
 import { usePluginInstall } from '@/composables/usePluginInstall'
 import { usePluginUpdateChecks } from '@/composables/usePluginUpdateChecks'
@@ -28,7 +29,9 @@ const { plugins, pluginsLoading } = storeToRefs(store)
 // 对应页签（例如增强插件带 features:["directories"] → 侧边栏出现「目录」）。
 const consolePlugins = useConsolePluginsStore()
 const consoleFileInput = ref<HTMLInputElement | null>(null)
-const consoleNasPath = ref('')
+// 「上传插件包」先选来源：NAS（宿主文件选择器）/ 本地（input[type=file]）。
+// 不再让用户手填 NAS 路径 —— 普通用户拿不到绝对路径，输错只会得到一条报错。
+const uploadMenuOpen = ref(false)
 const consoleBusy = ref('')
 const consoleUploading = ref(false)
 // 装完如果需要重启才生效，就弹这个：opencode 可直接重启，应用本身只能提示去应用中心
@@ -82,7 +85,13 @@ async function uninstallConsolePlugin(id: string) {
   }
 }
 
+function toggleUploadMenu() {
+  if (consoleUploading.value) return
+  uploadMenuOpen.value = !uploadMenuOpen.value
+}
+
 function pickConsolePackage() {
+  uploadMenuOpen.value = false
   consoleFileInput.value?.click()
 }
 
@@ -103,15 +112,27 @@ async function onConsoleFilePicked(ev: Event) {
   }
 }
 
-async function installConsoleFromNas() {
-  const p = consoleNasPath.value.trim()
-  if (!p || consoleBusy.value) return
-  consoleBusy.value = 'nas'
+// 从 NAS 选择：走宿主桥接的文件选择器，拿到绝对路径后交给后端 install-path。
+// 浏览器直连（没有飞牛宿主）时没有这个选择器，给出明确提示而不是静默无响应。
+async function pickNasPackage() {
+  uploadMenuOpen.value = false
+  if (consoleBusy.value) return
+  const sdk = await trimAppReady()
+  if (!sdk) {
+    toast.show(t('console_plugin_nas_requires_app'), 'error')
+    return
+  }
   try {
-    const restart = await consolePlugins.installFromPath(p)
-    consoleNasPath.value = ''
+    const res = await sdk.pickUserFile({ directory: false })
+    const picked = res?.data?.[0]
+    // 桥接返回 string[]；不同版本可能是路径字符串或 { path } 对象，两种都兼容
+    const path =
+      typeof picked === 'string' ? picked : (picked as unknown as { path?: string } | undefined)?.path
+    if (!path) return
+    consoleBusy.value = 'nas'
+    const restart = await consolePlugins.installFromPath(path)
     toast.show(t('console_plugin_installed'), 'success')
-    maybeAskRestart(restart, p)
+    maybeAskRestart(restart, path)
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
@@ -566,11 +587,32 @@ onBeforeUnmount(() => {
           <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('console_plugin_title') }}</h2>
           <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('console_plugin_desc') }}</p>
         </div>
-        <div class="flex items-center gap-2 flex-shrink-0">
+        <div class="relative flex items-center gap-2 flex-shrink-0">
           <input ref="consoleFileInput" type="file" accept=".zip" class="hidden" @change="onConsoleFilePicked" />
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="consoleUploading" @click="pickConsolePackage">
+          <button
+            class="g-btn-secondary h-8 px-3 text-xs"
+            :disabled="consoleUploading"
+            :aria-expanded="uploadMenuOpen"
+            @click="toggleUploadMenu"
+          >
             {{ consoleUploading ? t('console_plugin_uploading') : t('console_plugin_upload') }}
           </button>
+          <!-- 点遮罩关闭菜单；菜单本体 z-20 -->
+          <div v-if="uploadMenuOpen" class="fixed inset-0 z-10" @click="uploadMenuOpen = false"></div>
+          <div
+            v-if="uploadMenuOpen"
+            class="absolute right-0 top-9 z-20 w-40 overflow-hidden rounded-lg border border-line bg-white shadow-lg dark:border-[#2A2A32] dark:bg-[#1C1C22]"
+          >
+            <button
+              class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
+              :disabled="!!consoleBusy"
+              @click="pickNasPackage"
+            >{{ t('console_plugin_from_nas') }}</button>
+            <button
+              class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
+              @click="pickConsolePackage"
+            >{{ t('console_plugin_from_local') }}</button>
+          </div>
         </div>
       </div>
 
@@ -610,23 +652,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 从 NAS 安装：填 zip 或已解压目录的绝对路径（插件页本身就能读 NAS 文件系统） -->
-      <div class="mt-3 pt-3 border-t border-line dark:border-[#2A2A32]">
-        <div class="flex flex-wrap items-center gap-2">
-          <input
-            v-model="consoleNasPath"
-            class="g-input h-8 flex-1 min-w-[220px] font-mono text-xs"
-            :placeholder="t('console_plugin_path_ph')"
-            @keyup.enter="installConsoleFromNas"
-          />
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="consoleBusy === 'nas' || !consoleNasPath.trim()" @click="installConsoleFromNas">
-            {{ t('console_plugin_from_nas') }}
-          </button>
-        </div>
-        <p class="text-[11px] text-ink-faint dark:text-[#8A8A92] mt-1.5">
-          {{ t('console_plugin_dir') }}<code class="font-mono">{{ consolePlugins.installDir || '—' }}</code>
-        </p>
-      </div>
+      <!-- 安装目录提示：插件包统一装在这里。不再提供「手填 NAS 路径」输入框，
+           来源选择在上方「上传插件包」菜单里（NAS 选择 / 本地上传）。 -->
+      <p class="mt-3 pt-3 border-t border-line dark:border-[#2A2A32] text-[11px] text-ink-faint dark:text-[#8A8A92]">
+        {{ t('console_plugin_dir') }}<code class="font-mono">{{ consolePlugins.installDir || '—' }}</code>
+      </p>
     </section>
 
     <!-- 启用需重启的插件后的提示条（右对齐的重启生效按钮）。

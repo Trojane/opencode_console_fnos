@@ -98,7 +98,11 @@ var (
 		notesTag:  advancedReleaseTag,
 	}
 	// managedPlugins 是所有受管插件（刷新、检测与后台任务按这个顺序遍历）。
-	managedPlugins = []managedPlugin{marketPlugin, advancedPlugin}
+	//
+	// 2.2.6 起不再内置「增强插件」（opencode-fnos-advanced）：包里不再携带
+	// builtin-plugins/，刷新/检测时去读它的 package.json 只会得到一条"未随包发布"的
+	// 报错。这里只保留插件市场；用户要装增强插件就从「插件」页上传插件包。
+	managedPlugins = []managedPlugin{marketPlugin}
 )
 
 // --- 内置插件（随控制台发布，不在 npm） ---
@@ -794,7 +798,7 @@ func (m *UpdateManager) UpdateAdvanced() error {
 func (m *UpdateManager) installPlugin(p managedPlugin) error {
 	if p.builtin != "" {
 		return uiErr("err_plugin_builtin",
-			"%s 随控制台内置发布（不在 npm），无需安装；控制台升级时会一并更新", "pkg", p.pkg)
+			"%s 不再随控制台内置发布，请到「插件」页用「上传插件包」安装", "pkg", p.pkg)
 	}
 	return m.runPluginOp(p, "installing", "install", func() error {
 		return m.addNewestPluginCmd(p)
@@ -836,7 +840,7 @@ func (m *UpdateManager) RemoveAdvanced() error {
 func (m *UpdateManager) removePlugin(p managedPlugin) error {
 	if p.builtin != "" {
 		return uiErr("err_plugin_builtin",
-			"%s 随控制台内置发布，不能单独卸载；卸载控制台即可一并移除", "pkg", p.pkg)
+			"%s 已不再随控制台内置发布，无需通过控制台卸载", "pkg", p.pkg)
 	}
 	return m.runPluginOp(p, "removing", "remove", func() error {
 		return m.runPluginCmdOnceFor(p, []string{"remove", p.pkg})
@@ -980,7 +984,7 @@ var (
 	// startOpencodeCapturedFn 拉起 opencode 并异步换取会话凭据。所有「重启/换版本后必须重新拿
 	// 凭据」的路径都经它（插件变更生效、opencode 版本切换），变量形式便于单测注入。
 	startOpencodeCapturedFn = func(m *UpdateManager) error { return m.startOpencodeCaptured() }
-	marketReadyFn      = func(m *UpdateManager, max time.Duration) marketWaitResult {
+	marketReadyFn           = func(m *UpdateManager, max time.Duration) marketWaitResult {
 		return waitMarketOpencode(m, max)
 	}
 	opencodePortFreeFn = func(m *UpdateManager, max time.Duration) {

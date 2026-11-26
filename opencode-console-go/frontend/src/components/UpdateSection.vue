@@ -75,7 +75,9 @@ function statusOf(kind: UpdateKind): UpdateStatus {
 //
 // 两个插件的后端动作完全同构（安装 / 更新 / 卸载 / 收起结果），差异只有接口前缀与
 // 弹窗上的名字，因此这里用 kind 参数化，避免把同一套逻辑写两遍。
-const managedKinds: ManagedPluginKind[] = ['market', 'advanced']
+// 2.2.6 起不再内置增强插件（opencode-fnos-advanced），概览页只保留插件市场这一项；
+// 增强插件需要时从「插件」页上传安装，不再由控制台代管版本。
+const managedKinds: ManagedPluginKind[] = ['market']
 const managedDialogVisible = ref<Record<ManagedPluginKind, boolean>>({ market: false, advanced: false })
 // 首次打开后保持挂载：异步 chunk 只加载一次，且弹窗自己的 Transition 仍能播关闭动画
 // （若用 `v-if="visible"` 直接卸载，关闭会瞬间消失）。

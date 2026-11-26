@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.2.5
+version=2.2.6
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -13,4 +13,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.2.5：①移除「局域网直连」开关（开启公网访问时自动监听 0.0.0.0，局域网同时可用），配对前置条件改为公网访问；②opencode 的数据与配置统一到 var/opencode_client/opencode、版本统一到 var/opencode_client/server，不再放共享目录，卸载选「删除全部」能真正清干净（含旧版本遗留在共享目录的数据）；③安装/升级自动迁移旧目录（server、旧 HOME 的 .opencode/.local/.config），不丢会话
+changelog=2.2.6：①不再内置任何插件（移除内置增强插件与供应商清单），装完默认没有「目录」「模型供应商」入口，需要时从插件页上传安装；②插件页「上传插件包」改为先选来源（从 NAS 选择 / 从本地上传），删除手填路径输入框；③概览页版本卡只保留插件市场，增强插件不再由控制台代管；④移除内置插件后包体减小约 1 MB

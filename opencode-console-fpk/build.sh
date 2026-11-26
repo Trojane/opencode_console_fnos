@@ -42,19 +42,12 @@ export GOPATH="${GOPATH:-/tmp/gopath_build}"
 export GOFLAGS=-buildvcs=false
 
 mkdir -p "$ROOT/app/bin"
-# ===== 内置插件（增强插件随包发布，不在 npm 上）=====
-# 控制台的「增强插件」是 opencode-fnos-advanced（飞牛目录桥），它从未发布到 npm：
-# 运行时去 registry 查版本只会得到 404。这里把插件源码/产物随 FPK 一起带上，
-# 控制台读取 <APPDIR>/builtin-plugins/<包名>/package.json 里的版本号。
-BUILTIN_DIR="$ROOT/app/builtin-plugins"
-rm -rf "$BUILTIN_DIR"
-mkdir -p "$BUILTIN_DIR"
-if [ -d "$ROOT/plugin/opencode-fnos-advanced" ]; then
-  cp -R "$ROOT/plugin/opencode-fnos-advanced" "$BUILTIN_DIR/opencode-fnos-advanced"
-  echo "内置插件：opencode-fnos-advanced $(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$BUILTIN_DIR/opencode-fnos-advanced/package.json" | head -1)"
-else
-  echo "警告：未找到 plugin/opencode-fnos-advanced，增强插件版本将显示不可用" >&2
-fi
+# ===== 不再内置任何插件（2.2.6 起）=====
+# 以前会把 plugin/opencode-fnos-advanced 复制到 app/builtin-plugins 随包发布，
+# 并带一份 app/console-plugins/<id>/plugin.json 作为内置插件清单。用户要求
+# 「不再内置插件」：插件统一从控制台「插件」页上传安装，包里不再携带任何插件代码。
+# 注意：plugin/ 目录仍保留在仓库里作为插件源码；只是不再打进 FPK。
+rm -rf "$ROOT/app/builtin-plugins" "$ROOT/app/console-plugins"
 # 当前主机架构二进制（fnpack platform=all 主包用）
 HOST_ARCH=$(uname -m)
 case "$HOST_ARCH" in
