@@ -16,6 +16,7 @@ import PluginInstallDialog from '@/components/PluginInstallDialog.vue'
 import PluginDetailDialog from '@/components/PluginDetailDialog.vue'
 import { icons } from '@/utils/icons'
 import { copyText } from '@/utils/clipboard'
+import { trimAppReady } from '@/utils/trimApp'
 import { captureScroll, restoreScroll } from '@/utils/scroll'
 import { usePluginInstall } from '@/composables/usePluginInstall'
 import { usePluginUpdateChecks } from '@/composables/usePluginUpdateChecks'
@@ -30,6 +31,8 @@ const consolePlugins = useConsolePluginsStore()
 const consoleFileInput = ref<HTMLInputElement | null>(null)
 const consoleBusy = ref('')
 const consoleUploading = ref(false)
+// 「上传插件包」菜单：从 NAS 选择 / 从本地上传
+const uploadMenuOpen = ref(false)
 // 装完如果需要重启才生效，就弹这个：opencode 可直接重启，应用本身只能提示去应用中心
 const restartDialog = ref<{ kind: '' | 'opencode' | 'app'; name: string }>({ kind: '', name: '' })
 const pluginRestarting = ref(false)
@@ -81,8 +84,74 @@ async function uninstallConsolePlugin(id: string) {
   }
 }
 
+function toggleUploadMenu() {
+  if (consoleUploading.value) return
+  uploadMenuOpen.value = !uploadMenuOpen.value
+}
+
 function pickConsolePackage() {
+  uploadMenuOpen.value = false
   consoleFileInput.value?.click()
+}
+
+// 从 NAS 选择插件包：照抄增强插件（opencode_console_provider_fnos）的做法 ——
+// 用 SDK 的 openAppAuth('pickUserFile') 打开平台网页授权页选文件，
+// 结果经 callback.html 用 postMessage 回传（见 onAuthMessage）。
+// 扩展宿主里 openAppAuth 若被拒，则在新标签打开独立页面（isStandaloneWeb），
+// 由那边再拉起授权。
+async function pickNasPackage() {
+  uploadMenuOpen.value = false
+  if (consoleBusy.value) return
+  const appName = settingsStore.runtime?.appName || 'opencodeconsole'
+  const basePath = new URL(document.baseURI).pathname.replace(/\/$/, '')
+  const redirectUri = window.location.origin + basePath + '/callback.html'
+  consoleBusy.value = 'nas'
+  try {
+    const sdk = await trimAppReady()
+    if (!sdk) throw new Error('host bridge not ready')
+    await sdk.openAppAuth('pickUserFile', {
+      appName,
+      redirectUri,
+      directory: false,
+      sidebarGroup: ['myFiles', 'external', 'favorites', 'team']
+    })
+    toast.show(t('console_plugin_nas_wait'), 'info', 4000)
+    return
+  } catch {
+    // 宿主不支持 openAppAuth：回退到独立页面
+  } finally {
+    consoleBusy.value = ''
+  }
+  const url = new URL(document.baseURI)
+  url.searchParams.set('view', 'plugins')
+  url.searchParams.set('nas_pick', '1')
+  window.open(url.toString(), '_blank')
+}
+
+// callback.html 把授权结果 postMessage 回当前窗口：成功就安装选中的插件包。
+function onAuthMessage(event: MessageEvent) {
+  if (event.origin !== window.location.origin) return
+  if (event.data?.type !== 'opencode:auth-result') return
+  const result = event.data.result
+  // parseAppAuthCallback 的 path 可能是数组，也可能被序列化成字符串，两种都兼容
+  const picked = Array.isArray(result?.path) ? result.path[0] : result?.path
+  if (result?.status === 'success' && typeof picked === 'string' && picked) {
+    void installPackageFromPath(picked)
+  }
+}
+
+async function installPackageFromPath(path: string) {
+  if (consoleBusy.value) return
+  consoleBusy.value = 'nas'
+  try {
+    const restart = await consolePlugins.installFromPath(path)
+    toast.show(t('console_plugin_installed'), 'success')
+    maybeAskRestart(restart, path)
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    consoleBusy.value = ''
+  }
 }
 
 async function onConsoleFilePicked(ev: Event) {
@@ -493,6 +562,15 @@ async function installUpdate(p: PluginInfo) {
 }
 
 onMounted(() => {
+  // 平台授权页 → callback.html → postMessage 回来，在这里接收并安装
+  window.addEventListener('message', onAuthMessage)
+  // 独立页面（iframe 里弹不出授权时的回退）：进页面就自动拉起选择
+  if (new URLSearchParams(window.location.search).get('nas_pick') === '1') {
+    const u = new URL(window.location.href)
+    u.searchParams.delete('nas_pick')
+    window.history.replaceState(window.history.state, '', u.toString())
+    void pickNasPackage()
+  }
   void consolePlugins.load()
   // 命中缓存则直接使用，避免切换子页面时重复命令拉取
   store.loadPlugins()
@@ -518,6 +596,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('message', onAuthMessage)
   headerObserver?.disconnect()
   headerObserver = null
   if (backgroundTimer !== null) {
@@ -550,11 +629,32 @@ onBeforeUnmount(() => {
           <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('console_plugin_title') }}</h2>
           <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('console_plugin_desc') }}</p>
         </div>
-        <div class="flex items-center gap-2 flex-shrink-0">
+        <div class="relative flex items-center gap-2 flex-shrink-0">
           <input ref="consoleFileInput" type="file" accept=".zip" class="hidden" @change="onConsoleFilePicked" />
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="consoleUploading" @click="pickConsolePackage">
+          <button
+            class="g-btn-secondary h-8 px-3 text-xs"
+            :disabled="consoleUploading"
+            :aria-expanded="uploadMenuOpen"
+            @click="toggleUploadMenu"
+          >
             {{ consoleUploading ? t('console_plugin_uploading') : t('console_plugin_upload') }}
           </button>
+          <!-- 点遮罩关闭菜单；菜单本体 z-20 -->
+          <div v-if="uploadMenuOpen" class="fixed inset-0 z-10" @click="uploadMenuOpen = false"></div>
+          <div
+            v-if="uploadMenuOpen"
+            class="absolute right-0 top-9 z-20 w-40 overflow-hidden rounded-lg border border-line bg-white shadow-lg dark:border-[#2A2A32] dark:bg-[#1C1C22]"
+          >
+            <button
+              class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
+              :disabled="!!consoleBusy"
+              @click="pickNasPackage"
+            >{{ t('console_plugin_from_nas') }}</button>
+            <button
+              class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
+              @click="pickConsolePackage"
+            >{{ t('console_plugin_from_local') }}</button>
+          </div>
         </div>
       </div>
 
