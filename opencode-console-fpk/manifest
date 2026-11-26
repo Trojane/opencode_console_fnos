@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.3.4
+version=2.3.6
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -16,4 +16,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.3.4：①补回 manifest 的 micro_app=true 与 resource 的 api-scope（trim.file.userAccess/userAcl/path）——原生目录选择器与 TRIM_API_TOKEN 的前置条件，之前遗漏导致目录页报错、添加无反应；②插件页「从 NAS 选择」恢复为飞牛原生文件选择器；③共享目录列表保留为兜底
+changelog=2.3.6：①修复对话报错 400 /「创建会话失败 Expected object」——反代补回原始 Content-Length，避免 chunked 转发让 opencode 读到空 body；②不再把应用安装目录（TRIM_APPDEST）传给 opencode，「打开目录」里不再出现 /volx/@appcenter/<app>

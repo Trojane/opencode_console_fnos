@@ -1539,6 +1539,14 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		http.Error(w, "Bad upstream request", http.StatusBadRequest)
 		return
 	}
+	// 必须显式带上原始 Content-Length。http.NewRequest 对 io.ReadCloser 不推断长度，
+	// 默认走 chunked；opencode（Node/Bun）在 chunked 且无 length 时会把 POST body
+	// 读成空，于是所有写接口报 400 `Expected object`（新建会话、刷新等）。
+	// 只在长度已知时设置，并清掉 TransferEncoding，避免两个 framing 头打架。
+	if r.ContentLength >= 0 {
+		outReq.ContentLength = r.ContentLength
+		outReq.TransferEncoding = nil
+	}
 	outReq.Header = r.Header.Clone()
 	// 只转发 opencode 自己的会话 cookie（见 OpencodeManager.ExchangeToken）：先无条件清掉
 	// 控制台的 opencode_session —— 它不是给 opencode 的，而在 opencode 凭据为空时（从未换取到

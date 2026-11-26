@@ -1255,11 +1255,28 @@ func (m *OpencodeManager) Stats() (float64, int64) {
 	return m.lastCpu, m.lastMemory
 }
 
+// dropEnvVar 从环境变量列表里剔除指定名字（原地过滤，复用底层数组）。
+func dropEnvVar(env []string, name string) []string {
+	prefix := name + "="
+	out := env[:0]
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // buildEnv constructs the child environment, capturing PATH/HOME/SHELL/PNPM_HOME
 // plus proxy and opencode-specific variables.
 func (m *OpencodeManager) buildEnv() []string {
 	cfg := GetConfig()
 	env := os.Environ()
+	// 不要把应用安装目录（/volx/@appcenter/<app>）传给 opencode：opencode 会把它当成
+	// 可选的项目目录，出现在「打开目录」列表里，用户会误以为那是工作区。
+	// 只剔除 TRIM_APPDEST —— TRIM_APPNAME 等仍要保留（增强插件宿主侧用它认应用名）。
+	env = dropEnvVar(env, "TRIM_APPDEST")
 
 	set := func(k, v string) {
 		found := false
