@@ -38,6 +38,27 @@ if not os.path.isfile(BIN):
         "-o ../../opencode-console-fpk/app/bin/opencode-console ."
     )
 
+# 文本文件统一转 LF 再进包。Windows 上编辑出来的 CRLF 会让 Linux 端的
+# `#!/bin/bash\r` 报 bad interpreter，或者让变量值末尾带 \r（路径全部错）。
+TEXT_NAMES = {"manifest", "health.json", "bin/opencode"}
+TEXT_PREFIX = ("cmd/", "wizard/", "config/")
+TEXT_EXT = {
+    ".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".json", ".css", ".html", ".htm",
+    ".svg", ".md", ".txt", ".yml", ".yaml", ".conf", ".ini",
+}
+
+
+def as_text(name: str) -> bool:
+    if name in TEXT_NAMES or name.startswith(TEXT_PREFIX):
+        return True
+    return os.path.splitext(name)[1].lower() in TEXT_EXT
+
+
+def to_lf(name: str, data: bytes) -> bytes:
+    if as_text(name) and b"\r\n" in data:
+        return data.replace(b"\r\n", b"\n")
+    return data
+
 # 1) app.tgz：内容 = app/ 下全部，条目名不带 app/ 前缀
 app_dir = os.path.join(ROOT, "app")
 buf = io.BytesIO()
@@ -63,7 +84,9 @@ with tarfile.open(fileobj=buf, mode="w:gz") as tf:
         else:
             ti.mode = 0o755 if (name.startswith("bin/") or name.endswith(".sh")) else 0o644
             with open(full, "rb") as fh:
-                tf.addfile(ti, fh)
+                data = to_lf(name, fh.read())
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
 app_tgz = buf.getvalue()
 print("app.tgz bytes:", len(app_tgz))
 
@@ -82,7 +105,7 @@ with tarfile.open(fileobj=outbuf, mode="w:gz") as tf:
     tf.addfile(ti, io.BytesIO(app_tgz))
 
     def add_file(name, full, mode):
-        data = open(full, "rb").read()
+        data = to_lf(name, open(full, "rb").read())
         ti = tarfile.TarInfo(name)
         ti.size = len(data)
         ti.mode = mode
@@ -137,6 +160,12 @@ with tarfile.open(OUT, "r:gz") as tf:
     packed_ver = re.search(r"^version=(.+)$", packed_manifest, re.M).group(1).strip()
     main_sh = tf.extractfile("cmd/main").read().decode("utf-8")
     port_ok = "TARGET_PORT:-14567" in main_sh
+    # CR 检查：Linux 端执行带 \r 的脚本会 bad interpreter，必须挡住。
+    cr_files = []
+    for m in tf.getmembers():
+        if m.isfile() and as_text(m.name):
+            if b"\r" in tf.extractfile(m).read():
+                cr_files.append(m.name)
 
 if packed_ver != version:
     sys.exit(f"自检失败：包内版本 {packed_ver} != manifest {version}")
@@ -149,4 +178,7 @@ if "wizard/config" in names:
 if "wizard/uninstall" not in names:
     sys.exit("自检失败：缺少 wizard/uninstall，卸载时将没有保留/删除选项")
 
-print(f"自检通过：version={version}，端口 14567，无安装/运行设置向导，有卸载向导")
+if cr_files:
+    sys.exit(f"自检失败：以下文本文件仍含 CR：{cr_files}")
+
+print(f"自检通过：version={version}，端口 14567，无安装/运行设置向导，有卸载向导，文本全为 LF")
