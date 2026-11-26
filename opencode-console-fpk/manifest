@@ -1,11 +1,14 @@
 appname=opencodeconsole
-version=2.3.3
+version=2.3.4
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
 maintainer=OpenCode Console
 distributor=OpenCode Console
 platform=all
+# 必须声明：否则页面不按微应用环境加载，JS SDK（pickUserFile 等）初始化不了，
+# 平台也不会注入 TRIM_API_TOKEN。目录页的原生选择器就靠这个。
+micro_app=true
 os_min_version=1.1.8
 service_port=8099
 checkport=true
@@ -13,4 +16,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.3.3：①插件页「从 NAS 选择」改为列出共享目录里的插件包（.zip / 已解压目录），点选即安装，不再弹浏览器窗口；②把插件包放到 @appshare/opencode-console/ 即可在列表里看到；③保留从本地上传
+changelog=2.3.4：①补回 manifest 的 micro_app=true 与 resource 的 api-scope（trim.file.userAccess/userAcl/path）——原生目录选择器与 TRIM_API_TOKEN 的前置条件，之前遗漏导致目录页报错、添加无反应；②插件页「从 NAS 选择」恢复为飞牛原生文件选择器；③共享目录列表保留为兜底

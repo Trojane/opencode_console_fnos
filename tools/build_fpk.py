@@ -166,6 +166,11 @@ with tarfile.open(OUT, "r:gz") as tf:
         if "wizard/install" in names
         else ""
     )
+    resource_raw = (
+        tf.extractfile("config/resource").read().decode("utf-8")
+        if "config/resource" in names
+        else ""
+    )
     # CR 检查：Linux 端执行带 \r 的脚本会 bad interpreter，必须挡住。
     cr_files = []
     for m in tf.getmembers():
@@ -177,6 +182,12 @@ if packed_ver != version:
     sys.exit(f"自检失败：包内版本 {packed_ver} != manifest {version}")
 if not port_ok:
     sys.exit("自检失败：cmd/main 里没有 TARGET_PORT:-14567（是不是又复用了旧包？）")
+# 这两项是「原生目录选择器 + TRIM_API_TOKEN」的前置条件，缺了目录页会报
+# TRIM_API_TOKEN not set、pickUserFile 抛 NotSupportedInExtensionHost。2.3.4 由自检兜住。
+if "micro_app=true" not in packed_manifest:
+    sys.exit("自检失败：manifest 缺少 micro_app=true（JS SDK / TRIM_API_TOKEN 依赖）")
+if '"api-scope"' not in resource_raw:
+    sys.exit("自检失败：config/resource 缺少 api-scope（原生目录授权依赖）")
 if "wizard/install" in names:
     # 2.2.7 起安装向导只允许有 workspace 一项；旧的端口/密码/镜像源/代理不许回来。
     raw = install_raw

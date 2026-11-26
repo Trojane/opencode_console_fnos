@@ -16,6 +16,7 @@ import PluginInstallDialog from '@/components/PluginInstallDialog.vue'
 import PluginDetailDialog from '@/components/PluginDetailDialog.vue'
 import { icons } from '@/utils/icons'
 import { copyText } from '@/utils/clipboard'
+import { trimAppReady } from '@/utils/trimApp'
 import { captureScroll, restoreScroll } from '@/utils/scroll'
 import { usePluginInstall } from '@/composables/usePluginInstall'
 import { usePluginUpdateChecks } from '@/composables/usePluginUpdateChecks'
@@ -98,9 +99,36 @@ const packagesLoading = ref(false)
 const packages = ref<ConsolePluginPackage[]>([])
 const packagesDirs = ref<string[]>([])
 
-// 「从 NAS 选择」= 列出共享目录里的插件包。
-// 扩展宿主没有原生文件选择器（pickUserFile 是未实现占位、openAppAuth 只能开网页），
-// 所以不让用户弹窗浏览整个 NAS：把 .zip 放进共享目录，这里直接列出来点选。
+// 「从 NAS 选择」= 飞牛原生文件选择器（pickUserFile）。
+// 前提是 manifest 声明了 micro_app=true、resource 声明了 api-scope
+// （trim.file.userAccess），否则页面不在微应用环境里，SDK 会直接抛
+// NotSupportedInExtensionHost —— 这两项 2.3.4 已补回。
+async function pickNasPackage() {
+  uploadMenuOpen.value = false
+  if (consoleBusy.value) return
+  const sdk = await trimAppReady()
+  if (!sdk) {
+    toast.show(t('console_plugin_nas_requires_app'), 'error')
+    return
+  }
+  consoleBusy.value = 'nas'
+  try {
+    const res = await sdk.pickUserFile({ directory: false })
+    const picked = res?.data?.[0]
+    const path =
+      typeof picked === 'string' ? picked : (picked as unknown as { path?: string } | undefined)?.path
+    if (!path) return
+    const restart = await consolePlugins.installFromPath(path)
+    toast.show(t('console_plugin_installed'), 'success')
+    maybeAskRestart(restart, path)
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    consoleBusy.value = ''
+  }
+}
+
+// 备用：共享目录列表（micro_app 未生效时的兜底，目前菜单未使用）
 async function openPackages() {
   uploadMenuOpen.value = false
   packagesOpen.value = true
@@ -620,8 +648,8 @@ onBeforeUnmount(() => {
             <button
               class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
               :disabled="!!consoleBusy"
-              @click="openPackages"
-            >{{ t('console_plugin_from_share') }}</button>
+              @click="pickNasPackage"
+            >{{ t('console_plugin_from_nas') }}</button>
             <button
               class="block w-full px-3 py-2 text-left text-xs text-ink hover:bg-black/[0.04] dark:text-[#EDEDF0] dark:hover:bg-white/[0.06]"
               @click="pickConsolePackage"
