@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.2.3
+version=2.2.4
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -13,4 +13,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.2.3：①移除安装时的「OpenCode 控制台设置」向导，安装后直接使用默认配置，端口/密码/镜像源可在控制台设置页修改；②安装默认端口修正为 14567，并自动迁移旧配置里的 4096/13080 历史默认值；③卸载新增「保留数据 / 删除全部数据」选项，删除前做路径安全校验；④会话数据（~/.opencode、~/.local/share/opencode）在卸载时始终保留；⑤建立修改记录与开发踩坑文档，清理历史版本目录，只保留唯一源码
+changelog=2.2.4：①移除应用设置里的「运行设置」向导，镜像源/代理/端口/密码全部在控制台设置页修改；②修复卸载选「删除全部数据」实际没删的问题（var 是符号链接，以前只删了链接；现在解析真实路径后删除，并兼容 TRIM_PKGVAR 未注入的情况）；③卸载会增加 /tmp/opencodeconsole-uninstall.log 诊断日志

@@ -24,7 +24,7 @@ const target = path.join(varDir, 'config.json');
 let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(target, 'utf8')); } catch (_) {}
 const next = {
-  opencodePort: cfg.opencodePort || Number(process.env.wizard_opencode_port || 4096),
+  opencodePort: cfg.opencodePort || Number(process.env.wizard_opencode_port || 14567),
   opencodePassword: cfg.opencodePassword || process.env.wizard_opencode_password || 'opencode-console',
   registry: process.env.wizard_registry || cfg.registry || 'https://registry.npmmirror.com',
   customRegistry: process.env.wizard_custom_registry || cfg.customRegistry || '',

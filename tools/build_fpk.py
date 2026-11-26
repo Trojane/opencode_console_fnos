@@ -144,7 +144,9 @@ if not port_ok:
     sys.exit("自检失败：cmd/main 里没有 TARGET_PORT:-14567（是不是又复用了旧包？）")
 if "wizard/install" in names:
     sys.exit("自检失败：wizard/install 还在包里，安装时会弹配置页")
+if "wizard/config" in names:
+    sys.exit("自检失败：wizard/config 还在包里，应用设置里会多出「运行设置」页")
 if "wizard/uninstall" not in names:
     sys.exit("自检失败：缺少 wizard/uninstall，卸载时将没有保留/删除选项")
 
-print(f"自检通过：version={version}，端口 14567，无安装向导，有卸载向导")
+print(f"自检通过：version={version}，端口 14567，无安装/运行设置向导，有卸载向导")

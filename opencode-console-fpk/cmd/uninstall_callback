@@ -4,25 +4,66 @@ set -u
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 "$SCRIPT_DIR/main" stop >/dev/null 2>&1 || true
 
-# 卸载向导选择：keep（默认，保留数据）| remove（删除全部数据）。
-# 字段名 remove_data 在 wizard/uninstall 里定义，平台以 wizard_<field> 传入。
-MODE="${wizard_remove_data:-keep}"
-VARDIR="${TRIM_PKGVAR:-}"
+# 诊断日志：卸载后重装前可以用 SSH 看这个文件，确认脚本收到了什么。
+# （/tmp 在重启后清空，仅用于排查当次卸载。）
+LOG_FILE="/tmp/opencodeconsole-uninstall.log"
+log() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null || true; }
 
-if [ "$MODE" = "remove" ]; then
-  # 只允许删除应用自己的 var 目录。环境变量缺失/异常时宁可保留，也不能让
-  # rm -rf 打到 / 或 /var。
-  case "$VARDIR" in
-    ""|"/"|"/var"|"/var/apps"|"/var/apps/")
-      echo "卸载：数据目录异常（'$VARDIR'），已保留数据。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
-      exit 0
-      ;;
-  esac
-  if [ -d "$VARDIR" ]; then
-    rm -rf -- "$VARDIR"
-  fi
+# 卸载向导字段：wizard/uninstall 里 field=remove_data，值 keep|remove。
+# 兼容几种常见命名，避免不同平台版本变量名不一致导致读不到。
+ACTION="${wizard_remove_data:-}"
+[ -n "$ACTION" ] || ACTION="${wizard_data_action:-}"
+[ -n "$ACTION" ] || ACTION="${remove_data:-}"
+
+log "start action='$ACTION' TRIM_PKGVAR='${TRIM_PKGVAR:-}' TRIM_PKGETC='${TRIM_PKGETC:-}' TRIM_APPDEST='${TRIM_APPDEST:-}' TRIM_APPNAME='${TRIM_APPNAME:-}'"
+
+case "$ACTION" in
+  remove|delete|all|1|true|yes) DO_REMOVE=1 ;;
+  *) DO_REMOVE=0 ;;
+esac
+
+if [ "$DO_REMOVE" != "1" ]; then
+  log "keep: 保留应用数据，结束"
+  exit 0
 fi
 
-# 无论保留还是删除，都不动 opencode 的会话数据（~/.opencode、~/.local/share/opencode），
-# 那是用户资产，需要彻底清理时由用户手动删除。
+APP_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd || echo "")
+APP_NAME="${TRIM_APPNAME:-opencodeconsole}"
+
+# 逐个候选路径尝试。卸载时 TRIM_PKGVAR 不一定注入，必须能从脚本自身位置
+# （<app>/cmd/..）和标准安装路径推出来。
+for cand in \
+  "${TRIM_PKGVAR:-}" \
+  "${APP_ROOT:+$APP_ROOT/var}" \
+  "${TRIM_APPDEST:-}/../var" \
+  "/var/apps/$APP_NAME/var"
+do
+  [ -n "$cand" ] || continue
+  # 悬空链接也要处理（[ -e ] 对悬空链接为假）
+  [ -e "$cand" ] || [ -L "$cand" ] || continue
+
+  # 关键：飞牛的 var 是符号链接（/var/apps/<app>/var -> /volx/@appdata/<app>）。
+  # rm -rf 一个符号链接只会删链接本身，真实数据在 /volx 下毫发无损 —— 重装后
+  # 平台重建链接，日志和已下载版本就又回来了。所以必须先解析真实路径。
+  real=$(readlink -f -- "$cand" 2>/dev/null || echo "$cand")
+  [ -n "$real" ] || real="$cand"
+
+  case "$real" in
+    ""|"/"|"/var"|"/var/apps"|"/var/apps/"|"/vol1"|"/vol2"|"/vol1/"|"/vol2/")
+      log "skip unsafe path: cand='$cand' real='$real'"
+      continue
+      ;;
+  esac
+
+  log "remove cand='$cand' real='$real'"
+  rm -rf -- "$real" 2>>"$LOG_FILE"
+  rc=$?
+  # 链接本身也删掉；平台重装时会按需重建。
+  if [ -L "$cand" ]; then
+    rm -f -- "$cand" 2>>"$LOG_FILE"
+  fi
+  log "remove done rc=$rc exists=$([ -e "$real" ] && echo yes || echo no)"
+done
+
+log "finished"
 exit 0
