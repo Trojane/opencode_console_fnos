@@ -5,14 +5,7 @@ import type { Visitor } from '@/serverapi'
 import { formatDateTime } from '@/utils/format'
 
 // 概览页「登录列表」卡片。数据来自父组件的 SSE（唯一的 visitors 来源），
-// 本组件只负责排序、来源标记与「折叠 + 内部滚动」。
-//
-// 2.3.12 起的行为（飞牛客户端内测反馈）：
-//   - 默认只展示最近 2 条，其余折叠在一枚「展开其余 N 条」按钮后；
-//   - 列表区域**始终**限高并可滚动 —— 之前移动端刻意不限高、靠整页滚动，结果在
-//     飞牛 App 的内嵌 WebView 里整页本身不滚动，登录列表就彻底滑不动；
-//   - 后端最多保留最近 10 条（见 backend/visitors.go 的 visitorListLimit），
-//     这里不再做条数裁剪，只做展示。
+// 本组件只负责排序、来源标记与「收起时只露出 2 条」的视口高度。
 const props = defineProps<{
   visitors: Visitor[]
   loading: boolean
@@ -43,93 +36,88 @@ function visitorName(v: Visitor): string {
   return (isGateway(v) ? v.username : v.ip) || ''
 }
 
-// 最近访问时间转毫秒。后端是 Go 的 time.Time（RFC3339，时区偏移与小数位都可能不同），
-// 直接按字符串比较会在不同偏移下错序，必须解析成时间戳。
+// 最近访问时间（毫秒）；解析失败按 0 处理，排到最后。
 function accessTime(v: Visitor): number {
-  const ts = Date.parse(v.lastAccess)
-  return Number.isNaN(ts) ? 0 : ts
+  const n = Date.parse(v.lastAccess || '')
+  return Number.isNaN(n) ? 0 : n
 }
 
-// 按「最近访问」倒序：折叠只显示 2 条，因此顺序必须是真正的最近优先；
-// 同一时刻（同一批请求）再按名称、id 兜底，保证 SSE 整份重推时不会来回跳位。
+// 排序：最近访问在前（列表标题写的就是「最近访问」，用户找的是"刚才那台设备"）。
+// 时间相同再按名称、id 兜底：SSE 会随用户连接、注销与过期清理不断重推整份列表，
+// 不定序的话同一条记录会不停跳位。
 const sortedVisitors = computed(() =>
   [...props.visitors].sort((a, b) => {
-    const diff = accessTime(b) - accessTime(a)
-    if (diff !== 0) return diff
+    const dt = accessTime(b) - accessTime(a)
+    if (dt !== 0) return dt
     const cmp = visitorName(a).localeCompare(visitorName(b), undefined, { numeric: true, sensitivity: 'base' })
     return cmp !== 0 ? cmp : a.id.localeCompare(b.id)
   })
 )
 
-// 折叠时展示的条数。后端最多保留 10 条，因此「展开」最多再多 8 条。
-const VISITOR_COLLAPSED_COUNT = 2
+// 收起状态下只露出 2 条的高度，其余靠**列表内部滚动**查看（也提供「展开」按钮一次性铺开）。
+//
+// 为什么是内部滚动而不是只渲染 2 条：手机端此前反馈「这块滑不动」——只渲染 2 条时容器里
+// 没有可滚动内容，手指在卡片上拖动既滚不动列表也不往下传，看起来像卡死。现在始终渲染全部
+// 记录，收起时把容器高度压到 2 条，滑动就是浏览器原生的滚动，不依赖任何手势接管。
+const COLLAPSED_COUNT = 2
 const expanded = ref(false)
 
-const hiddenCount = computed(() => Math.max(0, sortedVisitors.value.length - VISITOR_COLLAPSED_COUNT))
-const visibleVisitors = computed(() =>
-  expanded.value ? sortedVisitors.value : sortedVisitors.value.slice(0, VISITOR_COLLAPSED_COUNT)
-)
-
-// 列表滚动区高度：等于「折叠时那 2 条的实际渲染高度」。高度不能写死像素 ——
-// 网关记录只有「IP / 最近访问」两行，端口记录还多一行「登录有效期」，窄屏下文本
-// 换行也会改变行高。展开后在同一个高度里滚动，卡片本身不会被越撑越长。
 const visitorCardEl = ref<HTMLElement | null>(null)
 const visitorListEl = ref<HTMLElement | null>(null)
-const visitorListMaxHeight = ref<number | null>(null)
+const collapsedHeight = ref<number | null>(null)
 
-function measureVisitorList() {
+function measureCollapsedHeight() {
   const el = visitorListEl.value
-  if (!el) {
-    visitorListMaxHeight.value = null
-    return
-  }
+  // 展开时不限高；没有节点时不动（setup 阶段 immediate 会先跑一次）。
+  if (!el || expanded.value) return
   const items = Array.from(el.children) as HTMLElement[]
-  if (!items.length) {
-    visitorListMaxHeight.value = null
+  if (items.length <= COLLAPSED_COUNT) {
+    collapsedHeight.value = null
     return
   }
   let height = 0
-  const n = Math.min(VISITOR_COLLAPSED_COUNT, items.length)
-  for (let i = 0; i < n; i++) height += items[i].getBoundingClientRect().height
-  visitorListMaxHeight.value = Math.ceil(height)
+  for (let i = 0; i < COLLAPSED_COUNT; i++) {
+    // 逐条加上行间分隔线的高度，少算 1px 会留下一条"能滚一点点"的缝隙。
+    const el2 = items[i]
+    height += el2.getBoundingClientRect().height
+    const border = parseFloat(getComputedStyle(el2).borderTopWidth || '0') || 0
+    if (i > 0) height += border
+  }
+  collapsedHeight.value = height > 0 ? Math.ceil(height) : null
 }
 
-// 列表内容/条数变化（初次加载、SSE 推送、删除、展开/折叠）后重算；
-// immediate 在 setup 阶段跑一次时节点还没挂载，函数自己会安全返回。
+// 内容/条数变化（初次加载、SSE 推送、删除）后重算；immediate 在 setup 阶段跑一次时
+// 节点还没挂载，函数自己会安全返回。
 watch(
-  () => [visibleVisitors.value, expanded.value],
+  () => sortedVisitors.value,
   async () => {
     await nextTick()
-    measureVisitorList()
+    measureCollapsedHeight()
   },
   { immediate: true }
 )
 
-// 条数掉到折叠线以内时自动收起：否则「展开」之后删掉几条，会留下一个没有任何
-// 意义的折叠状态（按钮消失、列表却仍是展开的）。
-watch(
-  () => sortedVisitors.value.length,
-  (n) => {
-    if (n <= VISITOR_COLLAPSED_COUNT && expanded.value) expanded.value = false
-  }
-)
-
-// 宽度变化会改变文本换行与行高（栅格列数、侧栏折叠、窗口缩放），需要重新量；
-// 切换语言会改变标签长度与换行，而列表被 max-height 固定时卡片尺寸不再变化，
-// ResizeObserver 察觉不到，因此单独监听 locale。
+// 标签文案长度变化会改变换行与行高（中英切换），单独触发一次重算。
 watch(
   () => t('login_list'),
   async () => {
     await nextTick()
-    measureVisitorList()
+    measureCollapsedHeight()
   }
 )
+
+// 展开/收起：收起后把列表滚动位置归零，避免下次展开时停在中间。
+watch(expanded, async () => {
+  await nextTick()
+  if (!expanded.value && visitorListEl.value) visitorListEl.value.scrollTop = 0
+  measureCollapsedHeight()
+})
 
 let visitorResizeObserver: ResizeObserver | null = null
 
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined' && visitorCardEl.value) {
-    visitorResizeObserver = new ResizeObserver(() => measureVisitorList())
+    visitorResizeObserver = new ResizeObserver(() => measureCollapsedHeight())
     visitorResizeObserver.observe(visitorCardEl.value)
   }
 })
@@ -139,17 +127,16 @@ onBeforeUnmount(() => {
   visitorResizeObserver = null
 })
 
-function toggleExpanded() {
-  expanded.value = !expanded.value
-  // 收起时把滚动位置归零，否则会停在被折叠掉的那一段里（视口空着、看起来像列表丢了）。
-  if (!expanded.value) nextTick().then(() => { if (visitorListEl.value) visitorListEl.value.scrollTop = 0 })
-}
+// 收起视口不能把列表压得比一条还矮（极端窄屏 + 超长 IP 换行时），兜个下限。
+const listStyle = computed(() => {
+  if (expanded.value || !collapsedHeight.value) return undefined
+  return { maxHeight: Math.max(collapsedHeight.value, 120) + 'px' }
+})
 </script>
 
 <template>
-  <!-- ④ 登录列表：与其它卡片同宽（桌面 2×2 的最后半格），不再独占一行。
-       默认只展示最近 2 条，其余折叠；列表区始终限高并内部滚动（移动端也一样 ——
-       飞牛 App 的 WebView 里整页不滚动，靠页面滚动会让这张卡片彻底滑不动）。 -->
+  <!-- ④ 登录列表：与其它卡片同宽（桌面 2×2 的最后半格）。
+       收起时列表内部可滚动（露出 2 条），展开后整份铺开、由页面滚动。 -->
   <section ref="visitorCardEl" class="g-card g-card-hover p-5 flex flex-col">
     <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('login_list') }}</h2>
     <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 mb-4">{{ t('login_list_desc') }}</p>
@@ -161,16 +148,16 @@ function toggleExpanded() {
     </div>
 
     <template v-else>
+      <!-- 滚动容器：touch-pan-y 保证纵向拖动交给原生滚动；overscroll-auto 让滑到尽头后
+           手势继续传给页面（而不是被 contain 吞掉）。 -->
       <ul
         ref="visitorListEl"
-        class="divide-y divide-line dark:divide-[#2A2A32] overflow-y-auto overscroll-contain touch-pan-y pr-4 -mr-4 [scrollbar-gutter:stable]"
-        :style="visitorListMaxHeight ? { maxHeight: visitorListMaxHeight + 'px' } : undefined"
+        class="divide-y divide-line dark:divide-[#2A2A32] overflow-y-auto overscroll-auto touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-gutter:stable] pr-4 -mr-4"
+        :style="listStyle"
       >
-        <li v-for="v in visibleVisitors" :key="v.id" class="py-4">
+        <li v-for="v in sortedVisitors" :key="v.id" class="py-4">
           <!-- 第一行：来源标记 + 身份（端口访问显示来源 IP、网关访问显示飞牛用户名） -->
           <div class="flex items-center gap-2 mb-1">
-            <!-- 来源标记：端口访问（带 opencode 会话 cookie，可注销）/ 飞牛网关访问
-                 （飞牛 OS 已认证，没有 cookie；记录可手动删除，但不影响该用户继续访问）。 -->
             <span
               class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0"
               :class="isGateway(v)
@@ -179,18 +166,12 @@ function toggleExpanded() {
             >
               {{ isDirect(v) ? t('visitor_direct') : isGateway(v) ? t('visitor_gateway') : t('visitor_port') }}
             </span>
-            <!-- 网关访问：附飞牛 OS 用户名；端口访问：紧跟来源 IP -->
             <span v-if="isGateway(v) && v.username" class="text-sm font-medium text-ink dark:text-white truncate">{{ v.username }}</span>
             <span v-if="!isGateway(v)" class="font-mono text-sm font-medium text-ink dark:text-white truncate">{{ v.ip }}</span>
           </div>
-          <!-- 第二行：信息字段（逐项独立一行）+ 操作按钮。按钮与字段区同行并垂直居中，
-               因此在窄屏下也跟「最近访问 / 登录有效期」处在一个水平线上，不单独占一行。
-               端口访问是「注销」（吊销会话），网关访问是「删除记录」（只清列表）。 -->
+          <!-- 第二行：信息字段（逐项独立一行）+ 操作按钮。按钮与字段区同行并垂直居中。 -->
           <div class="flex items-center gap-3">
             <div class="grid grid-cols-1 gap-y-1 text-xs text-ink-soft dark:text-[#A6A6AD] flex-1 min-w-0">
-              <!-- 网关访问的 IP 单列展示（与端口访问一致，用于区分不同访问环境），
-                   登录有效期不适用于网关访问（网关已完成认证，没有 opencode 会话）。
-                   窄卡片/长 IP（如 IPv6）放不下时按单行省略号截断，悬停可看完整地址。 -->
               <span v-if="isGateway(v) && v.ip" class="block truncate" :title="v.ip">{{ t('visitor_ip') }}：<span class="text-ink dark:text-[#EDEDF0] font-mono">{{ v.ip }}</span></span>
               <span>{{ t('last_access') }}：<span class="text-ink dark:text-[#EDEDF0]">{{ formatDateTime(v.lastAccess) }}</span></span>
               <span v-if="!isGateway(v) && !isDirect(v)">{{ t('expires_at') }}：<span class="text-ink dark:text-[#EDEDF0]">{{ formatDateTime(v.expiresAt) }}</span></span>
@@ -209,12 +190,16 @@ function toggleExpanded() {
           </div>
         </li>
       </ul>
-      <!-- 折叠开关：默认只显示最近 2 条，其余藏在这枚按钮后面（后端最多保留 10 条）。 -->
+
+      <!-- 收起时列表内部可滑，但仍给一个「一次看全」的出口。
+           记录不超过 2 条时没有可折叠的内容，不显示。 -->
       <button
-        v-if="hiddenCount > 0 || expanded"
-        class="mt-2 self-start text-xs text-brand hover:underline"
-        @click="toggleExpanded"
-      >{{ expanded ? t('visitor_collapse') : t('visitor_expand_more', { n: hiddenCount }) }}</button>
+        v-if="sortedVisitors.length > COLLAPSED_COUNT || expanded"
+        class="mt-3 self-start text-xs font-medium text-brand hover:underline"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? t('visitor_collapse') : t('visitor_expand_more', { n: sortedVisitors.length - COLLAPSED_COUNT }) }}
+      </button>
     </template>
   </section>
 </template>
