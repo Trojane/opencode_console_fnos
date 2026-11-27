@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,8 +258,17 @@ func (t *VisitorTracker) PurgeExpired(now time.Time) int {
 	return removed
 }
 
-// List returns a snapshot of all active visitors. Expired records are purged
-// first so the login list never shows stale entries.
+// visitorListLimit 是登录列表保留的条数上限：只留最近访问的 10 条。
+//
+// 为什么在 List 里裁剪而不是在 PurgeExpired 里：列表是「谁在用什么」的快照，
+// 长期运行后网关记录会按「用户 + 来源 IP」不断累积（换网络就多一条），
+// 没有上限的话卡片会越滚越长。被裁掉的**端口会话并不会被吊销**（不进 revoked），
+// 该客户端下次请求时 record 会重新登记一条 —— 只是不再展示，不影响正在用的人。
+const visitorListLimit = 10
+
+// List returns a snapshot of all active visitors, newest first. Expired records
+// are purged first so the login list never shows stale entries; beyond
+// visitorListLimit the oldest records are dropped (and forgotten).
 func (t *VisitorTracker) List() []Visitor {
 	t.PurgeExpired(time.Now())
 	t.mu.Lock()
@@ -266,6 +276,20 @@ func (t *VisitorTracker) List() []Visitor {
 	out := make([]Visitor, 0, len(t.byToken))
 	for _, v := range t.byToken {
 		out = append(out, *v)
+	}
+	// 按最近访问倒序 + id 兜底：byToken 是 map，遍历顺序随机，不排序的话
+	// 同一批记录会在每次 SSE 推送时重新洗牌（前端折叠只显示 2 条，顺序必须稳定）。
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].LastAccess.Equal(out[j].LastAccess) {
+			return out[i].LastAccess.After(out[j].LastAccess)
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > visitorListLimit {
+		for _, v := range out[visitorListLimit:] {
+			delete(t.byToken, v.ID)
+		}
+		out = out[:visitorListLimit]
 	}
 	return out
 }

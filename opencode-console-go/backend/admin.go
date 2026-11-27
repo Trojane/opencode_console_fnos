@@ -712,10 +712,91 @@ func (m *AdminMux) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDownloadLog 以附件形式下发日志原文件，供前端“导出”按钮下载。
-// clientLogRequest 是 POST /api/logs/client 的请求体：前端自检把结果按行提交。
-type clientLogRequest struct {
-	Lines []string `json:"lines"`
+// clientLogEntry 是一条**结构化**的前端日志（2.3.12 起）：
+//
+//	l = info | warn | error —— 决定日志行的等级与日志页颜色；
+//	c = 分类 —— net（网络层失败）/ http（上游 4xx-5xx）/ probe（对照请求）/
+//	    env（环境与 UA）/ js（前端异常）/ nav（路由与跨源）/ doc（DOM 资源）；
+//	m = 正文。
+//
+// 之前所有前端上报都写成 INFO，`fetch 失败` 和「页面已加载」一个级别、一种颜色，
+// 日志页里根本看不出哪里出了错 —— 分级由前端判定、后端按等级落盘。
+type clientLogEntry struct {
+	L string `json:"l"`
+	C string `json:"c"`
+	M string `json:"m"`
 }
+
+// clientLogRequest 是 POST /api/logs/client 的请求体。
+// Lines 是 2.3.11 及更早版本的纯文本数组（旧前端 / 网络自检页仍在用），保留兼容。
+type clientLogRequest struct {
+	Lines   []string         `json:"lines"`
+	Entries []clientLogEntry `json:"entries"`
+}
+
+// clientLogLevel 把前端上报的级别映射成日志等级；无法识别时按 INFO 处理
+// （宁可少标红，也不让老前端把普通信息刷成错误）。
+func clientLogLevel(s string) logLevel {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "error", "err", "fatal":
+		return levelError
+	case "warn", "warning":
+		return levelWarn
+	default:
+		return levelInfo
+	}
+}
+
+// clientLogCategory 清洗分类名：只允许小写字母、数字和连字符，最长 12 字符。
+// 分类会直接进入日志行（`[selfcheck] [net] ...`），不校验等于把任意文本
+// 塞进日志前缀，日志页的筛选也就失去意义。
+func clientLogCategory(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return "web"
+	}
+	out := make([]rune, 0, 12)
+	for _, c := range s {
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			out = append(out, c)
+			if len(out) == 12 {
+				break
+			}
+			continue
+		}
+		return "web"
+	}
+	if len(out) == 0 {
+		return "web"
+	}
+	return string(out)
+}
+
+// sanitizeClientLogLine 清洗一条前端日志正文：去首尾空白、限长、去掉换行与
+// 控制字符（避免把 ANSI 转义或伪造的日志行注入日志文件）。
+// 按 rune 截断 —— 按字节切会把一个汉字劈成两半，日志文件里就出现非法 UTF-8。
+func sanitizeClientLogLine(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	r := []rune(strings.Map(func(c rune) rune {
+		if c == '\n' || c == '\r' {
+			return ' '
+		}
+		if c < 0x20 && c != '\t' {
+			return -1
+		}
+		return c
+	}, s))
+	if len(r) > clientLogMaxRunes {
+		return string(r[:clientLogMaxRunes]) + "…"
+	}
+	return string(r)
+}
+
+// clientLogMaxRunes 是单条前端日志的最大长度（rune 计）。
+const clientLogMaxRunes = 600
 
 // handleClientLog 把前端「网络自检」的结果逐行写进控制台日志。
 //
@@ -730,28 +811,31 @@ func (m *AdminMux) handleClientLog(w http.ResponseWriter, r *http.Request) {
 		writeErrU(w, http.StatusBadRequest, "err_bad_request", "无法解析请求体: %s", "detail", err.Error())
 		return
 	}
+	if len(req.Entries) > 40 {
+		req.Entries = req.Entries[:40]
+	}
 	if len(req.Lines) > 40 {
 		req.Lines = req.Lines[:40]
 	}
 	wrote := 0
-	for _, ln := range req.Lines {
-		ln = strings.TrimSpace(ln)
-		if ln == "" {
+	// 结构化条目：等级由前端判定（网络层失败 = ERROR，上游 4xx/5xx = WARN，
+	// 环境/对照 = INFO），分类进前缀 `[selfcheck] [net] ...`，日志页可按等级着色、
+	// 按 `[selfcheck]` 筛选。
+	for _, e := range req.Entries {
+		msg := sanitizeClientLogLine(e.M)
+		if msg == "" {
 			continue
 		}
-		if len(ln) > 600 {
-			ln = ln[:600] + "…"
+		logAt(clientLogLevel(e.L), "[selfcheck] [%s] %s", clientLogCategory(e.C), msg)
+		wrote++
+	}
+	// 旧格式（纯字符串）继续支持：2.3.11 及更早的页面还在发 lines。
+	for _, ln := range req.Lines {
+		msg := sanitizeClientLogLine(ln)
+		if msg == "" {
+			continue
 		}
-		ln = strings.Map(func(c rune) rune {
-			if c == '\n' || c == '\r' {
-				return ' '
-			}
-			if c < 0x20 && c != '\t' {
-				return -1
-			}
-			return c
-		}, ln)
-		logInfo("[selfcheck] %s", ln)
+		logInfo("[selfcheck] %s", msg)
 		wrote++
 	}
 	writeJSON(w, map[string]interface{}{"ok": true, "lines": wrote})

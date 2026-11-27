@@ -568,13 +568,25 @@ func prefixShim(prefix string) string {
 	return `<script>(function(){var P=` + p + `,A=P.replace(/\/opencode$/,"");
 var Q=[],SEEN={},BUSY=false;
 function short(u){try{var s=String(u);var i=s.indexOf("://");if(i>0){var j=s.indexOf("/",i+3);s=j>0?s.slice(j):"/";}return s.length>150?s.slice(0,150)+"…":s;}catch(e){return ""}}
-function rep(s){try{if(SEEN[s])return;SEEN[s]=1;Q.push(s);if(Q.length>30)Q.shift();}catch(e){}}
+// rep(k,s)：k 是**分类**，同时决定这条日志的等级（2.3.12）。
+// 之前所有前端上报都按 INFO 落盘，「网络层失败」和「页面已加载」一个颜色，
+// 日志页里看不出哪里出了错。分类与等级的对应：
+//
+//	net  网络层失败（Failed to fetch / xhr error / SSE 断开） → ERROR
+//	js   前端异常与请求构造失败                            → ERROR
+//	http 上游返回 4xx/5xx                                 → WARN
+//	body 请求体读不出或重建失败                            → WARN
+//	probe 对照请求结果                                    → INFO
+//	env  环境（origin / UA / 网络类型）                    → INFO
+//	nav  路由改写、跨源未改写                              → INFO
+//	doc  动态插入的 link/script                           → INFO
+function rep(k,s){try{var key=k+"|"+s;if(SEEN[key])return;SEEN[key]=1;
+var lv=(k==="net"||k==="js")?"error":((k==="http"||k==="body")?"warn":"info");
+Q.push({l:lv,c:k,m:s});if(Q.length>30)Q.shift();}catch(e){}}
 // loc 与 short 的区别：loc 保留 origin。经飞牛网关 / FN Connect 访问时，同一份日志里
 // 既有局域网 IP 也有公网域名，只记路径就分不清请求打到了哪里（Failed to fetch 最需要
 // 知道的恰恰是「这个地址在手机上通不通」）。
 function loc(u){try{var x=new URL(String(u),location.href);return x.origin+short(x.pathname+x.search);}catch(e){return short(u)}}
-// blen 记录请求体长度：body 丢失（0 长度）和网络层失败是两类问题，日志里必须能分开。
-function blen(i,init){try{var b=(init&&init.body!==undefined)?init.body:((i&&i.body!==undefined)?i.body:undefined);if(b===undefined||b===null)return 0;if(typeof b==="string")return b.length;if(typeof b.byteLength==="number")return b.byteLength;return -1}catch(e){return -1}}
 // rtim 读 Resource Timing：浏览器把请求发出去了没有、耗时多少、有没有拿到状态码。
 function rtim(u){try{var xs=performance.getEntriesByType("resource");for(var k=xs.length-1;k>=0;k--){var e=xs[k];if(e.name===String(u)){return " rt="+Math.round(e.duration)+"ms sz="+(e.transferSize||0)+(e.responseStatus?" st="+e.responseStatus:"")}}}catch(e){}return ""}
 // probeOnce 在第一次网络层失败时跑一组对照请求，把「哪种请求在这个设备上能通」钉死：
@@ -582,47 +594,72 @@ function rtim(u){try{var xs=performance.getEntriesByType("resource");for(var k=x
 // opencode 的 POST（Request 克隆，走 2.3.10 的 new Request 分支）。只在页面生命周期内跑一次。
 var PROBED=false;
 function probeOnce(){if(PROBED)return;PROBED=true;
-function t(n,u,init){return fetch(u,init).then(function(r){return n+"="+r.status;},function(e){return n+"=X("+((e&&e.message)||e)+")";}).then(function(s){rep("probe "+s+" "+loc((typeof u==="string"?u:((u&&u.url)||""))));});}
+function t(n,u,init){return fetch(u,init).then(function(r){return n+"="+r.status+"("+(r.headers.get("content-type")||"-")+")";},function(e){return n+"=失败 "+((e&&e.name)||"")+":"+((e&&e.message)||e);}).then(function(s){rep("probe","probe "+s+" "+loc((typeof u==="string"?u:((u&&u.url)||""))));});}
 t("POST日志",A+"/api/logs/client",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lines:["probe"]})});
 t("GET项目",P+"/api/project",{method:"GET"});
 t("POST刷新",P+"/api/worktree/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-try{var rq=new Request(P+"/api/worktree/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});t("POST刷新R",rq);}catch(e){rep("probe 构造Request失败 "+((e&&e.message)||e));}
+try{var rq=new Request(P+"/api/worktree/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});t("POST刷新R",rq);}catch(e){rep("body","probe 构造Request失败 "+((e&&e.message)||e));}
 }
-function flush(){if(BUSY||!Q.length)return;BUSY=true;var lines=Q.splice(0,Q.length);
-try{fetch(A+"/api/logs/client",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lines:lines}),keepalive:true}).then(function(){BUSY=false},function(){BUSY=false});}catch(e){BUSY=false;}}
+function flush(){if(BUSY||!Q.length)return;BUSY=true;var b=Q.splice(0,Q.length);
+try{fetch(A+"/api/logs/client",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entries:b}),keepalive:true}).then(function(){BUSY=false;},function(){var r=Q;Q=b.concat(r);if(Q.length>30)Q=Q.slice(-30);BUSY=false;});}catch(e){Q=b.concat(Q);BUSY=false;}}
 setInterval(flush,4000);
-rep("opencode 页面 "+short(location.href)+" · UA "+String(navigator.userAgent).slice(0,110));
-rep("环境 origin="+location.origin+" base="+document.baseURI+" secure="+(window.isSecureContext?1:0)+" conn="+((navigator.connection&&navigator.connection.effectiveType)||"-")+" lang="+(navigator.language||"-"));
+// 手机 WebView 里页面经常是被直接切走/杀掉的，4 秒的定时器等不到：离开前补一次，
+// keepalive 保证请求能在页面销毁后继续发完。否则「最后一刻才失败」的那几条正好丢。
+try{window.addEventListener("pagehide",flush);document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")flush();});}catch(e){}
+rep("env","opencode 页面 "+short(location.href)+" · UA "+String(navigator.userAgent).slice(0,110));
+rep("env","环境 origin="+location.origin+" base="+document.baseURI+" secure="+(window.isSecureContext?1:0)+" conn="+((navigator.connection&&navigator.connection.effectiveType)||"-")+" lang="+(navigator.language||"-"));
 function fix(u){if(u&&typeof u==="object"&&typeof u.href==="string")u=u.href;if(typeof u!=="string")return u;try{var x=new URL(u,location.href);
-if(x.origin!==location.origin){rep("跨源未改写 "+loc(u));return u;}var p=x.pathname;
+if(x.origin!==location.origin){rep("nav","跨源未改写 "+loc(u));return u;}var p=x.pathname;
 if(p===P||p.indexOf(P+"/")===0)return u;if(p.indexOf("/app/")===0)return u;
 x.pathname=P+p;return x.href;}catch(e){return u}}
+// bbody 把 Request 上的流式 body 读成字节（2.3.12）。
+// 为什么必须这么做：new Request(url, 原Request) 是「tee 分叉」—— 原对象的 body 流
+// 一分为二，发出去的那一路在旧版 WebView / 内存紧张时会被取消（浏览器报
+// Failed to fetch），另一路被 GC 掉时又可能发出空 body（上游回 400 Expected object）。
+// 读成字节后只剩一个数组、长度确定（有 Content-Length），不再有流、不再有竞态。
+// 克隆读：读的是副本，原 Request 仍然可用（读失败时按原样转发）。
+function bbody(rq){try{if(rq.bodyUsed)return Promise.resolve(null);return rq.clone().arrayBuffer().then(function(b){return b;},function(){return null;});}catch(e){return Promise.resolve(null);}}
+// rebuild 用字节重建请求：保留原方法/头/信用档位，只把 body 换成定长字节。
+function rebuild(rq,b){try{return new Request(rq.url,{method:rq.method,headers:rq.headers,body:b,mode:rq.mode,credentials:rq.credentials,cache:rq.cache,redirect:rq.redirect,referrer:rq.referrer,integrity:rq.integrity,keepalive:rq.keepalive,signal:rq.signal});}catch(e){return null;}}
 var f=window.fetch;if(f){window.fetch=function(i,init){
 // URL 对象也当字符串处理（老版本会 fetch(new URL("/health", location.origin))，
 // 只判断 typeof==="string" 会漏掉，请求就打到站点根去了）
-var src=(i&&typeof i==="object"&&typeof i.href==="string")?i.href:(typeof i==="string"?i:(i&&i.url)||""),p=fix(src),pr;
+var src=(i&&typeof i==="object"&&typeof i.href==="string")?i.href:(typeof i==="string"?i:(i&&i.url)||""),p=fix(src),t0=Date.now(),dsc="",pr;
 try{
-if(typeof i==="string"||(i&&typeof i==="object"&&typeof i.href==="string"&&!i.method))pr=f.call(this,p,init);
-// 这里必须用 Request 克隆，不能逐字段重建：opencode 2.4.x 的请求调度器先把
-// fetch(url,init) 包成 Request 再交给底层 fetch，逐字段复制会丢掉 body —— 子路径下
-// prompt/agent/worktree.refresh/rpc 全部发成 0 长度，上游回 400 InvalidRequestError（2.3.10 修）。
-else if(i&&i.url)pr=f.call(this,new Request(p,i),init);
-else pr=f.call(this,i,init);
-}catch(e){rep("fetch 抛出 "+((e&&e.message)||e)+" "+short(src));throw e;}
+if(typeof i==="string"||(i&&typeof i==="object"&&typeof i.href==="string"&&!i.method)){dsc=String((init&&init.method)||"GET").toUpperCase()+" 字符串";pr=f.call(this,p,init);}
+// 传进来的是 Request（opencode 2.4.x 的调度器就是这样）：不能逐字段重建（会丢 body，
+// 2.3.10 修过），也不能直接把流再克隆一次（tee 分叉会空 body / 连接中断，2.3.12 修）。
+// 先把 body 读成字节，再用定长字节重建，然后发出。
+else if(i&&i.url){
+var rq=new Request(p,i),m=String(rq.method||"GET").toUpperCase(),ct=rq.headers.get("content-type")||"-",ka=rq.keepalive?1:0;
+dsc=m+" 请求对象 ct="+ct+" ka="+ka;
+// 超大 body（>16MB，比如整段文件内容）不缓冲：手机内存有限，读成一整块反而更危险。
+// 这条分支只是退回 2.3.10 的克隆行为，不常见。
+if(m==="GET"||m==="HEAD"||!rq.body){pr=f.call(this,rq,init);}
+else if((parseInt(rq.headers.get("content-length")||"0",10)||0)>16777216){rep("body","body 超过 16MB，按原样转发 "+short(p));pr=f.call(this,rq,init);}
+else{var self=this;pr=bbody(rq).then(function(b){
+if(b===null){rep("body","body 读不出（流已被使用），按原样转发 "+short(p));return f.call(self,rq,init);}
+var n=rebuild(rq,b);
+if(!n){rep("body","body 重建失败，按原样转发 "+short(p));return f.call(self,rq,init);}
+dsc+=" body=字节:"+b.byteLength;return f.call(self,n,init);});}
+}
+else{dsc=String((init&&init.method)||"GET").toUpperCase()+" 原始";pr=f.call(this,i,init);}
+}catch(e){rep("js","fetch 抛出 "+((e&&e.name)||"")+":"+((e&&e.message)||e)+" "+short(src));throw e;}
 return pr.then(function(r){
-if(r&&r.status>=400&&String(p).indexOf("/api/")>=0)rep("fetch "+r.status+" "+short(p));
+if(r&&r.status>=400)rep("http","fetch "+r.status+" "+loc(r.url||p)+" ["+dsc+"]");
 return r;},
-function(e){var m=(init&&init.method)||((i&&i.url)?i.method:"")||"GET";
-rep("fetch 失败 "+((e&&e.message)||e)+" "+m+" "+loc(src)+" body="+blen(i,init)+" net="+(navigator.onLine===false?"offline":"online")+rtim(p));
+function(e){
+// 一行说清五个问题：什么错、什么请求、body 多大（字节还是流）、打了多久、设备状态。
+rep("net","fetch 失败 "+((e&&e.name)||"")+": "+((e&&e.message)||e)+" · "+dsc+" · url="+loc(src)+" elapsed="+(Date.now()-t0)+"ms net="+(navigator.onLine===false?"offline":"online")+" vis="+(document.visibilityState||"-")+rtim(p));
 probeOnce();throw e;});};}
 var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){
 var a=Array.prototype.slice.call(arguments),np=fix(u);a[1]=np;
-try{this.addEventListener("load",function(){if(this.status>=400&&String(np).indexOf("/api/")>=0)rep("xhr "+this.status+" "+short(np));});
-this.addEventListener("error",function(){rep("xhr 网络失败 "+m+" "+loc(np)+" net="+(navigator.onLine===false?"offline":"online"));probeOnce();});}catch(e){}
+try{this.addEventListener("load",function(){if(this.status>=400&&String(np).indexOf("/api/")>=0)rep("http","xhr "+this.status+" "+loc(np));});
+this.addEventListener("error",function(){rep("net","xhr 网络失败 "+m+" "+loc(np)+" net="+(navigator.onLine===false?"offline":"online"));probeOnce();});}catch(e){}
 return xo.apply(this,a);};
 var ES=window.EventSource;if(ES){var E2=function(u,c){var es=new ES(fix(u),c),t0=Date.now(),opened=false;
 try{es.addEventListener("open",function(){opened=true});
-es.addEventListener("error",function(){if(es.readyState===2)rep("SSE 断开 "+short(u)+"（"+(opened?"建立后":"未建立")+" "+(Date.now()-t0)+"ms）");});}catch(e){}
+es.addEventListener("error",function(){if(es.readyState===2)rep("net","SSE 断开 "+loc(u)+"（"+(opened?"建立后":"未建立")+" "+(Date.now()-t0)+"ms）");});}catch(e){}
 return es;};E2.prototype=ES.prototype;window.EventSource=E2;}
 var WS=window.WebSocket;if(WS){var W2=function(u,c){return new WS(fix(u),c)};W2.prototype=WS.prototype;window.WebSocket=W2;}
 ["pushState","replaceState"].forEach(function(k){var o=history[k];history[k]=function(s,t,u){
@@ -634,8 +671,8 @@ if(!n||n.nodeType!==1)return;var tag=n.tagName;
 if(tag==="LINK"){var h=n.getAttribute("href");if(h&&h.charAt(0)==="/"&&h.indexOf("//")!==0)n.setAttribute("href",fix(h));}
 else if(tag==="SCRIPT"){var sr=n.getAttribute("src");if(sr&&sr.charAt(0)==="/"&&sr.indexOf("//")!==0)n.setAttribute("src",fix(sr));}
 });});}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
-window.addEventListener("error",function(e){rep("JS 错误 "+((e&&e.message)||"")+" @"+short((e&&e.filename)||""));});
-window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;rep("未处理拒绝 "+((r&&r.message)||String(r)));});
+window.addEventListener("error",function(e){rep("js","JS 错误 "+((e&&e.message)||"")+" @"+short((e&&e.filename)||"")+":"+((e&&e.lineno)||0));});
+window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;rep("js","未处理拒绝 "+((r&&r.name)||"")+":"+((r&&r.message)||String(r)));});
 try{if(navigator.serviceWorker){var fs={scope:P+"/",active:null,installing:null,waiting:null,update:function(){return Promise.resolve()},unregister:function(){return Promise.resolve(!0)},addEventListener:function(){},removeEventListener:function(){}};navigator.serviceWorker.register=function(){return Promise.resolve(fs)};try{Object.defineProperty(navigator.serviceWorker,"ready",{value:Promise.resolve(fs)})}catch(e){};try{Object.defineProperty(navigator.serviceWorker,"controller",{value:null})}catch(e){}}}catch(e){}
 })();</script>`
 }
@@ -1633,8 +1670,11 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 	traceWrite := r.Method != http.MethodGet && r.Method != http.MethodHead &&
 		strings.Contains(r.URL.Path, "/api/")
 	if traceWrite {
-		logInfo("[proxy] >> %s %s in=%d host=%s origin=%q ip=%s ua=%q",
-			r.Method, r.URL.Path, r.ContentLength, r.Host, r.Header.Get("Origin"), realIP(r), clipUA(r.UserAgent()))
+		// in=-1 表示浏览器发来的是 chunked（没有 Content-Length）—— 手机 WebView 把
+		// Request 的流式 body 发出来时就是这个形态，是「body 空 / 连接被掐断」的关键证据。
+		logInfo("[proxy] >> %s %s in=%d te=%v ct=%q host=%s origin=%q ip=%s ua=%q",
+			r.Method, r.URL.Path, r.ContentLength, r.TransferEncoding, r.Header.Get("Content-Type"),
+			r.Host, r.Header.Get("Origin"), realIP(r), clipUA(r.UserAgent()))
 	}
 	// 请求体必须带着明确的 Content-Length 交给 opencode：
 	//   - http.NewRequest 对 io.ReadCloser 不推断长度，默认走 chunked；
@@ -1716,14 +1756,24 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 	}
 	defer resp.Body.Close()
 	if traceWrite {
-		logInfo("[proxy] << %s %s -> %d out=%d %s",
-			r.Method, r.URL.Path, resp.StatusCode, resp.ContentLength,
-			time.Since(traceStart).Round(time.Millisecond))
+		// 出站记录按状态码定级：≥500 记 ERROR、4xx 记 WARN、其余 INFO —— 日志页里
+		// 一眼就能看出「这条写请求被上游拒了」，不用再逐行比对状态码。
+		lv := levelInfo
+		switch {
+		case resp.StatusCode >= 500:
+			lv = levelError
+		case resp.StatusCode >= 400:
+			lv = levelWarn
+		}
+		// in   = 浏览器发来的 Content-Length（-1 即 chunked）
+		// sent = 转发给 opencode 的 Content-Length（控制台会把 chunked 先读成定长）
+		logAt(lv, "[proxy] << %s %s -> %d in=%d sent=%d out=%d %s",
+			r.Method, r.URL.Path, resp.StatusCode, r.ContentLength, outReq.ContentLength,
+			resp.ContentLength, time.Since(traceStart).Round(time.Millisecond))
 	}
-	// 诊断：opencode 对写请求返回 4xx/5xx 时记一条（只记方法、路径、状态和实际发出的
-	// content-length，不记 body —— 可能含用户提示词）。用来区分「body 没送到」和
-	// 「opencode 自己拒绝了请求」，排查 400 Expected object 这类问题。
-	if resp.StatusCode >= 400 && r.Method != http.MethodGet && r.Method != http.MethodHead {
+	// 非 /api/ 的写请求（插件回环接口等）不走上面的成对记录，单独记一条 4xx/5xx。
+	// 只记方法、路径、状态和实际发出的 content-length，不记 body —— 可能含用户提示词。
+	if !traceWrite && resp.StatusCode >= 400 && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		logWarn("[proxy] %s %s -> %d (content-length=%d, sent-length=%d, transfer-encoding=%v)",
 			r.Method, r.URL.Path, resp.StatusCode, r.ContentLength, outReq.ContentLength, r.TransferEncoding)
 	}
