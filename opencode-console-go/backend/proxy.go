@@ -569,12 +569,32 @@ func prefixShim(prefix string) string {
 var Q=[],SEEN={},BUSY=false;
 function short(u){try{var s=String(u);var i=s.indexOf("://");if(i>0){var j=s.indexOf("/",i+3);s=j>0?s.slice(j):"/";}return s.length>150?s.slice(0,150)+"…":s;}catch(e){return ""}}
 function rep(s){try{if(SEEN[s])return;SEEN[s]=1;Q.push(s);if(Q.length>30)Q.shift();}catch(e){}}
+// loc 与 short 的区别：loc 保留 origin。经飞牛网关 / FN Connect 访问时，同一份日志里
+// 既有局域网 IP 也有公网域名，只记路径就分不清请求打到了哪里（Failed to fetch 最需要
+// 知道的恰恰是「这个地址在手机上通不通」）。
+function loc(u){try{var x=new URL(String(u),location.href);return x.origin+short(x.pathname+x.search);}catch(e){return short(u)}}
+// blen 记录请求体长度：body 丢失（0 长度）和网络层失败是两类问题，日志里必须能分开。
+function blen(i,init){try{var b=(init&&init.body!==undefined)?init.body:((i&&i.body!==undefined)?i.body:undefined);if(b===undefined||b===null)return 0;if(typeof b==="string")return b.length;if(typeof b.byteLength==="number")return b.byteLength;return -1}catch(e){return -1}}
+// rtim 读 Resource Timing：浏览器把请求发出去了没有、耗时多少、有没有拿到状态码。
+function rtim(u){try{var xs=performance.getEntriesByType("resource");for(var k=xs.length-1;k>=0;k--){var e=xs[k];if(e.name===String(u)){return " rt="+Math.round(e.duration)+"ms sz="+(e.transferSize||0)+(e.responseStatus?" st="+e.responseStatus:"")}}}catch(e){}return ""}
+// probeOnce 在第一次网络层失败时跑一组对照请求，把「哪种请求在这个设备上能通」钉死：
+// 控制台自己的 POST（不经反代）、opencode 的 GET、opencode 的 POST（字符串 URL）、
+// opencode 的 POST（Request 克隆，走 2.3.10 的 new Request 分支）。只在页面生命周期内跑一次。
+var PROBED=false;
+function probeOnce(){if(PROBED)return;PROBED=true;
+function t(n,u,init){return fetch(u,init).then(function(r){return n+"="+r.status;},function(e){return n+"=X("+((e&&e.message)||e)+")";}).then(function(s){rep("probe "+s+" "+loc((typeof u==="string"?u:((u&&u.url)||""))));});}
+t("POST日志",A+"/api/logs/client",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lines:["probe"]})});
+t("GET项目",P+"/api/project",{method:"GET"});
+t("POST刷新",P+"/api/worktree/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+try{var rq=new Request(P+"/api/worktree/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});t("POST刷新R",rq);}catch(e){rep("probe 构造Request失败 "+((e&&e.message)||e));}
+}
 function flush(){if(BUSY||!Q.length)return;BUSY=true;var lines=Q.splice(0,Q.length);
 try{fetch(A+"/api/logs/client",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lines:lines}),keepalive:true}).then(function(){BUSY=false},function(){BUSY=false});}catch(e){BUSY=false;}}
 setInterval(flush,4000);
 rep("opencode 页面 "+short(location.href)+" · UA "+String(navigator.userAgent).slice(0,110));
+rep("环境 origin="+location.origin+" base="+document.baseURI+" secure="+(window.isSecureContext?1:0)+" conn="+((navigator.connection&&navigator.connection.effectiveType)||"-")+" lang="+(navigator.language||"-"));
 function fix(u){if(u&&typeof u==="object"&&typeof u.href==="string")u=u.href;if(typeof u!=="string")return u;try{var x=new URL(u,location.href);
-if(x.origin!==location.origin)return u;var p=x.pathname;
+if(x.origin!==location.origin){rep("跨源未改写 "+loc(u));return u;}var p=x.pathname;
 if(p===P||p.indexOf(P+"/")===0)return u;if(p.indexOf("/app/")===0)return u;
 x.pathname=P+p;return x.href;}catch(e){return u}}
 var f=window.fetch;if(f){window.fetch=function(i,init){
@@ -592,11 +612,13 @@ else pr=f.call(this,i,init);
 return pr.then(function(r){
 if(r&&r.status>=400&&String(p).indexOf("/api/")>=0)rep("fetch "+r.status+" "+short(p));
 return r;},
-function(e){rep("fetch 失败 "+((e&&e.message)||e)+" "+short(src));throw e;});};}
+function(e){var m=(init&&init.method)||((i&&i.url)?i.method:"")||"GET";
+rep("fetch 失败 "+((e&&e.message)||e)+" "+m+" "+loc(src)+" body="+blen(i,init)+" net="+(navigator.onLine===false?"offline":"online")+rtim(p));
+probeOnce();throw e;});};}
 var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){
 var a=Array.prototype.slice.call(arguments),np=fix(u);a[1]=np;
 try{this.addEventListener("load",function(){if(this.status>=400&&String(np).indexOf("/api/")>=0)rep("xhr "+this.status+" "+short(np));});
-this.addEventListener("error",function(){rep("xhr 网络失败 "+short(np));});}catch(e){}
+this.addEventListener("error",function(){rep("xhr 网络失败 "+m+" "+loc(np)+" net="+(navigator.onLine===false?"offline":"online"));probeOnce();});}catch(e){}
 return xo.apply(this,a);};
 var ES=window.EventSource;if(ES){var E2=function(u,c){var es=new ES(fix(u),c),t0=Date.now(),opened=false;
 try{es.addEventListener("open",function(){opened=true});
@@ -1602,6 +1624,18 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		return
 	}
 	upstream := "http://" + checker.hostPort()
+	// 诊断：写请求（非 GET/HEAD 的 /api/*）进站、出站各记一条，用来区分三种情况：
+	// 请求根本没到控制台（日志里没有 >>）、到了但上游失败（<< upstream error）、
+	// 到了并拿到状态码（<< -> N）。只记方法与路径，不记 body（可能含提示词）。
+	// host / origin / ip 必须记：经飞牛网关与 FN Connect 转发时，同一份日志里既有局域网
+	// 也有公网域名，不记 host 就分不清是哪条链路、哪个地址出的问题。
+	traceStart := time.Now()
+	traceWrite := r.Method != http.MethodGet && r.Method != http.MethodHead &&
+		strings.Contains(r.URL.Path, "/api/")
+	if traceWrite {
+		logInfo("[proxy] >> %s %s in=%d host=%s origin=%q ip=%s ua=%q",
+			r.Method, r.URL.Path, r.ContentLength, r.Host, r.Header.Get("Origin"), realIP(r), clipUA(r.UserAgent()))
+	}
 	// 请求体必须带着明确的 Content-Length 交给 opencode：
 	//   - http.NewRequest 对 io.ReadCloser 不推断长度，默认走 chunked；
 	//   - opencode（Node/Bun）在「chunked 且没有 content-length」时会把 POST body 读成空，
@@ -1673,10 +1707,19 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 
 	resp, err := proxyTransport.RoundTrip(outReq)
 	if err != nil {
+		if traceWrite {
+			logWarn("[proxy] << %s %s upstream error after %s: %v",
+				r.Method, r.URL.Path, time.Since(traceStart).Round(time.Millisecond), err)
+		}
 		http.Error(w, "Proxy error", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
+	if traceWrite {
+		logInfo("[proxy] << %s %s -> %d out=%d %s",
+			r.Method, r.URL.Path, resp.StatusCode, resp.ContentLength,
+			time.Since(traceStart).Round(time.Millisecond))
+	}
 	// 诊断：opencode 对写请求返回 4xx/5xx 时记一条（只记方法、路径、状态和实际发出的
 	// content-length，不记 body —— 可能含用户提示词）。用来区分「body 没送到」和
 	// 「opencode 自己拒绝了请求」，排查 400 Expected object 这类问题。

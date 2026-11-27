@@ -1,5 +1,5 @@
 appname=opencodeconsole
-version=2.3.10
+version=2.3.11
 display_name=OpenCode 控制台
 desc=仿 Opencode 控制台设计：侧边栏单页、SSE 实时监控、多版本管理、镜像源与网络测试的 OpenCode 管理工具
 source=thirdparty
@@ -16,4 +16,4 @@ ctl_stop=true
 install_type=
 desktop_uidir=ui
 desktop_applaunchname=opencodeconsole.gateway
-changelog=2.3.10：修复网关子路径下会话失效——子路径兜底脚本重建 Request 时丢掉了 body，opencode 2.4.x 调度器把 fetch(url,init) 包成 Request 后再交给底层 fetch，导致 prompt/agent/worktree.refresh/rpc 全部以 0 长度发出，上游回 400 InvalidRequestError；改为 new Request(url, 原Request) 完整克隆；并清理 2.4.x 失效标签页——已删除的会话会从 window.browser.dat:tabs / :tabs.recent / :tabs.info 中移除，不再恢复成「找不到此会话」。2.3.9：修复新建会话 400——opencode 2.4.x 前端在没有当前项目时把 body 发成零长度，接口要求 JSON object；代理仅对空的 POST /api/session 补 {}（本地 2.4.2 实测：无 body=400，body={} =200）
+changelog=2.3.11：加强远程访问排查——前端网络失败日志改为记录完整地址（含 origin）、方法、请求体长度、Resource Timing 与页面环境（origin/base/secure/连接类型），并在首次网络层失败时自动跑一组对照请求（控制台自身 POST、opencode GET、opencode POST 字符串、opencode POST Request 克隆）；反代对每个写请求记录进站与出站（方法、路径、in/out 字节、host、origin、真实 IP、UA），并给两个服务加 panic 兜底（panic 落日志 + 500，不再静默断连）。2.3.10：修复网关子路径下会话失效——子路径兜底脚本重建 Request 时丢掉了 body，opencode 2.4.x 调度器把 fetch(url,init) 包成 Request 后再交给底层 fetch，导致 prompt/agent/worktree.refresh/rpc 全部以 0 长度发出，上游回 400 InvalidRequestError；改为 new Request(url, 原Request) 完整克隆；并清理 2.4.x 失效标签页——已删除的会话会从 window.browser.dat:tabs / :tabs.recent / :tabs.info 中移除，不再恢复成「找不到此会话」。2.3.9：修复新建会话 400——opencode 2.4.x 前端在没有当前项目时把 body 发成零长度，接口要求 JSON object；代理仅对空的 POST /api/session 补 {}（本地 2.4.2 实测：无 body=400，body={} =200）

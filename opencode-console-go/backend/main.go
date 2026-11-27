@@ -429,7 +429,7 @@ func startProxy(port int, auth *Auth, opencode *OpencodeManager, boot *bootState
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Addr: addr, Handler: newReverseProxy(auth, opencode, boot).withAccount(account)}
+	srv := &http.Server{Addr: addr, Handler: withRecover(newReverseProxy(auth, opencode, boot).withAccount(account))}
 
 	proxyMu.Lock()
 	oldSrv, oldLn := proxyServer, proxyLn

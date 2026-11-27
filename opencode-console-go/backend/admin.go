@@ -1612,7 +1612,7 @@ func serveAdminSocket(m *AdminMux) error {
 		logError("[admin] chmod socket %s: %v", renv.AdminSock, e)
 	}
 	h := m.buildHandler()
-	srv := &http.Server{Handler: h}
+	srv := &http.Server{Handler: withRecover(h)}
 	go func() {
 		<-stopCh
 		srv.Close()
