@@ -318,19 +318,41 @@ const bootstrapScript = `(function () {
   //    的产物里都在，注入失去目标，连同 AppConfig.BrowserCompat 开关整体移除 —— 真机实测：
   //    关掉开关后 iPhone 上模型 / 推理等级菜单一切正常。
 
-  // 7. 清理失效的「上次会话」路由（opencode 2.1+ 的 opencode.pwa.last-route）
+  // 7. 清理失效的「上次会话」路由
   //
-  //    opencode 在地址是站点根时会从 localStorage 恢复上次打开的会话；会话被删除/换版本后
-  //    仍会恢复到旧 ID，页面就停在「找不到此会话」。这里在应用脚本读取该键之前，用一次
-  //    同步 HEAD/GET 向本机 API 确认会话是否还存在：404 就删掉这个键（以及当前正停在旧
+  //    opencode 在地址是站点根时会恢复上次打开的会话（2.1~2.3 写 *last-route，
+  //    2.4 起改写到 window.browser.dat:tabs / :tabs.recent / :tabs.info）；会话被删除/换版本后
+  //    仍会恢复到旧 ID，页面就停在「找不到此会话」。这里在应用脚本读取这些键之前，用一次
+  //    同步 GET 向本机 API 确认会话是否还存在：404 就删掉对应条目（以及当前正停在旧
   //    会话路径时回首页），让 opencode 正常回到会话列表。
   //
-  //    只处理 *last-route 键、只对同源 /session/<id> 且 id 以 ses_ 开头的值发请求，网络失败
-  //    或非 404 一律不动，避免把正常会话误清。
+  //    只对同源 /session/<id> 且 id 以 ses_ 开头的值发请求，网络失败或非 404 一律不动，
+  //    避免把正常会话误清。
   try {
     var lastRouteRe = /(^|[.:_-])last-route$/i;
     var pm = location.pathname.match(/^(.*?\/opencode)(?:\/|$)/);
     var P = pm ? pm[1] : "";
+    // 同一 id 只探一次；只有明确的 404 才算失效，网络失败/其他状态一律保留。
+    var BAD = {};
+    function probeSid(sid) {
+      if (!sid || !/^ses_/.test(sid)) return false;
+      if (sid in BAD) return BAD[sid];
+      var bad = false;
+      try {
+        var sx = new XMLHttpRequest();
+        sx.open("GET", P + "/api/session/" + encodeURIComponent(sid), false);
+        sx.setRequestHeader("Accept", "application/json");
+        sx.send(null);
+        bad = sx.status === 404;
+      } catch (_e) { bad = false; }
+      BAD[sid] = bad;
+      return bad;
+    }
+    function sidOfPath(u) {
+      var m = String(u || "").match(/\/session\/([^\/?#]+)/);
+      return m ? decodeURIComponent(m[1]) : "";
+    }
+    // 7a. 旧版（2.1~2.3）的 *last-route 键
     for (var li = localStorage.length - 1; li >= 0; li--) {
       var lk = localStorage.key(li);
       if (!lk || !lastRouteRe.test(lk)) continue;
@@ -343,20 +365,63 @@ const bootstrapScript = `(function () {
       if (!sm) continue;
       var sid = decodeURIComponent(sm[1]);
       if (!/^ses_/.test(sid)) continue;
-      try {
-        var sx = new XMLHttpRequest();
-        sx.open("GET", P + "/api/session/" + encodeURIComponent(sid), false);
-        sx.setRequestHeader("Accept", "application/json");
-        sx.send(null);
-        if (sx.status === 404) {
-          localStorage.removeItem(lk);
-          console.warn("[opencode-console] cleared stale session route", sid);
-          if (location.pathname.indexOf("/session/" + sid) >= 0) {
-            location.replace(P + "/");
-            return;
+      if (probeSid(sid)) {
+        localStorage.removeItem(lk);
+        console.warn("[opencode-console] cleared stale session route", sid);
+      }
+    }
+    // 7b. 2.4+ 的标签页恢复（window.browser.dat:tabs / :tabs.recent / :tabs.info）
+    //
+    //    2.4 起不再写 *last-route，改由这组键在启动时把上次打开的会话标签页原样恢复；
+    //    只认 7a 的话，会话被删除后仍会被恢复成一张死标签页，页面停在「找不到此会话」。
+    //    条目里的 server 是完整的服务器基址（含子路径前缀），跨 origin 的一律不动。
+    try {
+      var TK = "opencode.window.browser.dat:";
+      var tabsRaw = localStorage.getItem(TK + "tabs");
+      if (tabsRaw) {
+        var tabs = JSON.parse(tabsRaw);
+        if (tabs && tabs.length) {
+          var kept = [];
+          for (var ti = 0; ti < tabs.length; ti++) {
+            var tb = tabs[ti], drop = false;
+            if (tb && tb.type === "session" && /^ses_/.test(String(tb.sessionId || ""))) {
+              var srv = String(tb.server || "");
+              if (!srv || srv.indexOf(location.origin) === 0) drop = probeSid(tb.sessionId);
+            }
+            if (!drop) kept.push(tb);
+          }
+          if (kept.length !== tabs.length) {
+            localStorage.setItem(TK + "tabs", JSON.stringify(kept));
+            console.warn("[opencode-console] dropped stale session tabs", tabs.length - kept.length);
           }
         }
-      } catch (_e) {}
+      }
+      var recentRaw = localStorage.getItem(TK + "tabs.recent");
+      if (recentRaw) {
+        var rc = JSON.parse(recentRaw);
+        var rsid = sidOfPath(rc && rc.key);
+        if (rsid && probeSid(rsid)) localStorage.removeItem(TK + "tabs.recent");
+      }
+      var infoRaw = localStorage.getItem(TK + "tabs.info");
+      if (infoRaw) {
+        var info = JSON.parse(infoRaw);
+        if (info && typeof info === "object") {
+          var dirty = false;
+          for (var ik in info) {
+            if (!Object.prototype.hasOwnProperty.call(info, ik)) continue;
+            var isid = sidOfPath(ik);
+            if (isid && probeSid(isid)) { delete info[ik]; dirty = true; }
+          }
+          if (dirty) localStorage.setItem(TK + "tabs.info", JSON.stringify(info));
+        }
+      }
+    } catch (_e) {}
+    // 7c. 当前就停在已失效的会话上 → 回首页，别再让应用去拉一个不存在的会话
+    var curSid = sidOfPath(location.pathname);
+    if (curSid && probeSid(curSid)) {
+      console.warn("[opencode-console] current session is gone, back to home", curSid);
+      location.replace(P + "/");
+      return;
     }
   } catch (_e) {}
 
@@ -518,7 +583,10 @@ var f=window.fetch;if(f){window.fetch=function(i,init){
 var src=(i&&typeof i==="object"&&typeof i.href==="string")?i.href:(typeof i==="string"?i:(i&&i.url)||""),p=fix(src),pr;
 try{
 if(typeof i==="string"||(i&&typeof i==="object"&&typeof i.href==="string"&&!i.method))pr=f.call(this,p,init);
-else if(i&&i.url)pr=f.call(this,new Request(p,{method:i.method,headers:i.headers,mode:i.mode,credentials:i.credentials,cache:i.cache,redirect:i.redirect,referrer:i.referrer,integrity:i.integrity,keepalive:i.keepalive,signal:i.signal}),init);
+// 这里必须用 Request 克隆，不能逐字段重建：opencode 2.4.x 的请求调度器先把
+// fetch(url,init) 包成 Request 再交给底层 fetch，逐字段复制会丢掉 body —— 子路径下
+// prompt/agent/worktree.refresh/rpc 全部发成 0 长度，上游回 400 InvalidRequestError（2.3.10 修）。
+else if(i&&i.url)pr=f.call(this,new Request(p,i),init);
 else pr=f.call(this,i,init);
 }catch(e){rep("fetch 抛出 "+((e&&e.message)||e)+" "+short(src));throw e;}
 return pr.then(function(r){
