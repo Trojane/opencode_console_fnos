@@ -25,6 +25,26 @@ func sseSend(w http.ResponseWriter, event, data string) {
 	}
 }
 
+// sseByteCounter 包一层 ResponseWriter，只统计写出的字节数（诊断日志用）。
+// 必须转发 Flush，否则 sseSend 的类型断言拿不到 http.Flusher，事件会滞留在
+// 4KB 的 bufio 里 —— 那正好是要排查的症状，不能让它出现在包装层里。
+type sseByteCounter struct {
+	http.ResponseWriter
+	n int64
+}
+
+func (c *sseByteCounter) Write(p []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func (c *sseByteCounter) Flush() {
+	if f, ok := c.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // ssePing 发送一行 SSE 注释（以 `:` 开头）并立即刷出，用作心跳。
 //
 // 注释行会被 EventSource 忽略（不触发任何事件、不影响业务逻辑），但它产生真实
@@ -82,8 +102,27 @@ func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) 
 	setSSEHeaders(w)
 	ctx := r.Context()
 
+	// 诊断（2.3.23）：控制台自己的状态流与 opencode 的 SSE 走同一张远程网。
+	// 记录连接时长、事件数、写出字节数与是否经飞牛网关，用来和 [sse] start/end
+	// （opencode 侧）对照：如果我们这边每秒都在写、而用户那边仍晚 20–30 秒，
+	// 缓冲就在通道/中继侧，不在两个 handler 里。
+	gw, viaGw := parseGatewayVisitor(r)
+	ua := r.UserAgent()
+	if len(ua) > 72 {
+		ua = ua[:72] + "…"
+	}
+	started := time.Now()
+	events := 0
+	cw := &sseByteCounter{ResponseWriter: w}
+	logInfo("[sse] console start viaGw=%v gwUser=%d ua=%q", viaGw, gw.UserID, ua)
+	defer func() {
+		logInfo("[sse] console end viaGw=%v gwUser=%d ua=%q dur=%s events=%d bytes=%d",
+			viaGw, gw.UserID, ua, time.Since(started).Round(time.Millisecond), events, cw.n)
+	}()
+
 	// 初始快照
-	sseSend(w, "status", sseJSON(m.opencode.Status()))
+	sseSend(cw, "status", sseJSON(m.opencode.Status()))
+	events++
 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -93,7 +132,8 @@ func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			sseSend(w, "status", sseJSON(m.opencode.Status()))
+			sseSend(cw, "status", sseJSON(m.opencode.Status()))
+			events++
 		}
 	}
 }

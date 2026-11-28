@@ -1816,6 +1816,57 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		w.Header().Set("cache-control", "no-cache, no-transform")
 		w.Header().Set("x-accel-buffering", "no")
 		w.Header().Del("Content-Length")
+		// 诊断（2.3.23）：远程 / 中继访问时数据会晚 20~30 秒，先分清责任在哪一段。
+		// 这组日志只记连接级统计，不含事件内容：
+		//   start/end 成对出现 → 连接活了多久；
+		//   real= 是上游事件字节、pad= 是我们自己顶缓冲的注释字节；
+		//   gapMax = 相邻两次写出之间的最大间隔（gapMax 大 = 我们这边长时间没写出）；
+		//   viaGw/gwUser 标明是否经飞牛网关、是哪个账号；
+		// 同一路径短时间内出现多条 end（dur 很短）则是客户端在反复重连。
+		sseStart := time.Now()
+		// 这里在 forward 里，ServeHTTP 解析过的网关访客信息不在作用域内；重新解析一次
+		// （只读几个请求头，开销可以忽略），用于日志标注这条流是否经飞牛网关。
+		sseGw, sseViaGw := gatewayVisitor{}, false
+		if p.gatewayLine {
+			sseGw, sseViaGw = parseGatewayVisitor(r)
+		}
+		sseUA := r.UserAgent()
+		if len(sseUA) > 72 {
+			sseUA = sseUA[:72] + "…"
+		}
+		var sseMu sync.Mutex
+		var sseReal, ssePad, sseWrites int64
+		var sseGapMax time.Duration
+		sseLast := sseStart
+		sseStat := func(n int, real bool) {
+			if n <= 0 {
+				return
+			}
+			sseMu.Lock()
+			now := time.Now()
+			if gap := now.Sub(sseLast); gap > sseGapMax {
+				sseGapMax = gap
+			}
+			sseLast = now
+			sseWrites++
+			if real {
+				sseReal += int64(n)
+			} else {
+				ssePad += int64(n)
+			}
+			sseMu.Unlock()
+		}
+		logInfo("[sse] start %s %s viaGw=%v gwUser=%d ua=%q ct=%q enc=%q",
+			r.Method, r.URL.Path, sseViaGw, sseGw.UserID, sseUA, ct, enc)
+		defer func() {
+			sseMu.Lock()
+			real, pad, writes, gap := sseReal, ssePad, sseWrites, sseGapMax
+			sseMu.Unlock()
+			logInfo("[sse] end %s %s viaGw=%v dur=%s real=%dB pad=%dB writes=%d gapMax=%s",
+				r.Method, r.URL.Path, sseViaGw,
+				time.Since(sseStart).Round(time.Millisecond), real, pad, writes,
+				gap.Round(time.Millisecond))
+		}()
 		w.WriteHeader(resp.StatusCode)
 		// 必须显式 Flush：Go 的 ResponseWriter 带 4KB 的 bufio，WriteHeader 只是把状态
 		// 记下来，真正发到 socket 要等缓冲区填满或 handler 返回。opencode 的 SSE 事件
@@ -1841,7 +1892,9 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		lastWrite := time.Now()
 
 		wmu.Lock()
-		_, _ = w.Write([]byte(":" + strings.Repeat(" ", 8192) + "\n\n"))
+		if n, err := w.Write([]byte(":" + strings.Repeat(" ", 8192) + "\n\n")); err == nil {
+			sseStat(n, false)
+		}
 		doFlush()
 		lastWrite = time.Now()
 		wmu.Unlock()
@@ -1859,7 +1912,8 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 					// 只在行首补：上游可能正好把一行写到一半，插进去会把那一行拼坏。
 					// 事件块内部的注释行是合法的（解析时忽略），所以行首即可安全插入。
 					if atLineStart && time.Since(lastWrite) > 6*time.Second {
-						if _, err := w.Write([]byte(":" + strings.Repeat(" ", 1024) + "\n\n")); err == nil {
+						if n, err := w.Write([]byte(":" + strings.Repeat(" ", 1024) + "\n\n")); err == nil {
+							sseStat(n, false)
 							doFlush()
 							lastWrite = time.Now()
 						}
@@ -1877,6 +1931,7 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 				wmu.Lock()
 				_, werr := w.Write(buf[:n])
 				if werr == nil {
+					sseStat(n, true)
 					doFlush()
 					atLineStart = buf[n-1] == '\n'
 					lastWrite = time.Now()
