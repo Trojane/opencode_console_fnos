@@ -377,68 +377,74 @@ onBeforeUnmount(() => {
       >{{ t('opencode_enter') }}</button>
     </PageHeader>
 
-    <!-- 卡片栅格：opencode 信息与启停 / 三个版本 / DeepSeek 账号 / 登录列表。
-         桌面固定两列（见 style.css 的 .g-card-grid-2），四张卡片正好 2×2；
-         窄屏沿用 .g-card-grid 的自适应列数（手机为单列）。 -->
-    <div class="g-card-grid g-card-grid-2 g-fade-in">
-      <!-- ① opencode 服务信息与启停（「标签页进入」在页头顶栏右侧，不在卡片里） -->
-      <section class="g-card g-card-hover p-5 flex flex-col">
-        <div class="mb-4">
-          <h2 class="font-display text-base font-semibold text-ink dark:text-white">OpenCode</h2>
-          <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('overview_opencode_desc') }}</p>
-        </div>
-
-        <!-- 进程信息：CPU / 内存 一行两个等宽小面板；PID 与运行时间折到下一行
-             （两列栅格放四个子项：后两个自然换行，并与上面两个等宽、左对齐）。 -->
-        <div class="grid grid-cols-2 gap-3 mb-4">
-          <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-            <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('cpu_usage') }}</div>
-            <div class="font-mono text-sm font-semibold" :class="cpuColor(status?.cpuPercent)">{{ fmtCpu(status?.cpuPercent) }}</div>
+    <!-- 卡片两列独立堆叠：左列「服务信息 → 连接信息」，右列「部署版本 → 登录列表」。
+         用列容器而不是 Grid 行，右列才不会因为左列某张卡变高而在下方留出空白；
+         窄屏（<768px）回到单列，并按 order 保持「服务 → 版本 → 连接 → 登录」顺序（见 style.css）。 -->
+    <div class="g-card-cols g-fade-in">
+      <div class="g-card-col">
+        <!-- ① opencode 服务信息与启停（「标签页进入」在页头顶栏右侧，不在卡片里） -->
+        <section class="g-card g-card-hover p-5 flex flex-col ov-card-opencode">
+          <div class="mb-4">
+            <h2 class="font-display text-base font-semibold text-ink dark:text-white">OpenCode</h2>
+            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('overview_opencode_desc') }}</p>
           </div>
-          <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-            <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('mem_usage') }}</div>
-            <div class="font-mono text-sm font-semibold" :class="memColor(status?.memoryMB)">{{ fmtMem(status?.memoryMB) }}</div>
+
+          <!-- 进程信息：CPU / 内存 一行两个等宽小面板；PID 与运行时间折到下一行
+               （两列栅格放四个子项：后两个自然换行，并与上面两个等宽、左对齐）。 -->
+          <div class="grid grid-cols-2 gap-3 mb-4">
+            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
+              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('cpu_usage') }}</div>
+              <div class="font-mono text-sm font-semibold" :class="cpuColor(status?.cpuPercent)">{{ fmtCpu(status?.cpuPercent) }}</div>
+            </div>
+            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
+              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('mem_usage') }}</div>
+              <div class="font-mono text-sm font-semibold" :class="memColor(status?.memoryMB)">{{ fmtMem(status?.memoryMB) }}</div>
+            </div>
+            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
+              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('opencode_pid') }}</div>
+              <div class="font-mono text-sm font-semibold text-ink dark:text-[#EDEDF0]">{{ fmtPid(status?.pid) }}</div>
+            </div>
+            <!-- 运行时间：后端只在打开/启停重启时给一次基准，之后由前端自己走表（未运行时「—」） -->
+            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
+              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('opencode_uptime') }}</div>
+              <div class="font-mono text-sm font-semibold text-ink dark:text-[#EDEDF0]">{{ fmtUptime(uptimeSeconds) }}</div>
+            </div>
           </div>
-          <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-            <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('opencode_pid') }}</div>
-            <div class="font-mono text-sm font-semibold text-ink dark:text-[#EDEDF0]">{{ fmtPid(status?.pid) }}</div>
+
+          <!-- 启停操作：两列栅格，每个按钮的宽度与小面板一致（整行正好与上面的面板行同宽）。
+               停止时只剩「启动」，仍占第一列 —— 不要改成单列或 flex 撑满，否则按钮会被拉长；
+               「重启」对已停进程无意义，running === false 时隐藏。 -->
+          <div class="grid grid-cols-2 gap-3 mt-auto">
+            <!-- 启动按钮是实心绿底 + 白字：用 success-ink（浅色下 base 的 #16A34A
+                 配白字只有 3.3:1），深色下 success-ink 就是原来的 #10B981。 -->
+            <button v-if="!running" class="g-btn-primary !h-9 !text-sm bg-success-ink hover:bg-success-ink/90" :disabled="loading" @click="store.startOpencode()">{{ t('opencode_start') }}</button>
+            <button v-else class="g-btn-danger !h-9 !text-sm" :disabled="loading" @click="openLifecycleConfirm('stop')">{{ t('opencode_stop') }}</button>
+            <button v-if="running" class="g-btn-warning !h-9 !text-sm" :disabled="loading" @click="openLifecycleConfirm('restart')">{{ t('opencode_restart') }}</button>
           </div>
-          <!-- 运行时间：后端只在打开/启停重启时给一次基准，之后由前端自己走表（未运行时「—」） -->
-          <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-            <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('opencode_uptime') }}</div>
-            <div class="font-mono text-sm font-semibold text-ink dark:text-[#EDEDF0]">{{ fmtUptime(uptimeSeconds) }}</div>
-          </div>
-        </div>
+        </section>
 
-        <!-- 启停操作：两列栅格，每个按钮的宽度与小面板一致（整行正好与上面的面板行同宽）。
-             停止时只剩「启动」，仍占第一列 —— 不要改成单列或 flex 撑满，否则按钮会被拉长；
-             「重启」对已停进程无意义，running === false 时隐藏。 -->
-        <div class="grid grid-cols-2 gap-3 mt-auto">
-          <!-- 启动按钮是实心绿底 + 白字：用 success-ink（浅色下 base 的 #16A34A
-               配白字只有 3.3:1），深色下 success-ink 就是原来的 #10B981。 -->
-          <button v-if="!running" class="g-btn-primary !h-9 !text-sm bg-success-ink hover:bg-success-ink/90" :disabled="loading" @click="store.startOpencode()">{{ t('opencode_start') }}</button>
-          <button v-else class="g-btn-danger !h-9 !text-sm" :disabled="loading" @click="openLifecycleConfirm('stop')">{{ t('opencode_stop') }}</button>
-          <button v-if="running" class="g-btn-warning !h-9 !text-sm" :disabled="loading" @click="openLifecycleConfirm('restart')">{{ t('opencode_restart') }}</button>
-        </div>
-      </section>
+        <!-- ③ 连接信息：直连地址 / 用户名 / 服务密码（替代 Opencode 留下的账号卡） -->
+        <ConnectionCard
+          class="ov-card-connection"
+          :password="status?.password"
+          :proxy-port="status?.proxyPort"
+          :running="running"
+        />
+      </div>
 
-      <!-- ② 三个版本：opencode 服务 / 插件市场 / 增强插件（控制台自身只能走 fpk 升级） -->
-      <UpdateSection />
+      <div class="g-card-col">
+        <!-- ② 三个版本：opencode 服务 / 插件市场 / 增强插件（控制台自身只能走 fpk 升级） -->
+        <UpdateSection class="ov-card-version" />
 
-      <!-- ③ 连接信息：直连地址 / 用户名 / 服务密码（替代 Opencode 留下的账号卡） -->
-      <ConnectionCard
-        :password="status?.password"
-        :proxy-port="status?.proxyPort"
-        :running="running"
-      />
-
-      <!-- ④ 登录列表：卡片自身负责排序、来源标记与「收起只列 2 条」的折叠 -->
-      <VisitorsCard
-        :visitors="visitors"
-        :loading="visitorsLoading"
-        :deleting-id="deleting"
-        @remove="removeVisitor"
-      />
+        <!-- ④ 登录列表：卡片自身负责排序、来源标记与「收起只列 2 条」的折叠 -->
+        <VisitorsCard
+          class="ov-card-visitors"
+          :visitors="visitors"
+          :loading="visitorsLoading"
+          :deleting-id="deleting"
+          @remove="removeVisitor"
+        />
+      </div>
     </div>
 
     <!-- 停止/重启确认弹窗 -->

@@ -346,6 +346,38 @@ html, body {
     }
   }
 
+  /* 两列独立堆叠（「瀑布」）排布：左右两列各自向下排，卡片只占内容高度。
+     与 .g-card-grid 的区别：Grid 的行高由整行最高项决定，矮的那一列下方必然留一段
+     空白（例如「部署版本」变短后，右侧下方空出来，下一行的登录列表却仍停在上一行底部）。
+     这里用「列容器 + 各自堆叠」，左列变高变矮都不影响右列，卡片之间始终紧贴。
+     窄屏回到单列，并用 order 保持「服务信息 → 部署版本 → 连接信息 → 登录列表」的阅读顺序。 */
+  .g-card-cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 1rem;
+  }
+  .g-card-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+  }
+  @media (max-width: 767px) {
+    .g-card-cols {
+      display: flex;
+      flex-direction: column;
+    }
+    /* 单列时列容器「消失」，卡片按 order 直接排在同一个纵向流里。 */
+    .g-card-col {
+      display: contents;
+    }
+    .ov-card-opencode { order: 1; }
+    .ov-card-version { order: 2; }
+    .ov-card-connection { order: 3; }
+    .ov-card-visitors { order: 4; }
+  }
+
   /* 入场动画容器：配合上面的 @keyframes，统一时长与缓动 */
   .g-fade-in {
     animation: g-fade-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
