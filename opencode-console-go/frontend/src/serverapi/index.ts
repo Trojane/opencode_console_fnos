@@ -243,6 +243,9 @@ export interface OpencodeStatus {
   // 公网隧道开关与本次启动已建立的实际地址（首次开启要签发证书，可能几十秒后才出现）。
   remoteTunnel?: boolean
   tunnelURL?: string
+  // 当前进程启动时是否带了 --service（远程访问在启动前就已打开）。
+  // 配对页用它决定「重新生成」要不要重启 opencode：true 表示隧道已在进程里跑着，只需重新发码。
+  remoteAtStart?: boolean
   // opencode 启动日志里的 server password（反代用它注入 Basic）；未捕获时为空。
   password?: string
   locked: boolean

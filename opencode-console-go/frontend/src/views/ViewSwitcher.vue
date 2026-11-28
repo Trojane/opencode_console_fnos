@@ -15,7 +15,6 @@ const views: Record<string, Component> = {
   ocsettings: defineAsyncComponent(() => import('@/views/OcSettingsView.vue')),
   settings: defineAsyncComponent(() => import('@/views/SettingsView.vue')),
   directory: defineAsyncComponent(() => import('@/views/DirectoriesView.vue')),
-  plugins: defineAsyncComponent(() => import('@/views/PluginsView.vue')),
   terminal: defineAsyncComponent(() => import('@/views/TerminalView.vue')),
   logs: defineAsyncComponent(() => import('@/views/LogView.vue')),
 }

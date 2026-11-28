@@ -51,7 +51,6 @@ const allNav = [
   { name: 'ocsettings', labelKey: 'nav_oc_settings', icon: 'opencode' },
   { name: 'settings', labelKey: 'nav_settings', icon: 'settings' },
   { name: 'directory', labelKey: 'nav_directory', icon: 'folder' },
-  { name: 'plugins', labelKey: 'nav_plugins', icon: 'plugin' },
   { name: 'terminal', labelKey: 'nav_terminal', icon: 'terminal' },
   { name: 'logs', labelKey: 'nav_logs', icon: 'logs' }
 ] as const

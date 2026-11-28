@@ -31,8 +31,8 @@ const restarting = ref(false)
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
 // 一键配对的阶段：idle=没在跑；restart=正在开远程访问/重启 opencode；
-// tunnel=码已出、正在等公网地址（二维码先用局域网地址，就绪后自动换）。
-const pairStep = ref<'idle' | 'restart' | 'tunnel'>('idle')
+// prepare=只发码、不重启；tunnel=码已出、正在等公网地址（二维码先用局域网地址，就绪后自动换）。
+const pairStep = ref<'idle' | 'restart' | 'prepare' | 'tunnel'>('idle')
 const pairConfirmOpen = ref(false)
 const remaining = ref(0)
 let ticker: number | undefined
@@ -77,6 +77,16 @@ onActivated(() => {
 const running = computed(() => settings.status?.running === true)
 const remoteTunnel = computed(() => settings.config.remoteTunnel === true)
 const tunnelURL = computed(() => settings.status?.tunnelURL || '')
+
+// 这次点「生成 / 重新生成」是否真的会重启 opencode：
+//   公网访问还没开 → pairQuick 会先打开它，需要重启（进程带 --service 重新起）；
+//   已开、但当前进程启动时没带 --service → 也要重启一次才生效；
+//   已开且进程本来就是 --service 起的 → 只发码，不重启。
+// 进度文案按这个判断走。以前无条件显示「正在开启公网访问并重启 opencode…」，
+// 实际没重启也这么写，用户会以为每点一次就断一次会话。
+const pairNeedsRestart = computed(
+  () => running.value && (!remoteTunnel.value || settings.status?.remoteAtStart !== true)
+)
 
 // 网关自检页地址（/app/<应用>/opencode/_diag）：与 opencode 同源同前缀，
 // 用来判断远程访问打不开是「普通请求不通」还是「长连接被中间层缓冲」。
@@ -202,12 +212,14 @@ async function runPair() {
   if (pairing.value) return
   pairing.value = true
   stopPairPoll()
-  pairStep.value = 'restart'
+  pairStep.value = pairNeedsRestart.value ? 'restart' : 'prepare'
   try {
     // 后端一条链路做完：开远程访问（幂等）→ 需要时重启 → 发码 → 等几秒隧道。
     const res = await api.pairQuick(8)
     pair.value = res
     if (res.expiresIn && res.expiresIn > 0) startTicker(res.expiresIn)
+    // 真的重启过才提示：让用户知道现有会话为什么断，也说明这次只是发码。
+    if (res.restarted) toast.show(t('oc_pair_restarted'), 'info', 4000)
     await settings.load()
     if (res.tunnelPending) {
       pairStep.value = 'tunnel'
