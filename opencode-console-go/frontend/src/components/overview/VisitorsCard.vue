@@ -132,6 +132,11 @@ const listStyle = computed(() => {
   if (expanded.value || !collapsedHeight.value) return undefined
   return { maxHeight: Math.max(collapsedHeight.value, 120) + 'px' }
 })
+
+// 只有「收起 + 记录多于 2 条」时列表才有可滚动内容：此时才启用 overflow 与
+// scrollbar-gutter。否则（≤2 条，或已展开铺满）滚动条不该出现 —— 没有可滚的东西
+// 却常驻一条 16px 的槽，既难看又让右侧留白比左侧宽。
+const scrollable = computed(() => !expanded.value && sortedVisitors.value.length > COLLAPSED_COUNT)
 </script>
 
 <template>
@@ -149,10 +154,14 @@ const listStyle = computed(() => {
 
     <template v-else>
       <!-- 滚动容器：touch-pan-y 保证纵向拖动交给原生滚动；overscroll-auto 让滑到尽头后
-           手势继续传给页面（而不是被 contain 吞掉）。 -->
+           手势继续传给页面（而不是被 contain 吞掉）。
+           overflow 与滚动条槽只在「收起且还有其余条数」时启用：没有可滚内容时不显示滚动条。 -->
       <ul
         ref="visitorListEl"
-        class="divide-y divide-line dark:divide-[#2A2A32] overflow-y-auto overscroll-auto touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-gutter:stable] pr-4 -mr-4"
+        class="divide-y divide-line dark:divide-[#2A2A32] touch-pan-y [-webkit-overflow-scrolling:touch]"
+        :class="scrollable
+          ? 'overflow-y-auto overscroll-auto [scrollbar-gutter:stable] pr-4 -mr-4'
+          : 'overflow-y-visible'"
         :style="listStyle"
       >
         <li v-for="v in sortedVisitors" :key="v.id" class="py-4">
