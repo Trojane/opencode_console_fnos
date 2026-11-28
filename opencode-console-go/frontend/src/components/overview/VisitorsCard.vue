@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from '@/composables/useI18n'
 import type { Visitor } from '@/serverapi'
 import { formatDateTime } from '@/utils/format'
 
 // 概览页「登录列表」卡片。数据来自父组件的 SSE（唯一的 visitors 来源），
-// 本组件只负责排序、来源标记与「收起时只露出 2 条」的视口高度。
+// 本组件只负责排序、来源标记与「收起时只列 2 条」的折叠。
 const props = defineProps<{
   visitors: Visitor[]
   loading: boolean
@@ -54,95 +54,32 @@ const sortedVisitors = computed(() =>
   })
 )
 
-// 收起状态下只露出 2 条的高度，其余靠**列表内部滚动**查看（也提供「展开」按钮一次性铺开）。
+// 收起只渲染最近 2 条，其余用「展开其余 N 条」一次性铺开。
 //
-// 为什么是内部滚动而不是只渲染 2 条：手机端此前反馈「这块滑不动」——只渲染 2 条时容器里
-// 没有可滚动内容，手指在卡片上拖动既滚不动列表也不往下传，看起来像卡死。现在始终渲染全部
-// 记录，收起时把容器高度压到 2 条，滑动就是浏览器原生的滚动，不依赖任何手势接管。
+// 不做列表内部滚动：卡片高度始终随内容走，滚动交给整个页面 —— 手指在卡片上拖动
+// 就是正常滚页面，不会被一个只占两行高的滚动容器截住（那正是此前「这块滑不动」的观感来源）。
 const COLLAPSED_COUNT = 2
 const expanded = ref(false)
 
-const visitorCardEl = ref<HTMLElement | null>(null)
-const visitorListEl = ref<HTMLElement | null>(null)
-const collapsedHeight = ref<number | null>(null)
-
-function measureCollapsedHeight() {
-  const el = visitorListEl.value
-  // 展开时不限高；没有节点时不动（setup 阶段 immediate 会先跑一次）。
-  if (!el || expanded.value) return
-  const items = Array.from(el.children) as HTMLElement[]
-  if (items.length <= COLLAPSED_COUNT) {
-    collapsedHeight.value = null
-    return
-  }
-  let height = 0
-  for (let i = 0; i < COLLAPSED_COUNT; i++) {
-    // 逐条加上行间分隔线的高度，少算 1px 会留下一条"能滚一点点"的缝隙。
-    const el2 = items[i]
-    height += el2.getBoundingClientRect().height
-    const border = parseFloat(getComputedStyle(el2).borderTopWidth || '0') || 0
-    if (i > 0) height += border
-  }
-  collapsedHeight.value = height > 0 ? Math.ceil(height) : null
-}
-
-// 内容/条数变化（初次加载、SSE 推送、删除）后重算；immediate 在 setup 阶段跑一次时
-// 节点还没挂载，函数自己会安全返回。
-watch(
-  () => sortedVisitors.value,
-  async () => {
-    await nextTick()
-    measureCollapsedHeight()
-  },
-  { immediate: true }
+const visibleVisitors = computed(() =>
+  expanded.value ? sortedVisitors.value : sortedVisitors.value.slice(0, COLLAPSED_COUNT)
 )
+const hiddenCount = computed(() => Math.max(sortedVisitors.value.length - COLLAPSED_COUNT, 0))
 
-// 标签文案长度变化会改变换行与行高（中英切换），单独触发一次重算。
+// 记录被删/过期清理到只剩 2 条以内时，别停在「展开」状态：此时没有可收起的内容，
+// 按钮该消失而不是留一个点了没反应的「收起」。
 watch(
-  () => t('login_list'),
-  async () => {
-    await nextTick()
-    measureCollapsedHeight()
+  () => sortedVisitors.value.length,
+  (n) => {
+    if (n <= COLLAPSED_COUNT) expanded.value = false
   }
 )
-
-// 展开/收起：收起后把列表滚动位置归零，避免下次展开时停在中间。
-watch(expanded, async () => {
-  await nextTick()
-  if (!expanded.value && visitorListEl.value) visitorListEl.value.scrollTop = 0
-  measureCollapsedHeight()
-})
-
-let visitorResizeObserver: ResizeObserver | null = null
-
-onMounted(() => {
-  if (typeof ResizeObserver !== 'undefined' && visitorCardEl.value) {
-    visitorResizeObserver = new ResizeObserver(() => measureCollapsedHeight())
-    visitorResizeObserver.observe(visitorCardEl.value)
-  }
-})
-
-onBeforeUnmount(() => {
-  visitorResizeObserver?.disconnect()
-  visitorResizeObserver = null
-})
-
-// 收起视口不能把列表压得比一条还矮（极端窄屏 + 超长 IP 换行时），兜个下限。
-const listStyle = computed(() => {
-  if (expanded.value || !collapsedHeight.value) return undefined
-  return { maxHeight: Math.max(collapsedHeight.value, 120) + 'px' }
-})
-
-// 只有「收起 + 记录多于 2 条」时列表才有可滚动内容：此时才启用 overflow 与
-// scrollbar-gutter。否则（≤2 条，或已展开铺满）滚动条不该出现 —— 没有可滚的东西
-// 却常驻一条 16px 的槽，既难看又让右侧留白比左侧宽。
-const scrollable = computed(() => !expanded.value && sortedVisitors.value.length > COLLAPSED_COUNT)
 </script>
 
 <template>
-  <!-- ④ 登录列表：与其它卡片同宽（桌面 2×2 的最后半格）。
-       收起时列表内部可滚动（露出 2 条），展开后整份铺开、由页面滚动。 -->
-  <section ref="visitorCardEl" class="g-card g-card-hover p-5 flex flex-col">
+  <!-- ④ 登录列表：与其它卡片同宽（桌面 2×2 的最后一格）。
+       收起只列 2 条，展开整份铺开；高度随内容变化，不设内部滚动。 -->
+  <section class="g-card g-card-hover p-5 flex flex-col">
     <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('login_list') }}</h2>
     <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 mb-4">{{ t('login_list_desc') }}</p>
 
@@ -153,18 +90,8 @@ const scrollable = computed(() => !expanded.value && sortedVisitors.value.length
     </div>
 
     <template v-else>
-      <!-- 滚动容器：touch-pan-y 保证纵向拖动交给原生滚动；overscroll-auto 让滑到尽头后
-           手势继续传给页面（而不是被 contain 吞掉）。
-           overflow 与滚动条槽只在「收起且还有其余条数」时启用：没有可滚内容时不显示滚动条。 -->
-      <ul
-        ref="visitorListEl"
-        class="divide-y divide-line dark:divide-[#2A2A32] touch-pan-y [-webkit-overflow-scrolling:touch]"
-        :class="scrollable
-          ? 'overflow-y-auto overscroll-auto [scrollbar-gutter:stable] pr-4 -mr-4'
-          : 'overflow-y-visible'"
-        :style="listStyle"
-      >
-        <li v-for="v in sortedVisitors" :key="v.id" class="py-4">
+      <ul class="divide-y divide-line dark:divide-[#2A2A32]">
+        <li v-for="v in visibleVisitors" :key="v.id" class="py-4">
           <!-- 第一行：来源标记 + 身份（端口访问显示来源 IP、网关访问显示飞牛用户名） -->
           <div class="flex items-center gap-2 mb-1">
             <span
@@ -200,14 +127,13 @@ const scrollable = computed(() => !expanded.value && sortedVisitors.value.length
         </li>
       </ul>
 
-      <!-- 收起时列表内部可滑，但仍给一个「一次看全」的出口。
-           记录不超过 2 条时没有可折叠的内容，不显示。 -->
+      <!-- 记录不超过 2 条时没有可折叠的内容，不显示按钮。 -->
       <button
-        v-if="sortedVisitors.length > COLLAPSED_COUNT || expanded"
+        v-if="hiddenCount > 0 || expanded"
         class="mt-3 self-start text-xs font-medium text-brand hover:underline"
         @click="expanded = !expanded"
       >
-        {{ expanded ? t('visitor_collapse') : t('visitor_expand_more', { n: sortedVisitors.length - COLLAPSED_COUNT }) }}
+        {{ expanded ? t('visitor_collapse') : t('visitor_expand_more', { n: hiddenCount }) }}
       </button>
     </template>
   </section>

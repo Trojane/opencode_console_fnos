@@ -432,7 +432,7 @@ onBeforeUnmount(() => {
         :running="running"
       />
 
-      <!-- ④ 登录列表：卡片自身负责排序、桌面端限高与来源标记 -->
+      <!-- ④ 登录列表：卡片自身负责排序、来源标记与「收起只列 2 条」的折叠 -->
       <VisitorsCard
         :visitors="visitors"
         :loading="visitorsLoading"

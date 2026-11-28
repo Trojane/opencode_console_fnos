@@ -326,11 +326,14 @@ html, body {
      `auto-fit` 按容器可用宽度自动决定列数，每列最小 19rem（≈304px），容器变宽就自动
      加列、变窄就自动减列，无需为每个页面写一串断点。下限写成 `min(100%, 19rem)`：
      容器本身比 19rem 还窄时（手机 + 内边距）用容器宽度兜底，不会横向溢出。
-     子项默认 stretch：同一行的卡片等高（想要内容高度、上下不齐时改用 items-start）；
-     卡内可用 `flex flex-col` + `mt-auto` 把操作行压到卡片底部，整行对齐。 */
+     子项默认按内容高度排（align-items: start）：每张卡片只占自己内容需要的高度，
+     同一行不强行拉齐 —— 展开/收起某张卡片不会把旁边的卡片一起撑高（例如概览页展开
+     登录列表时，左侧连接信息卡保持原高；「部署版本」只有一条时也不会留大片空白）。
+     卡内仍可用 `flex flex-col` 让内容自然向下排列。 */
   .g-card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    align-items: start;
     gap: 1rem;
   }
 
