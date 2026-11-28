@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useToastStore } from '@/stores/toast'
 import { useSettingsStore } from '@/stores/settings'
+import { useLogViewStore } from '@/stores/logView'
 import { api, sseUrl } from '@/serverapi'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { useEventStream } from '@/composables/useEventStream'
@@ -10,6 +12,9 @@ import { icons } from '@/utils/icons'
 
 const toast = useToastStore()
 const settings = useSettingsStore()
+const logView = useLogViewStore()
+// 清除状态放在 store 里：切页签会卸载本组件，local ref 会把「已清除」忘掉。
+const { hiddenBefore } = storeToRefs(logView)
 const { t } = useI18n()
 
 // ===== 网络自检（隐藏入口：连续点标题「日志」5 下显示按钮）=====
@@ -167,9 +172,8 @@ function exportLog() {
 const el = ref<HTMLElement | null>(null)
 
 // 「清除」只是**隐藏当前已经看到的旧内容**，不动后端日志文件：日志页的价值在于能回看，
-// 真删掉反而丢证据。记录一个字符偏移，之后只渲染它之后的部分；日志被轮转/清空（内容变短）
-// 时自动归零，不会把新内容也一起藏掉。
-const hiddenBefore = ref(0)
+// 真删掉反而丢证据。偏移存在 store 里（见 stores/logView.ts），切页签回来仍然是清除后的
+// 状态，只有点「显示全部」才恢复；日志被轮转/清空（内容变短）时自动归零。
 const hiddenCount = computed(() => (hiddenBefore.value > 0 ? logContent.value.length - hiddenBefore.value : 0))
 
 // 日志过大时仅保留尾部，避免渲染超大文本卡顿

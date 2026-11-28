@@ -309,6 +309,17 @@ function stopPairPoll() {
   }
 }
 
+// 关闭远程访问后，已经生成的配对码与隧道地址都失效了：立刻清掉二维码与轮询，
+// 否则开关明明已经关了，页面上还挂着一个公网链接，用户会以为它还能扫。
+watch(remoteTunnel, (on) => {
+  if (on) return
+  stopPairPoll()
+  pendingCode.value = ''
+  pair.value = null
+  pairStep.value = 'idle'
+  remaining.value = 0
+})
+
 async function copy(text: string) {
   try {
     await copyText(text)
