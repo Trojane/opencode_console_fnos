@@ -126,6 +126,31 @@ func (m *AdminMux) issuePairCode() (string, int, error) {
 // 再靠 /api/pair/status 轮询自动升级，所以单次请求没必要等满 5 分钟。
 const pairWaitMax = 30 * time.Second
 
+// waitOpencodeListen 等 opencode 的 HTTP 端口开始接受连接。
+//
+// 为什么需要：Start() 只负责 fork 子进程，返回时进程号已经有了，但「进程启动」到
+// 「HTTP 监听就绪」之间还有一个窗口。service 模式下密码在启动前就写进 token，
+// 所以拿到码之前只等 token 是不够的 —— 第一次点「生成配对码」会在这个窗口里
+// POST /api/server/pair，得到 `dial tcp 127.0.0.1:14567: connect: connection refused`。
+// 这里用 TCP 连接做探活：能连上就说明监听已就绪，再申请配对码。
+func (m *AdminMux) waitOpencodeListen(timeout time.Duration) error {
+	addr := fmt.Sprintf("127.0.0.1:%d", GetConfig().OpencodePort)
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		conn, err := net.DialTimeout("tcp", addr, 400*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			return nil
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			return fmt.Errorf("等待 opencode 监听 %s 超时: %w", addr, lastErr)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 // pairOptions 是 POST /api/pair 与 /api/pair/quick 的请求体。两个接口都允许空体：
 // 旧前端调用 api.pair() 时什么都不发，不能因此报 400。
 type pairOptions struct {
@@ -187,6 +212,11 @@ func (m *AdminMux) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := decodePairOptions(r)
+	// 服务可能刚启动/刚重启：端口还没监听时申请配对码会直接 connection refused。
+	if err := m.waitOpencodeListen(5 * time.Second); err != nil {
+		writeErrU(w, http.StatusBadGateway, "err_pair_issue_failed", "opencode 尚未就绪：%s", "detail", err.Error())
+		return
+	}
 	code, expiresIn, err := m.issuePairCode()
 	if err != nil {
 		writeErrU(w, http.StatusBadGateway, "err_pair_issue_failed",
@@ -269,6 +299,14 @@ func (m *AdminMux) handlePairQuick(w http.ResponseWriter, r *http.Request) {
 	if m.opencode.Token() == "" {
 		writeErrU(w, http.StatusServiceUnavailable, "err_pair_no_password",
 			"尚未拿到 opencode 的服务密码：请稍后再试一次")
+		return
+	}
+
+	// 重启/启动返回时子进程已经 fork，但监听可能还没就绪；先探活再申请配对码，
+	// 否则首次点击会拿到 connection refused（见 waitOpencodeListen）。
+	if err := m.waitOpencodeListen(20 * time.Second); err != nil {
+		writeErrU(w, http.StatusBadGateway, "err_pair_issue_failed",
+			"opencode 尚未就绪：%s", "detail", err.Error())
 		return
 	}
 

@@ -367,6 +367,10 @@ html, body {
     .g-card-cols {
       display: flex;
       flex-direction: column;
+      /* 基础规则里的 align-items:start 是给 Grid 用的（防止两列互相拉伸）；切成 flex
+         列之后它会让每张卡片按自身内容宽度收缩，手机上就会看到宽度参差不齐、右侧留白。
+         单列必须显式 stretch，卡片才铺满屏宽。 */
+      align-items: stretch;
     }
     /* 单列时列容器「消失」，卡片按 order 直接排在同一个纵向流里。 */
     .g-card-col {

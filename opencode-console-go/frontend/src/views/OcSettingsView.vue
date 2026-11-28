@@ -474,6 +474,7 @@ onBeforeUnmount(() => {
       :title="t('oc_pair_confirm_title')"
       :message="t('oc_pair_confirm_msg')"
       :confirm-text="t('oc_pair_confirm_ok')"
+      :cancel-text="t('confirm_cancel')"
       :confirm-loading="pairing"
       @update:visible="pairConfirmOpen = $event"
       @confirm="runPair"
