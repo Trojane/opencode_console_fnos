@@ -390,6 +390,15 @@ const zh = {
   // 备份目录
   directory_backup_dir: '备份目录',
   directory_backup_dir_open: '打开备份目录',
+  directory_backup_dir_edit: '修改',
+  directory_backup_dir_title: '修改备份目录',
+  directory_backup_dir_desc: '新生成的备份包会保存到这里。已有备份留在原目录，不会自动搬动。',
+  directory_backup_dir_path: '目录路径',
+  directory_backup_dir_absolute: '请填写绝对路径（以 / 开头，例如 /vol2/backup）',
+  directory_backup_dir_default: '留空 = 恢复默认目录（{path}）',
+  directory_backup_dir_saved: '备份目录已更新',
+  directory_backup_dir_save: '保存',
+  directory_backup_dir_cancel: '取消',
 
   // 插件管理
   plugin_title: '插件管理',
@@ -1304,6 +1313,15 @@ const en: Record<keyof typeof zh, string> = {
   // Backup directory
   directory_backup_dir: 'Backup directory',
   directory_backup_dir_open: 'Open backup directory',
+  directory_backup_dir_edit: 'Change',
+  directory_backup_dir_title: 'Change backup directory',
+  directory_backup_dir_desc: 'New backups are saved here. Existing backups stay where they are; they are not moved automatically.',
+  directory_backup_dir_path: 'Directory path',
+  directory_backup_dir_absolute: 'Enter an absolute path (starting with /, e.g. /vol2/backup)',
+  directory_backup_dir_default: 'Leave empty to restore the default ({path})',
+  directory_backup_dir_saved: 'Backup directory updated',
+  directory_backup_dir_save: 'Save',
+  directory_backup_dir_cancel: 'Cancel',
 
   // 插件管理
   plugin_title: 'Plugins',

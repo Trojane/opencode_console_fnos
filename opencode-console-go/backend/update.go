@@ -1341,6 +1341,16 @@ func tgzCopy(dst io.Writer, src io.Reader, prog *tgzProgress) error {
 // backupDir 返回备份产物的存放目录（统一数据目录下的 backup/，避免写入只读的
 // target）。
 func (m *UpdateManager) backupDir() string {
+	// 用户在目录页改过备份目录就用他的绝对路径（AppConfig.BackupDir）。创建/写入
+	// 失败时回退默认目录并记 WARN：备份是兜底功能，磁盘拔了/权限变了也应该继续
+	// 写到默认目录，至少留一份，而不是让整个备份任务直接失败。
+	if cfg := GetConfig(); cfg.BackupDir != "" {
+		if err := os.MkdirAll(cfg.BackupDir, 0755); err == nil {
+			return cfg.BackupDir
+		} else {
+			logWarn("[backup] custom backup dir unusable (%s), falling back to default: %v", cfg.BackupDir, err)
+		}
+	}
 	dir := filepath.Join(m.dataDir(), "backup")
 	os.MkdirAll(dir, 0755)
 	return dir

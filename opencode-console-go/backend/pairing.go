@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -271,6 +272,11 @@ func (m *AdminMux) handlePairQuick(w http.ResponseWriter, r *http.Request) {
 	if m.opencode.Running() {
 		if enabledNow || !m.opencode.RemoteAtStart() {
 			if err := m.restartOpencode(); err != nil {
+				if errors.Is(err, errNoOpencodeVersion) {
+					writeErrU(w, http.StatusConflict, "err_no_opencode_version",
+						"未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」，然后回到这里生成配对码")
+					return
+				}
 				writeErrU(w, http.StatusInternalServerError, "err_pair_restart_failed",
 					"重启 opencode 失败：%s", "detail", err.Error())
 				return
@@ -279,9 +285,15 @@ func (m *AdminMux) handlePairQuick(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		if err := m.opencode.Start(); err != nil {
+			// 同上：不把英文的 errNoOpencodeVersion 原样丢给用户（提示还会很长、撑破 toast）。
+			if errors.Is(err, errNoOpencodeVersion) {
+				writeErrU(w, http.StatusConflict, "err_no_opencode_version",
+					"未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」，然后回到这里生成配对码")
+				return
+			}
 			writeErrU(w, http.StatusInternalServerError, "err_pair_start_failed",
 				"启动 opencode 失败：%s", "detail", err.Error())
-				return
+			return
 		}
 		go captureOpencodeSession(m.opencode)
 		m.update.RefreshMarketAfterOpencodeStart()

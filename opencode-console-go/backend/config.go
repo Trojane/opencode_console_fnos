@@ -85,6 +85,12 @@ type AppConfig struct {
 	// RemoteRoute 是隧道子域名（16 位十六进制随机串），首次开启时生成后持久化，
 	// 保证重启后地址不变。它是「秘密地址」，不要泄露。
 	RemoteRoute string `json:"remoteRoute,omitempty"`
+	// BackupDir 是「备份」页签与每日自动清理使用的备份目录（opencode 数据备份包存放处）。
+	//
+	// 空 = 默认 `<DataDir>/backup`（历史行为）。非空时必须是绝对路径：用户常把备份
+	// 放到大容量卷（如 /vol2/backup），装在系统盘的数据目录迟早会被备份包撑爆。
+	// 只影响新写入的备份包；已有备份留在原目录，需要时在备份列表里手动删除。
+	BackupDir string `json:"backupDir,omitempty"`
 	// 主目录（opencode 的 HOME）**不可配置**：它恒为本应用的 shares 目录
 	// （/var/apps/<AppName>/shares/<AppName> 的实际路径），见 OpencodeManager.effectiveHome。
 	// 曾经存在的 homeDir 配置项与资源页的「设置为主目录」功能已整体移除 —— 目标目录的

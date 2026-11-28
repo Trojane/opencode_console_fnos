@@ -15,12 +15,16 @@
           {
             "label": "删除全部数据（配置、日志、已下载版本，不可恢复）",
             "value": "remove"
+          },
+          {
+            "label": "仅保留备份数据（删除配置、日志、已下载版本，只保留备份目录里的备份包）",
+            "value": "backup"
           }
         ]
       },
       {
         "type": "tips",
-        "helpText": "卸载会先停止控制台与 OpenCode 服务。无论选择哪一项，opencode 的会话数据（~/.opencode、~/.local/share/opencode）都不会被删除；如需彻底清理，请在卸载后手动删除。"
+        "helpText": "卸载会先停止控制台与 OpenCode 服务。选「仅保留备份数据」时，只有备份目录（默认在应用数据目录的 backup/ 下，可在「目录」页修改）里的备份包会保留，配置、日志与已下载版本都会删除。无论选择哪一项，opencode 的会话数据（~/.opencode、~/.local/share/opencode）都不会被删除；如需彻底清理，请在卸载后手动删除。"
       }
     ]
   }

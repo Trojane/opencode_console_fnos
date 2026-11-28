@@ -923,7 +923,15 @@ func (m *AdminMux) restartOpencode() error {
 // handleOpencodeRestart 重启 opencode 服务（先停止再启动）。
 func (m *AdminMux) handleOpencodeRestart(w http.ResponseWriter, r *http.Request) {
 	if err := m.restartOpencode(); err != nil {
-		writeErr(w, err.Error(), http.StatusInternalServerError)
+		// 没装任何版本时 restartOpencode 会带着英文 errNoOpencodeVersion 返回；
+		// 那是给日志看的（AGENTS 规则 7），给用户的必须是可直接照做的中文指引。
+		if errors.Is(err, errNoOpencodeVersion) {
+			writeErrU(w, http.StatusConflict, "err_no_opencode_version",
+				"未安装 opencode 服务：请先在控制台「概览」页的版本列表里下载一个版本，再点「切换」")
+			return
+		}
+		writeErrU(w, http.StatusInternalServerError, "err_opencode_restart_failed",
+			"重启失败: %s", "detail", err.Error())
 		return
 	}
 	writeJSON(w, m.opencode.Status())
@@ -1548,7 +1556,7 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleOpencodeDataRestore(w, r)
 		case p == "/api/opencode/data-restore/status" && r.Method == http.MethodGet:
 			m.handleOpencodeDataRestoreStatus(w, r)
-		case p == "/api/opencode/backup-dir" && r.Method == http.MethodGet:
+		case p == "/api/opencode/backup-dir" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
 			m.handleBackupDir(w, r)
 		case p == "/api/fnos/convert-path" && r.Method == http.MethodPost:
 			m.handleConvertPath(w, r)
@@ -2096,5 +2104,48 @@ func (m *AdminMux) handleOpencodeDataRestoreStatus(w http.ResponseWriter, r *htt
 
 // handleBackupDir 返回统一备份目录的实际路径（供前端转换语义路径）。
 func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]interface{}{"ok": true, "path": m.update.BackupDir()})
+	// POST 修改备份目录（空串 = 恢复默认）。修改时当场 mkdir + 写探测：备份包动辄
+	// 数百 MB，等用户点了「备份」才发现目录不可写是最差体验。只改新备份包的落点，
+	// 不搬动已有备份（它们留在原目录，仍可在备份列表里看到）。
+	if r.Method == http.MethodPost {
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErrU(w, http.StatusBadRequest, "err_config_format", "请求格式错误")
+			return
+		}
+		next := GetConfig()
+		path := strings.TrimSpace(req.Path)
+		if path == "" {
+			next.BackupDir = ""
+		} else {
+			if !filepath.IsAbs(path) {
+				writeErrU(w, http.StatusBadRequest, "err_backup_dir_absolute", "备份目录要填绝对路径（例如 /vol2/backup）")
+				return
+			}
+			clean := filepath.Clean(path)
+			if err := os.MkdirAll(clean, 0755); err != nil {
+				writeErrU(w, http.StatusBadRequest, "err_backup_dir_create", "无法创建备份目录：%s", "detail", err.Error())
+				return
+			}
+			probe := filepath.Join(clean, ".opencodeconsole-write-test")
+			if err := os.WriteFile(probe, []byte("ok"), 0644); err != nil {
+				writeErrU(w, http.StatusBadRequest, "err_backup_dir_write", "备份目录不可写：%s", "detail", err.Error())
+				return
+			}
+			os.Remove(probe)
+			next.BackupDir = clean
+		}
+		if err := SaveConfig(m.renv, &next, true); err != nil {
+			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
+			return
+		}
+		logInfo("[backup] backup directory set to %q (empty = default)", next.BackupDir)
+	}
+	writeJSON(w, map[string]interface{}{
+		"ok":      true,
+		"path":    m.update.BackupDir(),
+		"default": filepath.Join(m.update.dataDir(), "backup"),
+	})
 }

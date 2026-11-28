@@ -9,7 +9,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 LOG_FILE="/tmp/opencodeconsole-uninstall.log"
 log() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null || true; }
 
-# 卸载向导字段：wizard/uninstall 里 field=remove_data，值 keep|remove。
+# 卸载向导字段：wizard/uninstall 的 field=remove_data，取值 keep|remove|backup。
 # 兼容几种常见命名，避免不同平台版本变量名不一致导致读不到。
 ACTION="${wizard_remove_data:-}"
 [ -n "$ACTION" ] || ACTION="${wizard_data_action:-}"
@@ -17,21 +17,22 @@ ACTION="${wizard_remove_data:-}"
 
 log "start action='$ACTION' TRIM_PKGVAR='${TRIM_PKGVAR:-}' TRIM_PKGETC='${TRIM_PKGETC:-}' TRIM_APPDEST='${TRIM_APPDEST:-}' TRIM_APPNAME='${TRIM_APPNAME:-}'"
 
+# backup = 只保留备份目录里的备份包，其余应用数据照常删除。
+KEEP_BACKUP=0
 case "$ACTION" in
-  remove|delete|all|1|true|yes) DO_REMOVE=1 ;;
-  *) DO_REMOVE=0 ;;
+  backup|backup_only|keep_backup) KEEP_BACKUP=1 ;;
+  remove|delete|all|1|true|yes) ;;
+  *)
+    log "keep: 保留应用数据，结束"
+    exit 0
+    ;;
 esac
-
-if [ "$DO_REMOVE" != "1" ]; then
-  log "keep: 保留应用数据，结束"
-  exit 0
-fi
 
 APP_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd || echo "")
 APP_NAME="${TRIM_APPNAME:-opencodeconsole}"
 
 # 逐个候选路径尝试。卸载时 TRIM_PKGVAR 不一定注入，必须能从脚本自身位置
-# （<app>/cmd/..）和标准安装路径推出来。
+# （app>/cmd/..）和标准安装路径推出来。
 for cand in \
   "${TRIM_PKGVAR:-}" \
   "${APP_ROOT:+$APP_ROOT/var}" \
@@ -43,7 +44,7 @@ do
   [ -e "$cand" ] || [ -L "$cand" ] || continue
 
   # 关键：飞牛的 var 是符号链接（/var/apps/<app>/var -> /volx/@appdata/<app>）。
-  # rm -rf 一个符号链接只会删链接本身，真实数据在 /volx 下毫发无损 —— 重装后
+  # rm -rf 一个符号链接只会删链接本身，真实数据在 /volx 下毫发无损——重装后
   # 平台重建链接，日志和已下载版本就又回来了。所以必须先解析真实路径。
   real=$(readlink -f -- "$cand" 2>/dev/null || echo "$cand")
   [ -n "$real" ] || real="$cand"
@@ -54,6 +55,30 @@ do
       continue
       ;;
   esac
+
+  if [ "$KEEP_BACKUP" = "1" ]; then
+    # 「仅保留备份数据」：不能 rm -rf 整个数据目录，逐个删子项、跳过备份目录。
+    # 备份目录从 config.json 的 backupDir 读（用户在「目录」页改过的绝对路径）；
+    # 没配 / 读不到就是默认的 <数据目录>/backup。
+    BACKUP_PATH=""
+    if [ -f "$real/config.json" ]; then
+      BACKUP_PATH=$(sed -n 's/^[[:space:]]*"backupDir":[[:space:]]*"\(.*\)",\{0,1\}[[:space:]]*$/\1/p' "$real/config.json" | head -n 1)
+    fi
+    [ -n "$BACKUP_PATH" ] || BACKUP_PATH="$real/backup"
+    log "backup mode: real='$real' keep='$BACKUP_PATH'"
+    for entry in "$real"/* "$real"/.[!.]* "$real"/..?*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      e=$(readlink -f -- "$entry" 2>/dev/null || echo "$entry")
+      if [ "$e" = "$BACKUP_PATH" ] || [ "$entry" = "$BACKUP_PATH" ]; then
+        log "keep backup dir '$entry'"
+        continue
+      fi
+      rm -rf -- "$entry" 2>>"$LOG_FILE"
+    done
+    # 数据目录本身与 var 符号链接都保留（重装后备份仍在原路径可读）。
+    log "backup mode done: kept '$BACKUP_PATH'"
+    break
+  fi
 
   log "remove cand='$cand' real='$real'"
   rm -rf -- "$real" 2>>"$LOG_FILE"
@@ -78,7 +103,7 @@ if [ -n "$SHARES" ]; then
   done
   IFS="$OLD_IFS"
 fi
-# 卸载时平台不一定注入该变量，按标准共享路径再找一遍
+# 卸载时平台不一定注入该变量，按标准共享路径再找一次。
 for sh in /vol*/@appshare/opencode-console /vol*/@appshare/opencodeconsole; do
   [ -d "$sh" ] && LEGACY_DIRS="$LEGACY_DIRS $sh"
 done

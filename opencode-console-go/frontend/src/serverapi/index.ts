@@ -709,7 +709,13 @@ export const api = {
   opencodeDataRestoreStatus: () =>
     request<{ ok: boolean; status: OpencodeRestoreStatus }>('/api/opencode/data-restore/status'),
   // 统一备份目录实际路径（供转换语义路径）
-  backupDir: () => request<{ ok: boolean; path: string }>('/api/opencode/backup-dir'),
+  backupDir: () => request<{ ok: boolean; path: string; default?: string }>('/api/opencode/backup-dir'),
+  // 修改统一备份目录（空字符串 = 恢复默认 <数据目录>/backup）。
+  setBackupDir: (path: string) =>
+    request<{ ok: boolean; path: string; default?: string }>('/api/opencode/backup-dir', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
   opencodeStatus: () => request<OpencodeStatus>('/api/opencode/status'),
   // 是否有插件操作正在进行（市场面板的安装/更新 或 控制台的 opencode plugin 命令）。
   // 供「停止/重启 opencode」确认弹窗显示额外风险提示：这两个按钮刻意不硬挡，

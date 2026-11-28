@@ -40,12 +40,15 @@ const typeIcon = computed(() => {
     >
       <div
         v-if="toast.visible"
-        class="fixed top-5 left-1/2 -translate-x-1/2 z-[100] w-auto max-w-[90%] sm:max-w-sm shadow-card rounded-xl pointer-events-auto flex items-center p-3 sm:p-4 text-white"
+        class="fixed top-5 left-1/2 -translate-x-1/2 z-[100] w-auto max-w-[calc(100vw-2rem)] sm:max-w-sm shadow-card rounded-xl pointer-events-auto flex items-start p-3 sm:p-4 text-white"
         :class="typeClass"
         role="alert"
       >
-        <span class="mr-3 flex-shrink-0 w-4 h-4 inline-block" v-html="typeIcon"></span>
-        <span class="flex-1 text-sm font-medium break-words">{{ toast.message }}</span>
+        <span class="mr-3 mt-0.5 flex-shrink-0 w-4 h-4 inline-block" v-html="typeIcon"></span>
+        <!-- 长错误里常有无空格的路径 / 英文标识（/vol2/@appdata/...），只加 break-words
+             不会生效：flex 子项的 min-width:auto 取的是「最长单词」的 min-content。
+             必须 min-w-0 让它可以收缩，再用 overflow-wrap:anywhere 允许在任意字符处断行。 -->
+        <span class="flex-1 min-w-0 text-sm font-medium break-words [overflow-wrap:anywhere]">{{ toast.message }}</span>
         <button
           @click="toast.hide"
           class="ml-3 flex-shrink-0 text-white/80 hover:text-white focus:outline-none"

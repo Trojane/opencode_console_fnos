@@ -20,6 +20,7 @@ import {
 import { randomId } from '@/utils/randomId'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import BackupDialog from '@/components/directories/BackupDialog.vue'
+import BackupDirDialog from '@/components/directories/BackupDirDialog.vue'
 import RestoreDialog from '@/components/directories/RestoreDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { icons } from '@/utils/icons'
@@ -53,6 +54,9 @@ const restoreVisible = ref(false) // 恢复备份选择弹窗
 // 备份目录（统一备份路径 + sdk 转换后的语义路径）
 const backupDirPath = ref('')
 const backupDirConverted = ref('')
+// 默认备份目录（<数据目录>/backup），用于弹窗里「留空 = 恢复默认」的提示。
+const backupDirDefault = ref('')
+const backupDirDialogVisible = ref(false)
 
 // 移除授权目录的确认弹窗状态（确认框由 ConfirmDialog 自己锁滚动/焦点）
 const removeDirDialogVisible = ref(false)
@@ -155,6 +159,7 @@ async function loadBackupDir() {
   try {
     const res = await api.backupDir()
     backupDirPath.value = res.path || ''
+    backupDirDefault.value = res.default || ''
     const language = navigator.language || 'zh-CN'
     const converted = await api.convertPath([backupDirPath.value], language)
     backupDirConverted.value = converted?.result?.[0]?.semanticPath || ''
@@ -162,6 +167,11 @@ async function loadBackupDir() {
     backupDirPath.value = ''
     backupDirConverted.value = ''
   }
+}
+
+// 备份目录改完（弹窗已保存到后端）：重新取一次路径与语义路径，卡片立即反映新位置。
+async function onBackupDirSaved() {
+  await loadBackupDir()
 }
 
 onMounted(() => {
@@ -465,6 +475,11 @@ onBeforeUnmount(() => {
             :title="t('directory_backup_dir_open')"
             @click="openFileManager(backupDirPath)"
           >{{ t('directory_open') }}</button>
+          <button
+            class="g-btn-secondary h-8 px-3 text-xs"
+            :title="t('directory_backup_dir_edit')"
+            @click="backupDirDialogVisible = true"
+          >{{ t('directory_backup_dir_edit') }}</button>
         </div>
       </div>
 
@@ -532,5 +547,12 @@ onBeforeUnmount(() => {
     <!-- 备份 / 恢复弹窗（内部各自处理滚动锁、焦点与嵌套确认） -->
     <BackupDialog v-model:visible="backupDialogVisible" />
     <RestoreDialog v-model:visible="restoreVisible" />
+    <!-- 备份目录可以改到大容量卷，避免备份包撑满系统盘 -->
+    <BackupDirDialog
+      v-model:visible="backupDirDialogVisible"
+      :current="backupDirPath"
+      :default-path="backupDirDefault"
+      @saved="onBackupDirSaved"
+    />
   </div>
 </template>
