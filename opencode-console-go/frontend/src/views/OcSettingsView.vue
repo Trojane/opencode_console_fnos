@@ -229,7 +229,9 @@ const pairBusyText = computed(() => {
 // 会话会中断），这两件事必须让用户明确同意，不能偷偷做。
 function pairNow() {
   if (pairing.value) return
-  if (!remoteTunnel.value) {
+  // 需要明确同意的两种情况：这次会把 opencode 暴露到公网（远程访问原本关着），
+  // 或远程已开但当前进程不是服务模式、点下去要重启一次（会打断正在生成的回复）。
+  if (!remoteTunnel.value || pairNeedsRestart.value) {
     pairConfirmOpen.value = true
     return
   }
