@@ -1584,11 +1584,20 @@ func (m *ServerManager) Switch(version string) error {
 	m.refreshOpencodeStatus()
 	m.notify(true)
 	if m.upd != nil {
+		// 同步启动：接口返回时必须代表「新版本已经在跑」。
+		//
+		// 此前这里放在 goroutine 里，接口先回 200、状态里 running=false，首页就停在
+		// 「启动」按钮上（要等下一次推送/刷新才恢复），启动失败也只剩一行日志。
+		// Start 只做 exec.Start 与写 pid 文件后立即返回，不会长时间阻塞；真正耗时的
+		// 换凭据 / 隧道探测本来就在它内部异步进行。
+		if err := startOpencodeCapturedFn(m.upd); err != nil {
+			logWarn("[opencode] start failed after version switch: %v", err)
+			return uiErr("err_version_switch_start_failed",
+				"已切换到 %s，但启动失败：%s", "version", version, "detail", err.Error())
+		}
+		m.refreshOpencodeStatus()
+		m.notify(true)
 		go func() {
-			if err := startOpencodeCapturedFn(m.upd); err != nil {
-				logWarn("[opencode] start failed after version switch: %v", err)
-				return
-			}
 			// 补一次 node-pty 校正：控制台启动时若处于「未安装」，主流程那次校正被跳过了
 			// （opencode 压根没起来），这里一起补上；需要重建依赖时会再重启一次 opencode。
 			m.upd.ensureNodePtyAfterBoot()

@@ -69,10 +69,15 @@ do
     for entry in "$real"/* "$real"/.[!.]* "$real"/..?*; do
       [ -e "$entry" ] || [ -L "$entry" ] || continue
       e=$(readlink -f -- "$entry" 2>/dev/null || echo "$entry")
-      if [ "$e" = "$BACKUP_PATH" ] || [ "$entry" = "$BACKUP_PATH" ]; then
-        log "keep backup dir '$entry'"
-        continue
-      fi
+      # 备份目录可能被用户指到数据目录下的更深一层（如 <数据目录>/backups/oc）。
+      # 这时不能删它的父目录 backups，否则备份包会跟着没；凡是「包含 BACKUP_PATH
+      # 的祖先目录」都跳过。
+      case "$BACKUP_PATH" in
+        "$entry"|"$entry"/*|"$e"|"$e"/*)
+          log "keep '$entry' (contains backup dir '$BACKUP_PATH')"
+          continue
+          ;;
+      esac
       rm -rf -- "$entry" 2>>"$LOG_FILE"
     done
     # 数据目录本身与 var 符号链接都保留（重装后备份仍在原路径可读）。
@@ -104,7 +109,8 @@ if [ -n "$SHARES" ]; then
   IFS="$OLD_IFS"
 fi
 # 卸载时平台不一定注入该变量，按标准共享路径再找一次。
-for sh in /vol*/@appshare/opencode-console /vol*/@appshare/opencodeconsole; do
+for sh in /vol*/@appshare/opencode-console /vol*/@appshare/opencodeconsole \
+          "/var/apps/$APP_NAME/share/opencode-console" "/var/apps/$APP_NAME/shares/opencode-console"; do
   [ -d "$sh" ] && LEGACY_DIRS="$LEGACY_DIRS $sh"
 done
 
@@ -123,6 +129,23 @@ for sh in $LEGACY_DIRS; do
     rm -rf -- "$real" 2>>"$LOG_FILE"
     [ -L "$target" ] && rm -f -- "$target" 2>>"$LOG_FILE"
   done
+done
+
+# 默认工作目录（install_callback 建的 <共享目录>/workspace）不在 var 下，前面的
+# 循环删不到；用户没往里放文件时它就是一块空目录残留。只删**空**目录：里面有
+# 任何文件都原样保留（选「保留数据」时本来就该保留，选删除时也不能替用户删文件）。
+# 共享目录本身清空后再一起删掉。
+for sh in $LEGACY_DIRS; do
+  [ -d "$sh" ] || continue
+  ws="$sh/workspace"
+  if [ -d "$ws" ]; then
+    if rmdir -- "$ws" 2>/dev/null; then
+      log "removed empty default workspace '$ws'"
+    else
+      log "keep default workspace '$ws' (not empty)"
+    fi
+  fi
+  rmdir -- "$sh" 2>/dev/null && log "removed empty share dir '$sh'"
 done
 
 log "finished"

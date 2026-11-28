@@ -10,8 +10,9 @@ import DialogCloseButton from '@/components/DialogCloseButton.vue'
 // 修改「备份目录」的弹窗。
 //
 // 备份包默认写在 <数据目录>/backup，应用装在系统盘时几百 MB 的备份很容易把盘撑满。
-// 这里允许改到任意可写目录（如 /vol2/backup）。只改**新备份包**的落点：已有备份留在
-// 原目录，不搬动（搬动大文件既慢又可能在中断时丢数据）。
+// 这里允许改到任意可写目录（如 /vol2/backup）。改完由后端把旧目录里的备份产物
+// 搬到新目录（同盘 rename、跨盘复制后删源），响应里的 migrated/failed 用来告诉
+// 用户搬了多少、哪几个因目标同名而留在原处。
 const props = defineProps<{
   visible: boolean
   /** 当前生效的备份目录（绝对路径）。 */
@@ -63,7 +64,17 @@ async function save() {
   error.value = ''
   try {
     const res = await api.setBackupDir(next)
-    toast.show(t('directory_backup_dir_saved'), 'success')
+    // 后端已经把旧目录里的备份包搬到新目录：报告搬了多少个，以及哪些因为目标目录
+    // 已有同名文件而留在原处。只显示一句「已更新」会让用户以为旧备份也搬完了。
+    const moved = res.migrated ?? 0
+    const failed = res.failed?.length ?? 0
+    if (failed > 0) {
+      toast.show(t('directory_backup_dir_migrate_partial', { n: moved, f: failed }), 'error', 6000)
+    } else if (moved > 0) {
+      toast.show(t('directory_backup_dir_migrate_done', { n: moved }), 'success', 4000)
+    } else {
+      toast.show(t('directory_backup_dir_saved'), 'success')
+    }
     emit('saved', res.path)
     close()
   } catch (err) {

@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { api, sseUrl, type ManagedPluginKind, type UpdateKind, type ServerVersions, type UpdateStatus } from '@/serverapi'
 import { useToastStore } from '@/stores/toast'
 import { usePluginsStore } from '@/stores/plugins'
+import { useSettingsStore } from '@/stores/settings'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 import { useEventStream } from '@/composables/useEventStream'
 import CheckUpdateButton from '@/components/CheckUpdateButton.vue'
@@ -49,6 +50,9 @@ const toast = useToastStore()
 // 插件页的列表是「缓存优先」（stores/plugins.ts）：市场 / 增强插件在这里装完或卸掉后，
 // 必须把那份缓存作废，否则切到插件页看到的还是旧列表，直到用户手动点刷新。
 const pluginsStore = usePluginsStore()
+// 切换 opencode 版本会停旧进程、起新进程：首页的服务卡片按钮（启动/停止/重启）由
+// settings store 的 status 决定，切换后必须主动拉一次，不能等下一次 SSE 推送。
+const settingsStore = useSettingsStore()
 const { t } = useI18n()
 
 // 后端推送的更新状态（opencode 服务 / 插件市场 / 增强插件 各一份）。本地版本号由
@@ -267,9 +271,33 @@ async function onSwitchVersion(version: string) {
     // 后端在切换后会自己停旧、起新（见 server.go 的 Switch）；这里只把弹窗关掉，
     // 不再整页刷新 —— 整页重载会正好撞上 opencode 的启动窗口，反而停在等待页。
     closeServerDialog()
+    // 首页的「启动 / 停止 / 重启」按钮取自 settings store 的 status；切换后必须主动拉，
+    // 不能指望 SSE（切换瞬间旧进程已停、新进程还没起来，推来的那一拍就是「未运行」）。
+    await refreshOpencodeStatusAfterSwitch()
     setTimeout(() => void refreshServerVersions(false), 2500)
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
+    // 切换可能已经生效、只是随后启动失败（后端会回一条「已切换到 …，但启动失败」）：
+    // 仍刷一次状态，让首页显示真实的「启动」按钮而不是停留在旧版本的运行态。
+    void refreshOpencodeStatusAfterSwitch()
+  }
+}
+
+// refreshOpencodeStatusAfterSwitch 切换版本后刷新首页的 opencode 状态。
+//
+// 后端在切换响应前已经同步启动新进程（见 server.go 的 Switch），但进程要一点时间才
+// 真正监听端口，且随后还有 node-pty 校正（必要时会再重启一次）。因此先立刻拉一次，
+// 若还没运行起来，再在 2s / 6s 各补一次；一旦运行就提前结束，避免无谓请求。
+async function refreshOpencodeStatusAfterSwitch() {
+  for (const wait of [0, 2000, 6000]) {
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+    try {
+      const s = await api.opencodeStatus()
+      settingsStore.status = s
+      if (s.running) return
+    } catch {
+      /* 拉不到就交给 SSE 重连后补发的快照 */
+    }
   }
 }
 

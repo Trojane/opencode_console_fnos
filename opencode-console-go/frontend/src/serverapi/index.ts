@@ -711,11 +711,16 @@ export const api = {
   // 统一备份目录实际路径（供转换语义路径）
   backupDir: () => request<{ ok: boolean; path: string; default?: string }>('/api/opencode/backup-dir'),
   // 修改统一备份目录（空字符串 = 恢复默认 <数据目录>/backup）。
+  // 后端会把旧目录里的备份产物搬到新目录，migrated 是成功搬动的数量，
+  // failed 是目标已存在同名文件等原因没能搬动的文件名（保留在原目录）。
   setBackupDir: (path: string) =>
-    request<{ ok: boolean; path: string; default?: string }>('/api/opencode/backup-dir', {
-      method: 'POST',
-      body: JSON.stringify({ path }),
-    }),
+    request<{ ok: boolean; path: string; default?: string; migrated?: number; failed?: string[] }>(
+      '/api/opencode/backup-dir',
+      {
+        method: 'POST',
+        body: JSON.stringify({ path }),
+      }
+    ),
   opencodeStatus: () => request<OpencodeStatus>('/api/opencode/status'),
   // 是否有插件操作正在进行（市场面板的安装/更新 或 控制台的 opencode plugin 命令）。
   // 供「停止/重启 opencode」确认弹窗显示额外风险提示：这两个按钮刻意不硬挡，

@@ -2041,6 +2041,102 @@ func (m *UpdateManager) BackupDir() string {
 	return m.backupDir()
 }
 
+// isBackupArtifact 判断一个文件名是否是本控制台产生的备份产物：
+// 数据备份 opencode-data-<版本>-<时间戳>.tar.gz，以及打包中途的 .part。
+// 备份目录允许用户指向任意共享目录，所以迁移时只认这两种名字 —— 目录里用户自己的
+// 文件一律不动。
+func isBackupArtifact(name string) bool {
+	return isBackupFile(name, "opencode-data-") || strings.HasSuffix(name, backupPartSuffix)
+}
+
+// MigrateBackups 把旧备份目录里的备份产物搬到新目录（改备份目录时调用）。
+//
+// 先 os.Rename：同盘/同存储空间是瞬时的；跨盘会返回 EXDEV，退化为复制后删除
+// （复制成功才删源，中途断电最多留一份重复，不会丢备份）。目标已有同名文件时不覆盖，
+// 记为失败并继续搬其它文件 —— 覆盖有可能把大小/完整性不同的两份混掉。
+//
+// 只搬 isBackupArtifact 认得的文件；返回成功数与失败文件名。
+func (m *UpdateManager) MigrateBackups(from, to string) (moved int, failed []string) {
+	from, to = filepath.Clean(from), filepath.Clean(to)
+	if from == "" || to == "" || from == to {
+		return 0, nil
+	}
+	st, err := os.Stat(from)
+	if err != nil || !st.IsDir() {
+		return 0, nil
+	}
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return 0, []string{"*: " + err.Error()}
+	}
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return 0, nil
+	}
+	for _, e := range entries {
+		if e.IsDir() || !isBackupArtifact(e.Name()) {
+			continue
+		}
+		src := filepath.Join(from, e.Name())
+		dst := filepath.Join(to, e.Name())
+		if _, err := os.Stat(dst); err == nil {
+			failed = append(failed, e.Name())
+			continue
+		}
+		if err := os.Rename(src, dst); err == nil {
+			moved++
+			continue
+		}
+		if err := copyFileAndRemove(src, dst); err != nil {
+			logWarn("[backup] migrate %s -> %s failed: %v", src, dst, err)
+			failed = append(failed, e.Name())
+			continue
+		}
+		moved++
+	}
+	if moved > 0 || len(failed) > 0 {
+		logInfo("[backup] migrated %d backup file(s) from %s to %s, %d failed", moved, from, to, len(failed))
+	}
+	return moved, failed
+}
+
+// copyFileAndRemove 复制文件（保留权限）到 dst，成功后才删 src。
+// 用于 MigrateBackups 的跨盘回退路径。
+func copyFileAndRemove(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	tmp := dst + ".migrating"
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, st.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Remove(src)
+}
+
 // startDailyCleanup 启动每天一次的备份清理任务。
 // 扫描 backupDir 中老版本更新留下的 opencode-/server-/market- 备份包，超过 30 天的
 // 自动删除；opencode-data-<版本>-<时间戳>.tar.gz 不在自动清理范围内。
