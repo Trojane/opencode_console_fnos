@@ -384,6 +384,11 @@ func (m *AdminMux) pairSnapshot(code string, expiresIn int, r *http.Request, wai
 	var urls []string
 	if tunnel != "" {
 		urls = []string{tunnel}
+	} else if cfg.RemoteTunnel {
+		// 远程访问开着、隧道还没就绪：**不**回退到局域网地址。桌面端点「Pair a
+		// device」后只显示 “Setting up remote access…”，拿到公网地址才出二维码；
+		// 先给一个局域网码，用户会以为「要再点一次重新生成才出公网」，换到移动网络
+		// 后那个码还会直接失效。前端在 tunnelPending 期间也只显示等待面板。
 	} else {
 		// 只保留客户端真正连得到的地址：回环地址对别的设备没有意义。
 		seen := map[string]bool{}
@@ -431,11 +436,8 @@ func (m *AdminMux) pairSnapshot(code string, expiresIn int, r *http.Request, wai
 		if png, err := qrcode.Encode(res.Payload, qrcode.Medium, 512); err == nil {
 			res.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 		}
-		if res.TunnelPending {
-			res.Warning = "公网隧道正在建立（首次约 1 分钟），先用局域网地址；地址就绪后这里会自动更新，不需要重新生成。"
-		}
 	} else if cfg.RemoteTunnel {
-		res.Warning = "公网隧道正在建立（首次约 1 分钟），暂时没有可用地址。保持本页打开，地址就绪后会自动出现；如果一直不出现，检查 NAS 能否访问外网。"
+		res.Warning = "远程访问正在建立：首次签发证书约需一分钟，地址就绪后这里会自动显示二维码；如果一直不出现，请检查 NAS 能否访问外网。"
 	} else {
 		res.Warning = "opencode 目前只监听 127.0.0.1，配对码只能被本机使用。要配对其他设备，请先打开「公网访问」并重启 opencode（开启后局域网也会同时放开）。"
 	}

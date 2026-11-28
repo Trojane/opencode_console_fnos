@@ -34,9 +34,13 @@ const remotePending = ref(false)
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
 // 一键配对的阶段：idle=没在跑；restart=正在开远程访问/重启 opencode；
-// prepare=只发码、不重启；tunnel=码已出、正在等公网地址（二维码先用局域网地址，就绪后自动换）。
+// prepare=只发码、不重启；tunnel=码已申请、正在等公网隧道地址（此时不出二维码，
+// 与桌面端点「Pair a device」后的「Setting up remote access…」一致）。
 const pairStep = ref<'idle' | 'restart' | 'prepare' | 'tunnel'>('idle')
 const pairConfirmOpen = ref(false)
+// 等隧道期间暂存配对码：这段时间 pair 为空（不展示局域网二维码），轮询拿到
+// 公网地址后再一次性渲染二维码与链接。
+const pendingCode = ref('')
 const remaining = ref(0)
 let ticker: number | undefined
 let pairPoll: number | undefined
@@ -214,13 +218,10 @@ async function applyRemote(on: boolean) {
   }
 }
 
-// 进度文案：请求进行中显示分步状态；隧道等待阶段单独显示（此时按钮已可用）。
+// 进度文案：请求进行中显示分步状态；等隧道那段由卡片里的居中面板负责，这里不再重复。
 const pairBusyText = computed(() => {
-  if (pairing.value) {
-    return pairStep.value === 'restart' ? t('oc_pair_step_restart') : t('oc_pair_step_prepare')
-  }
-  if (pairStep.value === 'tunnel') return t('oc_pair_step_tunnel')
-  return ''
+  if (!pairing.value) return ''
+  return pairStep.value === 'restart' ? t('oc_pair_step_restart') : t('oc_pair_step_prepare')
 })
 
 // 一键配对主入口：不再要求用户先手动打开「公网访问」、再点「应用重启」、再回来点一次。
@@ -240,19 +241,24 @@ async function runPair() {
   if (pairing.value) return
   pairing.value = true
   stopPairPoll()
+  pendingCode.value = ''
   pairStep.value = pairNeedsRestart.value ? 'restart' : 'prepare'
   try {
     // 后端一条链路做完：开远程访问（幂等）→ 需要时重启 → 发码 → 等几秒隧道。
-    const res = await api.pairQuick(8)
-    pair.value = res
+    const res = await api.pairQuick(5)
     if (res.expiresIn && res.expiresIn > 0) startTicker(res.expiresIn)
     // 真的重启过才提示：让用户知道现有会话为什么断，也说明这次只是发码。
     if (res.restarted) toast.show(t('oc_pair_restarted'), 'info', 4000)
     await settings.load()
     if (res.tunnelPending) {
+      // 隧道还在建立：和桌面端一样只显示「正在设置远程访问…」。这里**不给**局域网
+      // 二维码 —— 那种码换个网络就失效，而且用户会以为「要再点一次重新生成才出公网」。
+      pair.value = null
+      pendingCode.value = res.code
       pairStep.value = 'tunnel'
       startPairPoll(res.code)
     } else {
+      pair.value = res
       pairStep.value = 'idle'
       if (res.urls.length) toast.show(t('oc_pair_ready'), 'success')
     }
@@ -264,31 +270,34 @@ async function runPair() {
   }
 }
 
-// 隧道就绪前每 2 秒用同一个码重算地址：https 一出现就替换二维码并提示，
-// 用户不用再点「重新生成」。3 分钟还没出现就停下（局域网地址仍可继续用）。
+// 隧道就绪前每 2 秒用同一个码重算地址：公网地址一出现就渲染二维码并提示。
+// 3 分钟还没出现就停下并提示检查出网（配对码本身 5 分钟有效，仍可重试）。
 function startPairPoll(code: string) {
   stopPairPoll()
   pairPollStart = Date.now()
   pairPoll = window.setInterval(async () => {
-    if (!pair.value || pair.value.code !== code) {
+    if (pendingCode.value !== code) {
       stopPairPoll()
       return
     }
     if (Date.now() - pairPollStart > 180_000) {
+      pendingCode.value = ''
       pairStep.value = 'idle'
       stopPairPoll()
+      toast.show(t('oc_pair_tunnel_failed'), 'error', 8000)
       return
     }
     try {
       const res = await api.pairStatus(code)
-      if (res.urls.length || res.tunnelURL) {
+      if (res.tunnelURL || res.urls.length) {
         pair.value = res
+        pendingCode.value = ''
         pairStep.value = 'idle'
         stopPairPoll()
         toast.show(t('oc_pair_ready'), 'success')
       }
     } catch {
-      // 网络抖动：下一轮再试，不清掉已有二维码。
+      // 网络抖动：下一轮再试，不清掉正在等待的状态。
     }
   }, 2000)
 }
@@ -353,7 +362,18 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-if="pair" class="mt-5 flex flex-wrap items-start gap-6">
+        <!-- 等隧道：与桌面端点「Pair a device」后的状态一致 —— 居中转圈，隧道就绪前
+             不给二维码（先给局域网码会让人以为「再点一次才出公网」）。 -->
+        <div
+          v-if="pairStep === 'tunnel'"
+          class="mt-5 rounded-xl border border-line dark:border-[#2A2A32] bg-black/[0.02] dark:bg-white/[0.03] px-6 py-10 flex flex-col items-center text-center"
+        >
+          <span class="w-7 h-7 rounded-full border-2 border-brand/25 border-t-brand animate-spin"></span>
+          <p class="mt-3 text-sm font-medium text-ink dark:text-white">{{ t('oc_pair_setup_title') }}</p>
+          <p class="mt-1 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('oc_pair_setup_hint') }}</p>
+        </div>
+
+        <div v-if="pair && pairStep !== 'tunnel'" class="mt-5 flex flex-wrap items-start gap-6">
           <div v-if="pair.qr" class="shrink-0">
             <img
               :src="pair.qr"
@@ -396,7 +416,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <p v-else class="mt-4 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('oc_pair_empty') }}</p>
+        <p v-else-if="pairStep !== 'tunnel'" class="mt-4 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('oc_pair_empty') }}</p>
 
         <!-- 远程访问：常驻开关（service.json 的 remote），与桌面端一致 —— 切换即保存
              并重启 opencode（确认后），没有「先改再点重启」这一步。关掉后已配对的
@@ -406,20 +426,21 @@ onBeforeUnmount(() => {
             <h3 class="text-sm font-semibold text-ink dark:text-white">{{ t('oc_remote_title') }}</h3>
             <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 max-w-2xl">{{ t('oc_remote_desc') }}</p>
 
-            <div class="mt-3 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5 text-xs leading-relaxed">
-              <template v-if="remoteTunnel">
-                <p class="flex items-center gap-1.5 text-ink-soft dark:text-[#A6A6AD]">
-                  <span class="w-2 h-2 rounded-full" :class="tunnelURL ? 'bg-[#12B76A]' : 'bg-[#EF9F27]'"></span>
-                  {{ tunnelURL ? t('oc_remote_ready') : t('oc_remote_building') }}
-                </p>
-                <div v-if="tunnelURL" class="mt-1 flex items-center gap-2">
-                  <code class="flex-1 min-w-0 truncate font-mono text-[11px] text-ink dark:text-[#EDEDF0]">{{ tunnelURL }}</code>
-                  <button class="g-btn-secondary h-7 px-2 text-[11px]" @click="copy(tunnelURL)">{{ t('oc_copy') }}</button>
-                </div>
-              </template>
-              <p v-else class="text-ink-soft dark:text-[#A6A6AD]">{{ t('oc_remote_state_off') }}</p>
-              <p class="mt-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_remote_risk') }}</p>
-              <p class="mt-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_remote_lan_note') }}</p>
+            <!-- 远程访问开着时只留一行状态 + 隧道地址（桌面端这里没有额外说明文字）；
+                关闭时不放任何灰底提示块 —— 「开启会暴露公网」这类内容已经写在开关的
+                确认弹窗里，常驻三行只会把卡片撑长。 -->
+            <div
+              v-if="remoteTunnel"
+              class="mt-3 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5 text-xs leading-relaxed"
+            >
+              <p class="flex items-center gap-1.5 text-ink-soft dark:text-[#A6A6AD]">
+                <span class="w-2 h-2 rounded-full" :class="tunnelURL ? 'bg-[#12B76A]' : 'bg-[#EF9F27]'"></span>
+                {{ tunnelURL ? t('oc_remote_ready') : t('oc_remote_building') }}
+              </p>
+              <div v-if="tunnelURL" class="mt-1 flex items-center gap-2">
+                <code class="flex-1 min-w-0 truncate font-mono text-[11px] text-ink dark:text-[#EDEDF0]">{{ tunnelURL }}</code>
+                <button class="g-btn-secondary h-7 px-2 text-[11px]" @click="copy(tunnelURL)">{{ t('oc_copy') }}</button>
+              </div>
             </div>
           </div>
           <label class="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-1">
