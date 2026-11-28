@@ -202,6 +202,17 @@ export interface PairResult {
   qr: string
   lanDirect: boolean
   warning?: string
+  // ---- 一键配对（POST /api/pair/quick）与地址自动升级（GET /api/pair/status）----
+  // 公网隧道地址（已就绪时）；未开启远程访问或还在建立时为空。
+  tunnelURL?: string
+  // 隧道还在建立：前端应每 2 秒调 pairStatus，地址就绪后自动换二维码。
+  tunnelPending?: boolean
+  // 本次请求是否重启了 opencode（配置刚变更时才重启）。
+  restarted?: boolean
+  // 本次是否自动开启了公网访问。
+  enabledRemote?: boolean
+  // 一键配对从收到请求到返回的耗时（毫秒），用于界面提示。
+  tookMs?: number
 }
 
 // WorkspaceInfo 是 GET/POST/DELETE /api/workspace 的响应快照。
@@ -643,6 +654,17 @@ export const api = {
   // 配对设备（Pair a device）：向 opencode 申请一次性配对码，返回二维码 / 链接 / 地址。
   // 需要 opencode 在运行、且已捕获到服务密码；跨设备使用还要求打开「局域网直连」。
   pair: () => request<PairResult>('/api/pair', { method: 'POST' }),
+  // 一键配对：自动开启公网访问（幂等）、按需重启 opencode、再生成配对码。
+  // 首次开启隧道要签发证书（约 1 分钟），这里只等几秒；响应里 tunnelPending=true
+  // 时前端用 pairStatus 轮询，地址出现后自动换二维码。
+  pairQuick: (waitSeconds = 8) =>
+    request<PairResult>('/api/pair/quick', {
+      method: 'POST',
+      body: JSON.stringify({ waitSeconds })
+    }),
+  // 用同一个配对码重算地址与二维码（不换码，不消耗配对码）。
+  pairStatus: (code: string) =>
+    request<PairResult>('/api/pair/status?code=' + encodeURIComponent(code)),
   // 允许局域网直连（opencode --hostname 0.0.0.0）：只写配置，重启 opencode 后生效。
   setLanDirect: (on: boolean) =>
     request<{ ok: boolean; lanDirect: boolean; running: boolean; restartRequired: boolean }>(

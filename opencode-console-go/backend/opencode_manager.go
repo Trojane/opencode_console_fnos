@@ -29,6 +29,10 @@ type OpencodeManager struct {
 	// workspaceAtStart 是当前这个 opencode 进程启动时实际使用的 cwd（见 workspaceDir）。
 	// 用于判断「配置里改了工作目录但还没重启」，界面据此提示需要重启。
 	workspaceAtStart string
+	// remoteAtStart 记录当前 opencode 进程启动时是否带了 --service（公网隧道）。
+	// 一键配对用它判断「配置已开启远程访问、但进程还是普通模式」——这种状态必须
+	// 重启一次才可能拿到 https 地址，否则配对只能给局域网地址。
+	remoteAtStart bool
 	renv             *RuntimeEnv
 	// crypt 是「自定义环境变量」文件的解密器（见 opencode_env.go），由 main 在
 	// loadCryptor 之后注入。**可能为 nil**：主密钥不可用时进程照常启动，
@@ -250,6 +254,15 @@ func (m *OpencodeManager) SessionGen() int {
 	m.sessionMu.Lock()
 	defer m.sessionMu.Unlock()
 	return m.sessionGen
+}
+
+// RemoteAtStart 返回当前 opencode 进程启动时是否带了 --service（公网隧道）。
+// 配置里开了远程访问、但这个进程不是 service 模式时，隧道永远不会出现，
+// 必须重启一次 —— 一键配对据此决定要不要重启（见 handlePairQuick）。
+func (m *OpencodeManager) RemoteAtStart() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.remoteAtStart
 }
 
 // SessionSettled 报告本代 opencode 的访问凭据是否已经可用。
@@ -1431,6 +1444,11 @@ func (m *OpencodeManager) AdoptExisting() bool {
 		logWarn("[opencode] adopt running instance failed (exchange token): %v", err)
 		return false
 	}
+	// 认领的进程是按 RemoteTunnel 配置启动的（否则 AdoptExisting 前面就返回了），
+	// 记成 service 模式，一键配对才不会为了「没带 --service」再白重启一次。
+	m.mu.Lock()
+	m.remoteAtStart = true
+	m.mu.Unlock()
 	m.markSessionSettled()
 	go m.pollTunnel(m.SessionGen(), cfg.OpencodePort)
 	logInfo("[opencode] adopted already-running instance pid=%d port=%d", m.effectivePID(), cfg.OpencodePort)
@@ -1535,6 +1553,7 @@ func (m *OpencodeManager) Start() error {
 	m.cmd = cmd
 	m.startedAt = time.Now()
 	m.workspaceAtStart = cmd.Dir
+	m.remoteAtStart = cfg.RemoteTunnel
 	// 公网隧道：service 模式不打印密码，直接把预生成的密码当作 token（反代注入 Basic
 	// 和配对接口都用它），并在后台等 /api/info 给出 https 隧道地址。
 	m.setTunnelURL("")
@@ -1560,6 +1579,9 @@ func (m *OpencodeManager) Start() error {
 func (m *OpencodeManager) Stop() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// 进程没了，「启动时是否 service 模式」也随之失效；重启用 Start 重新记录。
+	// 放在 Unlock 之前执行（defer 后进先出），保证与其它读取处在同一把锁下。
+	defer func() { m.remoteAtStart = false }()
 
 	// 停掉后台的凭据补偿：进程都没了，它只会在下一轮 Running() 处自行退出，
 	// 但显式取消更快，也避免它在 Stop 期间反复探测。
@@ -1699,6 +1721,9 @@ func (m *OpencodeManager) Status() map[string]interface{} {
 		// （首次开启要签发证书，可能几十秒后才出现）。
 		"remoteTunnel": cfg.RemoteTunnel,
 		"tunnelURL":    m.TunnelURL(),
+		// remoteAtStart 表示这个进程启动时带没带 --service：配置开着但它是 false，
+		// 说明需要重启才能出隧道（设置页据此提示，一键配对会自己重启）。
+		"remoteAtStart": m.RemoteAtStart(),
 		// password 是 opencode 启动日志里的 server password（反代也用它注入 Basic 凭据）。
 		// 只经控制台已鉴权的接口下发，供概览页「连接信息」展示/复制。
 		"password":   m.Token(),

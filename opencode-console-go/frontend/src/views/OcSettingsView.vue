@@ -2,6 +2,7 @@
 import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ProviderManagerDialog from '@/components/providers/ProviderManagerDialog.vue'
 import { api, type PairResult, type ProvidersPayload, type WorkspaceInfo } from '@/serverapi'
 import { useSettingsStore } from '@/stores/settings'
@@ -29,9 +30,14 @@ const restarting = ref(false)
 
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
-const fixing = ref(false)
+// 一键配对的阶段：idle=没在跑；restart=正在开远程访问/重启 opencode；
+// tunnel=码已出、正在等公网地址（二维码先用局域网地址，就绪后自动换）。
+const pairStep = ref<'idle' | 'restart' | 'tunnel'>('idle')
+const pairConfirmOpen = ref(false)
 const remaining = ref(0)
 let ticker: number | undefined
+let pairPoll: number | undefined
+let pairPollStart = 0
 
 // ===== 模型供应商（插件 features.providers）=====
 // 卡片只放「有多少供应商 / 要不要重启」这种一眼信息，增删改在弹窗里做：
@@ -170,46 +176,87 @@ async function onRemoteToggle(e: Event) {
   }
 }
 
-async function generatePair() {
+// 进度文案：请求进行中显示分步状态；隧道等待阶段单独显示（此时按钮已可用）。
+const pairBusyText = computed(() => {
+  if (pairing.value) {
+    return pairStep.value === 'restart' ? t('oc_pair_step_restart') : t('oc_pair_step_prepare')
+  }
+  if (pairStep.value === 'tunnel') return t('oc_pair_step_tunnel')
+  return ''
+})
+
+// 一键配对主入口：不再要求用户先手动打开「公网访问」、再点「应用重启」、再回来点一次。
+// 远程访问没开时先弹确认 —— 开隧道会把 opencode 暴露到公网，且需要重启（正在跑的
+// 会话会中断），这两件事必须让用户明确同意，不能偷偷做。
+function pairNow() {
+  if (pairing.value) return
+  if (!remoteTunnel.value) {
+    pairConfirmOpen.value = true
+    return
+  }
+  void runPair()
+}
+
+async function runPair() {
+  pairConfirmOpen.value = false
   if (pairing.value) return
   pairing.value = true
+  stopPairPoll()
+  pairStep.value = 'restart'
   try {
-    pair.value = await api.pair()
-    startTicker(pair.value.expiresIn || 300)
+    // 后端一条链路做完：开远程访问（幂等）→ 需要时重启 → 发码 → 等几秒隧道。
+    const res = await api.pairQuick(8)
+    pair.value = res
+    if (res.expiresIn && res.expiresIn > 0) startTicker(res.expiresIn)
+    await settings.load()
+    if (res.tunnelPending) {
+      pairStep.value = 'tunnel'
+      startPairPoll(res.code)
+    } else {
+      pairStep.value = 'idle'
+      if (res.urls.length) toast.show(t('oc_pair_ready'), 'success')
+    }
   } catch (e) {
-    pair.value = null
+    pairStep.value = 'idle'
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
     pairing.value = false
   }
 }
 
-// 一键把配对的前置条件补齐：开启公网访问（隧道会强制 opencode 监听 0.0.0.0，
-// 局域网同时可用）→ 重启 opencode → 等凭据就绪 → 重新生成。
-// 之所以要用户点一下而不是自动做：重启会终止 opencode 里正在跑的会话，不能偷偷来。
-async function enableRemoteAndRestart() {
-  if (fixing.value) return
-  fixing.value = true
-  try {
-    if (!remoteTunnel.value) {
-      await api.setRemoteTunnel(true)
-      settings.config.remoteTunnel = true
+// 隧道就绪前每 2 秒用同一个码重算地址：https 一出现就替换二维码并提示，
+// 用户不用再点「重新生成」。3 分钟还没出现就停下（局域网地址仍可继续用）。
+function startPairPoll(code: string) {
+  stopPairPoll()
+  pairPollStart = Date.now()
+  pairPoll = window.setInterval(async () => {
+    if (!pair.value || pair.value.code !== code) {
+      stopPairPoll()
+      return
     }
-    if (running.value) await api.opencodeRestart()
-    else await api.opencodeStart()
-    // 重启后服务密码是异步从启动日志里捕获的，/api/pair 要等它才有凭据可用。
-    for (let i = 0; i < 12; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-      const st = await api.opencodeStatus().catch(() => null)
-      if (st?.running && st?.password) break
+    if (Date.now() - pairPollStart > 180_000) {
+      pairStep.value = 'idle'
+      stopPairPoll()
+      return
     }
-    await settings.load()
-    await generatePair()
-    if (pair.value?.urls.length) toast.show(t('oc_pair_ready'), 'success')
-  } catch (e) {
-    toast.show(uiErrText(e, t('common_op_failed')), 'error')
-  } finally {
-    fixing.value = false
+    try {
+      const res = await api.pairStatus(code)
+      if (res.urls.length || res.tunnelURL) {
+        pair.value = res
+        pairStep.value = 'idle'
+        stopPairPoll()
+        toast.show(t('oc_pair_ready'), 'success')
+      }
+    } catch {
+      // 网络抖动：下一轮再试，不清掉已有二维码。
+    }
+  }, 2000)
+}
+
+function stopPairPoll() {
+  if (pairPoll) {
+    window.clearInterval(pairPoll)
+    pairPoll = undefined
   }
 }
 
@@ -229,6 +276,7 @@ function goto(view: 'directory' | 'settings') {
 onMounted(refresh)
 onBeforeUnmount(() => {
   if (ticker) window.clearInterval(ticker)
+  stopPairPoll()
 })
 </script>
 
@@ -243,8 +291,15 @@ onBeforeUnmount(() => {
           <div class="min-w-0">
             <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_pair_title') }}</h2>
             <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_pair_desc') }}</p>
+            <p
+              v-if="pairBusyText"
+              class="text-xs text-brand mt-1.5 flex items-center gap-1.5"
+            >
+              <span class="w-3 h-3 rounded-full border-2 border-brand/30 border-t-brand animate-spin"></span>
+              {{ pairBusyText }}
+            </p>
           </div>
-          <button class="g-btn-primary h-9 px-4 text-xs flex-shrink-0" :disabled="pairing" @click="generatePair">
+          <button class="g-btn-primary h-9 px-4 text-xs flex-shrink-0" :disabled="pairing" @click="pairNow">
             <span
               v-if="pairing"
               class="w-3 h-3 rounded-full border-2 border-white/40 border-t-white animate-spin"
@@ -285,15 +340,12 @@ onBeforeUnmount(() => {
             <div v-if="pair.warning" class="rounded-lg border border-warning/40 bg-warning/[0.06] px-3 py-2.5">
               <p class="text-xs text-warning-ink leading-relaxed">{{ pair.warning }}</p>
               <button
+                v-if="pair.tunnelPending"
                 class="g-btn-secondary h-8 px-3 text-xs mt-2"
-                :disabled="fixing"
-                @click="enableRemoteAndRestart"
+                :disabled="pairing"
+                @click="pairNow"
               >
-                <span
-                  v-if="fixing"
-                  class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
-                ></span>
-                {{ remoteTunnel ? t('oc_pair_apply_restart') : t('oc_pair_enable_remote') }}
+                {{ t('oc_pair_again') }}
               </button>
             </div>
           </div>
@@ -414,6 +466,19 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+
+    <!-- 一键配对首次开启远程访问前的确认：会暴露到公网并重启 opencode，
+         正在跑的会话会中断，必须让用户明确同意（不偷偷做）。 -->
+    <ConfirmDialog
+      :visible="pairConfirmOpen"
+      :title="t('oc_pair_confirm_title')"
+      :message="t('oc_pair_confirm_msg')"
+      :confirm-text="t('oc_pair_confirm_ok')"
+      :confirm-loading="pairing"
+      @update:visible="pairConfirmOpen = $event"
+      @confirm="runPair"
+      @cancel="pairConfirmOpen = false"
+    />
 
     <!-- 供应商管理弹窗（列表 ↔ 编辑器）：用弹窗而不是新页签，见组件顶部说明 -->
     <ProviderManagerDialog

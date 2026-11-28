@@ -122,7 +122,36 @@ func (m *AdminMux) issuePairCode() (string, int, error) {
 	return "", 0, lastErr
 }
 
-// pairResult 是 POST /api/pair 的响应体（前端渲染二维码 / 链接 / 倒计时）。
+// pairWaitMax 是「等隧道地址」的上限。公网地址就绪前前端先用局域网地址出码，
+// 再靠 /api/pair/status 轮询自动升级，所以单次请求没必要等满 5 分钟。
+const pairWaitMax = 30 * time.Second
+
+// pairOptions 是 POST /api/pair 与 /api/pair/quick 的请求体。两个接口都允许空体：
+// 旧前端调用 api.pair() 时什么都不发，不能因此报 400。
+type pairOptions struct {
+	// WaitSeconds 是前台等隧道地址的秒数；0 表示用接口默认值。
+	WaitSeconds int `json:"waitSeconds"`
+	// Restart 预留：false 表示「不要重启 opencode，只生成当前状态下的码」。
+	// 现在前端不传，接口按「配置改了才重启」自己判断。
+	Restart *bool `json:"restart"`
+}
+
+// decodePairOptions 宽容地读取请求体：空体 / 非 JSON 一律当作默认值。
+func decodePairOptions(r *http.Request) pairOptions {
+	opts := pairOptions{}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&opts)
+	}
+	if opts.WaitSeconds < 0 {
+		opts.WaitSeconds = 0
+	}
+	if max := int(pairWaitMax / time.Second); opts.WaitSeconds > max {
+		opts.WaitSeconds = max
+	}
+	return opts
+}
+
+// pairResult 是配对接口的响应体（前端渲染二维码 / 链接 / 倒计时）。
 // 字段名与前端 PairResult 一一对应；两个地址数组必须**永远非 nil**——Go 的 nil slice
 // 会序列化成 null，前端 `pair.links.length` 直接抛错，整页变白。
 type pairResult struct {
@@ -134,52 +163,174 @@ type pairResult struct {
 	QR        string   `json:"qr"`
 	LanDirect bool     `json:"lanDirect"`
 	Warning   string   `json:"warning,omitempty"`
+	// 以下字段供「一键配对」与地址自动升级（/api/pair/status）使用。
+	TunnelURL     string `json:"tunnelURL,omitempty"`
+	TunnelPending bool   `json:"tunnelPending,omitempty"`
+	Restarted     bool   `json:"restarted,omitempty"`
+	EnabledRemote bool   `json:"enabledRemote,omitempty"`
+	TookMs        int    `json:"tookMs,omitempty"`
 }
 
 // handlePair 生成一次性配对码，并把「客户端可用的地址 + 配对链接 + 二维码」一起返回。
+//
+// 只发码、不改变任何配置：远程访问没开时返回局域网地址 + warning（旧行为，保持兼容）。
+// 设置页主按钮走的是 handlePairQuick —— 那里会自动开远程访问并在需要时重启。
 func (m *AdminMux) handlePair(w http.ResponseWriter, r *http.Request) {
 	if !m.opencode.Running() {
 		writeErrU(w, http.StatusConflict, "err_pair_not_running",
 			"opencode 未运行，无法生成配对码：请先在概览页启动服务")
 		return
 	}
-	cfg := GetConfig()
 	if m.opencode.Token() == "" {
 		writeErrU(w, http.StatusServiceUnavailable, "err_pair_no_password",
 			"尚未捕获到 opencode 的服务密码：请等待服务就绪，或在概览页重启一次")
 		return
 	}
+	opts := decodePairOptions(r)
 	code, expiresIn, err := m.issuePairCode()
 	if err != nil {
 		writeErrU(w, http.StatusBadGateway, "err_pair_issue_failed",
 			"无法从 opencode 获取配对码：%s", "detail", err.Error())
 		return
 	}
-	info, _ := m.fetchOcInfo()
+	writeJSON(w, m.pairSnapshot(code, expiresIn, r, time.Duration(opts.WaitSeconds)*time.Second))
+}
 
+// handlePairQuick 是设置页「生成配对码」的一键流程：
+//
+//	开启远程访问（幂等）→ 需要时重启 opencode（带 --service）→ 等 token → 申请配对码
+//	→ 最多等几秒隧道地址 → 返回二维码
+//
+// 与旧流程的区别：用户不再需要先手动打开「公网访问」、再点「应用重启」、再回来点
+// 「生成配对码」等一分钟。配置本来就开着的常见情况下不重启，直接出码。
+func (m *AdminMux) handlePairQuick(w http.ResponseWriter, r *http.Request) {
+	opts := decodePairOptions(r)
+
+	// 串行化：两次点击若并发进入，会各自判断 remoteAtStart=false 然后各重启一次，
+	// 第二次把第一次刚建好的隧道进程又杀掉，二维码地址反复变。
+	if !m.pairMu.TryLock() {
+		writeErrU(w, http.StatusConflict, "err_pair_busy", "正在准备配对，请稍候再试")
+		return
+	}
+	defer m.pairMu.Unlock()
+
+	started := time.Now()
+	cfg := GetConfig()
+	enabledNow := false
+	if !cfg.RemoteTunnel {
+		cfg.RemoteTunnel = true
+		if cfg.RemoteRoute == "" {
+			route, err := newRemoteRoute()
+			if err != nil {
+				writeErrU(w, http.StatusInternalServerError, "err_save_failed",
+					"生成隧道地址失败: %s", "detail", err.Error())
+				return
+			}
+			cfg.RemoteRoute = route
+		}
+		if err := SaveConfig(m.renv, &cfg, true); err != nil {
+			writeErrU(w, http.StatusInternalServerError, "err_save_failed",
+				"保存配置失败: %s", "detail", err.Error())
+			return
+		}
+		enabledNow = true
+		logInfo("[opencode] remote access enabled automatically for pairing")
+	}
+
+	restarted := false
+	if m.opencode.Running() {
+		if enabledNow || !m.opencode.RemoteAtStart() {
+			if err := m.restartOpencode(); err != nil {
+				writeErrU(w, http.StatusInternalServerError, "err_pair_restart_failed",
+					"重启 opencode 失败：%s", "detail", err.Error())
+				return
+			}
+			restarted = true
+		}
+	} else {
+		if err := m.opencode.Start(); err != nil {
+			writeErrU(w, http.StatusInternalServerError, "err_pair_start_failed",
+				"启动 opencode 失败：%s", "detail", err.Error())
+				return
+		}
+		go captureOpencodeSession(m.opencode)
+		m.update.RefreshMarketAfterOpencodeStart()
+		restarted = true
+	}
+
+	// service 模式下密码在启动前就写进配置与 token，这里是秒级就绪；普通模式要等
+	// 启动日志里的 token，给 10 秒余量。
+	if m.opencode.Token() == "" {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) && m.opencode.Token() == "" {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	if m.opencode.Token() == "" {
+		writeErrU(w, http.StatusServiceUnavailable, "err_pair_no_password",
+			"尚未拿到 opencode 的服务密码：请稍后再试一次")
+		return
+	}
+
+	code, expiresIn, err := m.issuePairCode()
+	if err != nil {
+		writeErrU(w, http.StatusBadGateway, "err_pair_issue_failed",
+			"无法从 opencode 获取配对码：%s", "detail", err.Error())
+		return
+	}
+
+	// 默认只等 8 秒：首次开隧道要签发证书（约 1 分钟），不能把请求挂住；
+	// 前端拿到 tunnelPending 后每 2 秒轮询 /api/pair/status，地址就绪自动换码。
+	wait := time.Duration(opts.WaitSeconds) * time.Second
+	if wait == 0 {
+		wait = 8 * time.Second
+	}
+	res := m.pairSnapshot(code, expiresIn, r, wait)
+	res.Restarted = restarted
+	res.EnabledRemote = cfg.RemoteTunnel
+	res.TookMs = int(time.Since(started) / time.Millisecond)
+	writeJSON(w, res)
+}
+
+// handlePairStatus 用同一个配对码重算地址与二维码（不换码）。前端在 tunnelPending
+// 期间轮询它，https 地址一出现就把二维码/链接换掉，用户不需要点「重新生成」。
+func (m *AdminMux) handlePairStatus(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	if code == "" {
+		writeErrU(w, http.StatusBadRequest, "err_need_code", "缺少配对码")
+		return
+	}
+	writeJSON(w, m.pairSnapshot(code, 0, r, 0))
+}
+
+// pairSnapshot 按当前状态组装一份配对响应。wait>0 时前台等隧道地址最多 wait。
+// 同一个 code 可以重复调用：只重算地址/链接/二维码，不重新申请码。
+func (m *AdminMux) pairSnapshot(code string, expiresIn int, r *http.Request, wait time.Duration) pairResult {
+	cfg := GetConfig()
 	res := pairResult{
 		Code: code, ExpiresIn: expiresIn, LanDirect: cfg.LanDirect,
 		// 非 nil：见 pairResult 的说明（nil slice → null → 前端整页崩）
 		URLs: []string{}, Links: []string{},
 	}
+	info, _ := m.fetchOcInfo()
+
 	// 公网隧道优先：开了隧道就用 https 地址（任意网络可达），不再列局域网地址。
-	// 首次开启时证书还没签发完，/api/info 里暂时没有它，那就先退回局域网地址并在
-	// warning 里说明 —— 用户稍后重新生成即可拿到 https 链接。
 	tunnel := ""
 	if cfg.RemoteTunnel {
 		tunnel = m.opencode.TunnelURL()
 		if tunnel == "" && info != nil {
-			for _, u := range info.URLs {
-				if strings.Contains(u, ".opentunnel.") {
-					tunnel = strings.TrimRight(strings.TrimSpace(u), "/")
-					break
-				}
-			}
-			if tunnel != "" {
-				m.opencode.setTunnelURL(tunnel)
+			if u := tunnelFromURLs(info.URLs); u != "" {
+				tunnel = u
+				m.opencode.setTunnelURL(u)
 			}
 		}
+		if tunnel == "" && wait > 0 {
+			tunnel = m.opencode.WaitTunnelURL(cfg.OpencodePort, wait)
+		}
 	}
+	res.TunnelURL = tunnel
+	res.TunnelPending = cfg.RemoteTunnel && tunnel == ""
+
 	var urls []string
 	if tunnel != "" {
 		urls = []string{tunnel}
@@ -230,15 +381,25 @@ func (m *AdminMux) handlePair(w http.ResponseWriter, r *http.Request) {
 		if png, err := qrcode.Encode(res.Payload, qrcode.Medium, 512); err == nil {
 			res.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 		}
-		if cfg.RemoteTunnel && tunnel == "" {
-			res.Warning = "公网隧道正在建立（首次需要约 1 分钟），当前先用局域网地址；稍后点「重新生成」即可拿到 https 链接。"
+		if res.TunnelPending {
+			res.Warning = "公网隧道正在建立（首次约 1 分钟），先用局域网地址；地址就绪后这里会自动更新，不需要重新生成。"
 		}
 	} else if cfg.RemoteTunnel {
-		res.Warning = "公网隧道正在建立（首次需要约 1 分钟），暂时没有可用地址。请稍后重新生成；如果一直不出现，检查 NAS 能否访问外网。"
+		res.Warning = "公网隧道正在建立（首次约 1 分钟），暂时没有可用地址。保持本页打开，地址就绪后会自动出现；如果一直不出现，检查 NAS 能否访问外网。"
 	} else {
 		res.Warning = "opencode 目前只监听 127.0.0.1，配对码只能被本机使用。要配对其他设备，请先打开「公网访问」并重启 opencode（开启后局域网也会同时放开）。"
 	}
-	writeJSON(w, res)
+	return res
+}
+
+// tunnelFromURLs 从 /api/info 的地址里挑出 OpenTunnel 地址。
+func tunnelFromURLs(urls []string) string {
+	for _, u := range urls {
+		if strings.Contains(u, ".opentunnel.") {
+			return strings.TrimRight(strings.TrimSpace(u), "/")
+		}
+	}
+	return ""
 }
 
 // handleSetLanDirect 开关「允许局域网直连」（opencode --hostname 0.0.0.0）。

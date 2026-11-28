@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,6 +46,10 @@ type AdminMux struct {
 	// （详见 proxy.go 的 gatewayLine/trusted）。
 	// nil 表示未启用（测试或没有 auth/opencode 的实例）。
 	opencodeUI *reverseProxy
+	// pairMu 串行化「一键配对」的准备流程（见 handlePairQuick）：两次点击并发进入时，
+	// 会各自判断 remoteAtStart=false 并各重启一次 opencode，后一次把前一次刚建立
+	// 隧道的进程又杀掉，用户看到的地址就会反复变。
+	pairMu sync.Mutex
 }
 
 // newAdminMux wires the admin SPA mux onto the unix socket. crypt 可以为 nil，
@@ -1506,6 +1511,10 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleClearWorkspace(w, r)
 		case p == "/api/pair" && r.Method == http.MethodPost:
 			m.handlePair(w, r)
+		case p == "/api/pair/quick" && r.Method == http.MethodPost:
+			m.handlePairQuick(w, r)
+		case p == "/api/pair/status" && r.Method == http.MethodGet:
+			m.handlePairStatus(w, r)
 		case p == "/api/opencode/lan-direct" && r.Method == http.MethodPost:
 			m.handleSetLanDirect(w, r)
 		case p == "/api/opencode/remote" && r.Method == http.MethodPost:

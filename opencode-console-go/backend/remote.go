@@ -180,23 +180,51 @@ func (m *OpencodeManager) TunnelURL() string {
 }
 
 // pollTunnel 在后台等隧道就绪：首次开启要签发证书，/api/info 里的 https 地址会晚于
-// 端口就绪出现。每 5 秒查一次，最多 5 分钟；opencode 重启（代号变化）或退出即停止。
+// 端口就绪出现。
+//
+// 前 1 分钟每秒查一次：官方 CLI 也是 1 秒级轮询，首次签发通常就在这一分钟内完成，
+// 1 秒级能让设置页/配对卡在地址出现的同一刻更新，用户不必「等一分钟再点一次」。
+// 之后降到 5 秒（长时间没建起来多半是外网不通，没必要继续高频打 /api/info），
+// 最多 5 分钟；opencode 重启（代号变化）或退出即停止。
 func (m *OpencodeManager) pollTunnel(gen, port int) {
-	deadline := time.Now().Add(5 * time.Minute)
+	start := time.Now()
+	deadline := start.Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
 		if m.SessionGen() != gen || !m.Running() {
 			return
 		}
 		if u := m.fetchTunnelURL(port); u != "" {
 			m.setTunnelURL(u)
-			logInfo("[opencode] remote tunnel ready: %s", u)
+			logInfo("[opencode] remote tunnel ready in %s: %s", time.Since(start).Round(time.Millisecond), u)
 			return
 		}
-		time.Sleep(5 * time.Second)
+		if time.Since(start) < time.Minute {
+			time.Sleep(time.Second)
+		} else {
+			time.Sleep(5 * time.Second)
+		}
 	}
 	if m.SessionGen() == gen && m.Running() {
 		logWarn("[opencode] remote tunnel is still not ready after 5m; check outbound network access to OpenTunnel")
 	}
+}
+
+// WaitTunnelURL 在前台等隧道地址出现，最多 timeout。配对接口用它把「先出局域网地址、
+// 几秒后再换成 https」的等待压到用户可接受的范围（前端拿到 tunnelPending 后继续轮询
+// /api/pair/status，所以这里不需要等到证书签发完成）。
+func (m *OpencodeManager) WaitTunnelURL(port int, timeout time.Duration) string {
+	if u := m.TunnelURL(); u != "" {
+		return u
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if u := m.fetchTunnelURL(port); u != "" {
+			m.setTunnelURL(u)
+			return u
+		}
+		time.Sleep(700 * time.Millisecond)
+	}
+	return ""
 }
 
 // fetchTunnelURL 从 opencode 的 /api/info 里挑出 OpenTunnel 地址。
