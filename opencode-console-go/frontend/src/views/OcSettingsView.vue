@@ -244,7 +244,12 @@ async function runPair() {
   pairing.value = true
   stopPairPoll()
   pendingCode.value = ''
-  pairStep.value = pairNeedsRestart.value ? 'restart' : 'prepare'
+  // 先在本地判定这一步会不会重启（翻转开关会改变 pairNeedsRestart 的结果）。
+  const needsRestart = pairNeedsRestart.value
+  pairStep.value = needsRestart ? 'restart' : 'prepare'
+  // 后端进入 /api/pair/quick 后第一件事就是写 remoteTunnel=true 并保存；把开关先翻过去，
+  // 用户不必等二维码/隧道生成完才看到「远程访问已开启」。失败时 catch 里重新 load 纠正。
+  if (!remoteTunnel.value) settings.config.remoteTunnel = true
   try {
     // 后端一条链路做完：开远程访问（幂等）→ 需要时重启 → 发码 → 等几秒隧道。
     const res = await api.pairQuick(5)
@@ -266,6 +271,8 @@ async function runPair() {
     }
   } catch (e) {
     pairStep.value = 'idle'
+    // 失败时远程访问可能已经写进配置（后端先开远程再重启/发码），按真实状态纠正开关。
+    void settings.load()
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   } finally {
     pairing.value = false
@@ -461,7 +468,7 @@ onBeforeUnmount(() => {
               type="checkbox"
               class="sr-only peer"
               :checked="remoteTunnel"
-              :disabled="remoteBusy || restarting"
+              :disabled="remoteBusy || restarting || pairing"
               :aria-label="t('oc_remote_title')"
               @change="onRemoteToggle"
             >
