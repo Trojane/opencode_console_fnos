@@ -1425,12 +1425,11 @@ func (m *OpencodeManager) buildEnv() []string {
 // 返回 true 表示已成功接管（调用方据此跳过重新启动）。
 func (m *OpencodeManager) AdoptExisting() bool {
 	cfg := GetConfig()
-	if !cfg.RemoteTunnel {
-		return false
-	}
 	if !m.Running() {
 		return false
 	}
+	// 对齐桌面端后 opencode 始终以 --service 启动，service.json 里一定有密码，
+	// 所以不再要求「远程访问开着」才认领：控制台重启或升级时能直接接管还活着的进程。
 	pw := m.remoteServicePassword()
 	if pw == "" {
 		return false
@@ -1444,13 +1443,15 @@ func (m *OpencodeManager) AdoptExisting() bool {
 		logWarn("[opencode] adopt running instance failed (exchange token): %v", err)
 		return false
 	}
-	// 认领的进程是按 RemoteTunnel 配置启动的（否则 AdoptExisting 前面就返回了），
-	// 记成 service 模式，一键配对才不会为了「没带 --service」再白重启一次。
+	// 认领的进程是否已经在跑隧道，取决于它启动时的配置（service.json 里的 remote）。
+	// 记成 remoteAtStart=cfg.RemoteTunnel，一键配对据此判断要不要为了「刚开启远程访问」重启。
 	m.mu.Lock()
-	m.remoteAtStart = true
+	m.remoteAtStart = cfg.RemoteTunnel
 	m.mu.Unlock()
 	m.markSessionSettled()
-	go m.pollTunnel(m.SessionGen(), cfg.OpencodePort)
+	if cfg.RemoteTunnel {
+		go m.pollTunnel(m.SessionGen(), cfg.OpencodePort)
+	}
 	logInfo("[opencode] adopted already-running instance pid=%d port=%d", m.effectivePID(), cfg.OpencodePort)
 	return true
 }
@@ -1502,16 +1503,23 @@ func (m *OpencodeManager) Start() error {
 	if cfg.RemoteTunnel {
 		args = append(args, "--hostname", "0.0.0.0")
 	}
-	// 公网隧道：service 模式 + service.json 里的 remote.route。启动前必须把密码与
-	// route 写进配置，并把密码塞进环境变量 —— 否则 opencode 会自己生成一个密码却
-	// 不再打印（service 模式不打 `server password`），反代和配对都拿不到它。
-	remotePassword := ""
-	if cfg.RemoteTunnel {
-		pw, err := m.prepareRemoteService(cfg)
-		if err != nil {
+	// 对齐桌面端：OpenCode Desktop 的常驻服务固定用 `serve --service` 起。控制台
+	// 不再按公网开关切换启动模式，任何情况下都带 --service。
+	//   - 于是「公网访问」只是 service.json 里的一个设置（remote.route），和桌面端
+	//     `opencode service set remote true` 等价；opencode 重启后凭持久化的隧道身份
+	//     重连，配对不必每次从零建隧道。
+	//   - 代价：service 模式不再打印 `server password`，密码必须由控制台预先生成、
+	//     写进 service.json 并通过 OPENCODE_SERVER_PASSWORD 下发（反代与配对都用它）。
+	// 准备失败时不硬闯：远程访问开着就直接报错（没有密码隧道也起不来），否则退回
+	// 普通模式，保证 opencode 还能启动（此时 token 仍由启动日志里的链接捕获）。
+	servicePassword := ""
+	if pw, err := m.prepareServiceConfig(cfg); err != nil {
+		if cfg.RemoteTunnel {
 			return fmt.Errorf("failed to prepare remote access: %w", err)
 		}
-		remotePassword = pw
+		logWarn("[opencode] service mode unavailable, starting without --service: %v", err)
+	} else {
+		servicePassword = pw
 		args = append(args, "--service")
 	}
 	cmd := exec.Command(bin, args...)
@@ -1524,11 +1532,11 @@ func (m *OpencodeManager) Start() error {
 	}
 	cmd.Dir = workspace
 	cmd.Env = m.buildEnv()
-	if remotePassword != "" {
+	if servicePassword != "" {
 		// XDG_CONFIG_HOME 与 service.json 的写入位置保持一致（见 remoteConfigPath），
 		// 避免 opencode 去别处找配置。
 		cmd.Env = append(cmd.Env,
-			"OPENCODE_SERVER_PASSWORD="+remotePassword,
+			"OPENCODE_SERVER_PASSWORD="+servicePassword,
 			"XDG_CONFIG_HOME="+filepath.Join(m.effectiveHome(), ".config"),
 		)
 	}
@@ -1554,13 +1562,15 @@ func (m *OpencodeManager) Start() error {
 	m.startedAt = time.Now()
 	m.workspaceAtStart = cmd.Dir
 	m.remoteAtStart = cfg.RemoteTunnel
-	// 公网隧道：service 模式不打印密码，直接把预生成的密码当作 token（反代注入 Basic
-	// 和配对接口都用它），并在后台等 /api/info 给出 https 隧道地址。
+	// service 模式不打印密码，直接把预生成的密码当作 token（反代注入 Basic 与配对
+	// 接口都用它）；远程访问开着时再在后台等 /api/info 给出 https 隧道地址。
 	m.setTunnelURL("")
-	if remotePassword != "" {
+	if servicePassword != "" {
 		m.tokenMu.Lock()
-		m.token = remotePassword
+		m.token = servicePassword
 		m.tokenMu.Unlock()
+	}
+	if cfg.RemoteTunnel {
 		go m.pollTunnel(m.SessionGen(), cfg.OpencodePort)
 	}
 	// opencode 启动成功：把 opencode 服务 PID 文件指向新进程（opencode 控制台自身的

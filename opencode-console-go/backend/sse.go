@@ -5,8 +5,34 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
+
+// ssePrimeBytes 是「顶开中间层缓冲」的目标字节数。
+//
+// 飞牛 FN Connect 的中继按字节攒够一批才向下转发：SSE 的首帧 / 心跳往往只有
+// 几十到几百字节，会一直卡在中间层，客户端 20–30 秒收不到响应头就判定失败并
+// 反复重连（日志里同一路径每 3 秒一条 start、旧连接还能挂 2 分钟）。SSE 注释行
+// （":" 开头）客户端一律忽略，用它把第一批数据补到 64KB，就能让首帧立刻到达。
+const ssePrimeBytes = 64 << 10
+
+// ssePrime 在已经写出 written 字节之后，补一条注释行把本次写出凑到
+// ssePrimeBytes，并立即 Flush；非网关连接原样返回。返回新的已写字节数。
+func ssePrime(w http.ResponseWriter, written int, viaGw bool) int {
+	if !viaGw || written >= ssePrimeBytes {
+		return written
+	}
+	fill := ssePrimeBytes - written
+	if fill <= 4 {
+		return written
+	}
+	n, _ := fmt.Fprintf(w, ":%s\n\n", strings.Repeat(" ", fill-3))
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	return written + n
+}
 
 // setSSEHeaders prepares a response as a Server-Sent Events stream.
 func setSSEHeaders(w http.ResponseWriter) {
@@ -123,6 +149,9 @@ func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) 
 	// 初始快照
 	sseSend(cw, "status", sseJSON(m.opencode.Status()))
 	events++
+	// 经飞牛网关/中继时，把首帧和补足字节一起冲出去（中继按字节攒够才转发，
+	// 只发几百字节会让概览空白几十秒）。非网关连接这里不做任何事。
+	ssePrime(cw, int(cw.n), viaGw)
 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

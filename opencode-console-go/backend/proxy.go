@@ -1891,9 +1891,19 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		atLineStart := true
 		lastWrite := time.Now()
 
+		// 首个真实事件写出的同时，把本次连接补到 64KB（只对经飞牛网关/中继的请求）。
+		// 中继按字节攒够一批才向下转发：opencode 的 server.connected 只有几十字节，
+		// 不补足就会整段卡在中间层 20–30 秒，浏览器等不到响应头便反复重连（日志里
+		// 同一路径每 3 秒一条 start、旧连接还能挂 2 分钟就是这么来的）。SSE 注释行
+		// 客户端一律忽略，补字节没有语义副作用。
+		const ssePrimeTarget = int64(ssePrimeBytes)
+		var ssePrimed bool
+		var sseWritten int64
+
 		wmu.Lock()
 		if n, err := w.Write([]byte(":" + strings.Repeat(" ", 8192) + "\n\n")); err == nil {
 			sseStat(n, false)
+			sseWritten += int64(n)
 		}
 		doFlush()
 		lastWrite = time.Now()
@@ -1932,9 +1942,26 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 				_, werr := w.Write(buf[:n])
 				if werr == nil {
 					sseStat(n, true)
-					doFlush()
+					sseWritten += int64(n)
 					atLineStart = buf[n-1] == '\n'
 					lastWrite = time.Now()
+					// 经网关的流：首个事件到达时一次性补到 64KB，让中继立刻转发这一批
+					// （事件本身 + 注释填充）。只做一次，之后靠真实流量与 1KB/8s 保活。
+					if sseViaGw && !ssePrimed && sseWritten < ssePrimeTarget {
+						ssePrimed = true
+						fill := ssePrimeTarget - sseWritten
+						pad := ":" + strings.Repeat(" ", int(fill)-3) + "\n\n"
+						if !atLineStart {
+							pad = "\n" + pad
+						}
+						if pn, perr := w.Write([]byte(pad)); perr == nil {
+							sseStat(pn, false)
+							sseWritten += int64(pn)
+							atLineStart = true
+							lastWrite = time.Now()
+						}
+					}
+					doFlush()
 				}
 				wmu.Unlock()
 				if werr != nil {

@@ -64,27 +64,20 @@ func (m *OpencodeManager) remoteConfigPath() string {
 	return filepath.Join(base, "opencode", "service.json")
 }
 
-// prepareRemoteService 在启动 opencode 之前准备好 service.json，并返回本次使用的服务密码。
+// prepareServiceConfig 在启动 opencode 之前准备好 service.json，并返回本次使用的
+// 服务密码。
 //
-// 保留文件里已有的其它字段（disabled / cors / env 等用户可能手工配置过的东西），
-// 只覆盖 hostname / port / password / remote / remoteAccepted。
-func (m *OpencodeManager) prepareRemoteService(cfg AppConfig) (string, error) {
+// 对齐桌面端后，控制台始终以 `serve --service` 启动 opencode，所以这个文件每次启动
+// 都会写一遍（等价于桌面端的 `opencode service set ...`）：
+//   - hostname / port / password 总是写；密码沿用已有的，没配过才生成；
+//   - 打开「远程访问」时写 remote.route 与 remoteAccepted（等价于
+//     `opencode service set remote true`），关闭时删掉这两个字段（断开隧道）。
+//
+// 保留文件里已有的其它字段（disabled / cors / env 等用户可能手工配置过的东西）。
+func (m *OpencodeManager) prepareServiceConfig(cfg AppConfig) (string, error) {
 	path := m.remoteConfigPath()
 	if path == "" {
 		return "", fmt.Errorf("HOME is not available")
-	}
-	route := cfg.RemoteRoute
-	if route == "" {
-		var err error
-		if route, err = newRemoteRoute(); err != nil {
-			return "", err
-		}
-		// 立即持久化：隧道地址要跨重启稳定，否则每次重启都换域名，配对码就白发了。
-		next := cfg
-		next.RemoteRoute = route
-		if err := SaveConfig(m.renv, &next, true); err != nil {
-			return "", err
-		}
 	}
 	doc := map[string]interface{}{}
 	if data, err := os.ReadFile(path); err == nil {
@@ -100,12 +93,32 @@ func (m *OpencodeManager) prepareRemoteService(cfg AppConfig) (string, error) {
 			return "", err
 		}
 	}
-	doc["hostname"] = "0.0.0.0"
 	doc["port"] = cfg.OpencodePort
 	doc["password"] = pw
-	doc["remote"] = map[string]interface{}{"route": route}
-	// 记录「用户已经同意把服务暴露到公网」，避免 opencode 在无 TTY 的启动里等待确认。
-	doc["remoteAccepted"] = true
+	if cfg.RemoteTunnel {
+		route := cfg.RemoteRoute
+		if route == "" {
+			var err error
+			if route, err = newRemoteRoute(); err != nil {
+				return "", err
+			}
+			// 立即持久化：隧道地址要跨重启稳定，否则每次重启都换域名，配对码就白发了。
+			next := cfg
+			next.RemoteRoute = route
+			if err := SaveConfig(m.renv, &next, true); err != nil {
+				return "", err
+			}
+		}
+		doc["hostname"] = "0.0.0.0"
+		doc["remote"] = map[string]interface{}{"route": route}
+		// 记录「用户已经同意把服务暴露到公网」，避免 opencode 在无 TTY 的启动里等待确认。
+		doc["remoteAccepted"] = true
+	} else {
+		// 关掉远程访问 = 从 service.json 里删掉 remote 设置，隧道下次启动不再建立。
+		doc["hostname"] = "127.0.0.1"
+		delete(doc, "remote")
+		delete(doc, "remoteAccepted")
+	}
 
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -117,7 +130,7 @@ func (m *OpencodeManager) prepareRemoteService(cfg AppConfig) (string, error) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", err
 	}
-	logInfo("[opencode] remote access prepared: service=%s route=%s", path, route)
+	logInfo("[opencode] service config prepared: service=%s remote=%v", path, cfg.RemoteTunnel)
 	return pw, nil
 }
 

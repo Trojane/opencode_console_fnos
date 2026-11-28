@@ -27,6 +27,9 @@ const consolePlugins = useConsolePluginsStore()
 const ws = ref<WorkspaceInfo | null>(null)
 const remoteBusy = ref(false)
 const restarting = ref(false)
+// 远程访问开关只是「意图」：真正生效要重启 opencode，所以先弹确认。
+const remoteConfirmOpen = ref(false)
+const remotePending = ref(false)
 
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
@@ -170,14 +173,39 @@ async function restartOpencode() {
   }
 }
 
-async function onRemoteToggle(e: Event) {
-  const on = (e.target as HTMLInputElement).checked
+// 远程访问是 opencode 服务的设置（service.json 的 remote），与桌面端一致：
+// 切换开关就是一次「保存 + 重启」——绑定地址和隧道都在进程启动时确定。
+// 重启会中断正在跑的会话，所以先弹确认；取消时开关弹回原状态。
+function onRemoteToggle(e: Event) {
+  const el = e.target as HTMLInputElement
+  const on = el.checked
+  if (remoteBusy.value || restarting.value) {
+    el.checked = remoteTunnel.value
+    return
+  }
+  remotePending.value = on
+  if (!running.value) {
+    void applyRemote(on)
+    return
+  }
+  // 先复位：确认前开关保持原状态，避免界面撒谎
+  el.checked = remoteTunnel.value
+  remoteConfirmOpen.value = true
+}
+
+async function applyRemote(on: boolean) {
+  remoteConfirmOpen.value = false
   remoteBusy.value = true
   try {
     await api.setRemoteTunnel(on)
     settings.config.remoteTunnel = on
-    toast.show(on ? t('oc_remote_on_toast') : t('oc_remote_off_toast'), 'success')
-    if (running.value) toast.show(t('oc_remote_restart_hint'), 'info', 5000)
+    if (running.value) {
+      // restartOpencode() 自带「已重启」提示，并在远程开启时轮询隧道地址。
+      await restartOpencode()
+    } else {
+      toast.show(on ? t('oc_remote_on_toast') : t('oc_remote_off_toast'), 'success')
+      await settings.load()
+    }
   } catch (err) {
     toast.show(uiErrText(err, t('common_op_failed')), 'error')
     await settings.load()
@@ -297,12 +325,17 @@ onBeforeUnmount(() => {
     <PageHeader sticky class="mb-3" :title="t('nav_oc_settings')" :icon="icons.opencode" />
 
     <div class="g-card-grid g-card-grid-2 g-fade-in">
-      <!-- ① 配对设备 -->
+      <!-- ① 配对：版式对齐 OpenCode 桌面端 Settings → Pairing ——
+           一段说明 +「配对设备」（一次性配对码）与「远程访问」（常驻开关）两行。 -->
       <section class="g-card p-5 col-span-full flex flex-col">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0">
-            <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_pair_title') }}</h2>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_pair_desc') }}</p>
+        <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_pair_title') }}</h2>
+        <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_pair_desc') }}</p>
+
+        <!-- 配对设备：一次性配对码（5 分钟）。二维码与链接在下面单独一块，没有码时只占一行。 -->
+        <div class="mt-4 pt-4 border-t border-line dark:border-[#2A2A32] flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <h3 class="text-sm font-semibold text-ink dark:text-white">{{ t('oc_pair_device_title') }}</h3>
+            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 max-w-2xl">{{ t('oc_pair_device_desc') }}</p>
             <p
               v-if="pairBusyText"
               class="text-xs text-brand mt-1.5 flex items-center gap-1.5"
@@ -364,23 +397,37 @@ onBeforeUnmount(() => {
         </div>
 
         <p v-else class="mt-4 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('oc_pair_empty') }}</p>
-      </section>
 
-      <!-- ② 公网访问（OpenTunnel）：opencode 自带的隧道，配对地址会变成 https 子域名。
-           开启后会强制 opencode 监听 0.0.0.0，局域网同时可直连，因此不再单独提供
-           「局域网直连」开关（用户要求：开公网就等于开局域网）。 -->
-      <section class="g-card g-card-hover p-5 flex flex-col">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_remote_title') }}</h2>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_remote_desc') }}</p>
+        <!-- 远程访问：常驻开关（service.json 的 remote），与桌面端一致 —— 切换即保存
+             并重启 opencode（确认后），没有「先改再点重启」这一步。关掉后已配对的
+             设备会断开，直到重新配对。 -->
+        <div class="mt-4 pt-4 border-t border-line dark:border-[#2A2A32] flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <h3 class="text-sm font-semibold text-ink dark:text-white">{{ t('oc_remote_title') }}</h3>
+            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 max-w-2xl">{{ t('oc_remote_desc') }}</p>
+
+            <div class="mt-3 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5 text-xs leading-relaxed">
+              <template v-if="remoteTunnel">
+                <p class="flex items-center gap-1.5 text-ink-soft dark:text-[#A6A6AD]">
+                  <span class="w-2 h-2 rounded-full" :class="tunnelURL ? 'bg-[#12B76A]' : 'bg-[#EF9F27]'"></span>
+                  {{ tunnelURL ? t('oc_remote_ready') : t('oc_remote_building') }}
+                </p>
+                <div v-if="tunnelURL" class="mt-1 flex items-center gap-2">
+                  <code class="flex-1 min-w-0 truncate font-mono text-[11px] text-ink dark:text-[#EDEDF0]">{{ tunnelURL }}</code>
+                  <button class="g-btn-secondary h-7 px-2 text-[11px]" @click="copy(tunnelURL)">{{ t('oc_copy') }}</button>
+                </div>
+              </template>
+              <p v-else class="text-ink-soft dark:text-[#A6A6AD]">{{ t('oc_remote_state_off') }}</p>
+              <p class="mt-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_remote_risk') }}</p>
+              <p class="mt-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_remote_lan_note') }}</p>
+            </div>
           </div>
           <label class="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-1">
             <input
               type="checkbox"
               class="sr-only peer"
               :checked="remoteTunnel"
-              :disabled="remoteBusy"
+              :disabled="remoteBusy || restarting"
               :aria-label="t('oc_remote_title')"
               @change="onRemoteToggle"
             >
@@ -388,34 +435,8 @@ onBeforeUnmount(() => {
             <span class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></span>
           </label>
         </div>
-
-        <div class="mt-4 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5 text-xs leading-relaxed">
-          <template v-if="remoteTunnel">
-            <p class="flex items-center gap-1.5 text-ink-soft dark:text-[#A6A6AD]">
-              <span class="w-2 h-2 rounded-full" :class="tunnelURL ? 'bg-[#12B76A]' : 'bg-[#EF9F27]'"></span>
-              {{ tunnelURL ? t('oc_remote_ready') : t('oc_remote_building') }}
-            </p>
-            <div v-if="tunnelURL" class="mt-1 flex items-center gap-2">
-              <code class="flex-1 min-w-0 truncate font-mono text-[11px] text-ink dark:text-[#EDEDF0]">{{ tunnelURL }}</code>
-              <button class="g-btn-secondary h-7 px-2 text-[11px]" @click="copy(tunnelURL)">{{ t('oc_copy') }}</button>
-            </div>
-          </template>
-          <p v-else class="text-ink-soft dark:text-[#A6A6AD]">{{ t('oc_remote_state_off') }}</p>
-          <p class="mt-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_remote_risk') }}</p>
-          <p class="mt-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_remote_lan_note') }}</p>
-        </div>
-
-        <div class="mt-auto pt-4 flex flex-wrap items-center gap-2">
-          <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartOpencode">
-            <span
-              v-if="restarting"
-              class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
-            ></span>
-            {{ t('oc_apply_restart') }}
-          </button>
-          <span class="text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ t('oc_apply_hint') }}</span>
-        </div>
       </section>
+
 
       <!-- ④ 模型供应商：由控制台插件 opencode-fnos-provider 点亮（features.providers）。
            卡片只给「有几个 / 要不要重启」，增删改都在弹窗里（一份 JSON 的编辑面比卡片大）。 -->
@@ -491,6 +512,19 @@ onBeforeUnmount(() => {
       @update:visible="pairConfirmOpen = $event"
       @confirm="runPair"
       @cancel="pairConfirmOpen = false"
+    />
+
+    <!-- 远程访问开关的确认：切换后要重启 opencode，正在跑的会话会中断。 -->
+    <ConfirmDialog
+      :visible="remoteConfirmOpen"
+      :title="t('oc_remote_confirm_title')"
+      :message="t('oc_remote_confirm_msg')"
+      :confirm-text="t('oc_remote_confirm_ok')"
+      :cancel-text="t('confirm_cancel')"
+      :confirm-loading="remoteBusy"
+      @update:visible="remoteConfirmOpen = $event"
+      @confirm="applyRemote(remotePending)"
+      @cancel="remoteConfirmOpen = false"
     />
 
     <!-- 供应商管理弹窗（列表 ↔ 编辑器）：用弹窗而不是新页签，见组件顶部说明 -->
