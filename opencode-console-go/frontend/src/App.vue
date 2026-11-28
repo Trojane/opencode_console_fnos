@@ -12,7 +12,8 @@ import { useConsolePluginsStore } from '@/stores/consolePlugins'
 const route = useRoute()
 const { t, locale, setLocale } = useI18n()
 const { themeMode, cycleTheme } = useTheme() // 初始化/跟随系统主题 + 侧边栏主题切换
-// 控制台插件：决定侧边栏显示哪些页签（例如装了增强插件才有「目录」）
+// 控制台插件：决定侧边栏显示哪些页签（例如供应商插件出现「模型供应商」入口）。
+// 「目录」页签自 2.3.14 起是控制台自带能力，不再由插件门控（见下方 nav）。
 const consolePlugins = useConsolePluginsStore()
 
 // 软键盘遮挡量（--kb-inset）：底部导航栏与终端页据此抬到键盘之上，
@@ -57,11 +58,12 @@ const allNav = [
 
 // 终端功能可在编译期整体剔除（TERMINAL=0，见 vite.config.ts）：入口一并消失，
 // 产物里也没有终端页/xterm。其余页面不在这次构建里时照旧。
+//
+// 「目录」页签以前由控制台插件（features.directories）门控，现在目录页是控制台自身的
+// 功能（授权共享目录、备份/恢复、添加目录、设为 opencode 工作目录），恒常显示。
 const nav = computed(() =>
   allNav.filter((item) => {
     if (item.name === 'terminal' && !__TERMINAL_ENABLED__) return false
-    // 「目录」页签由控制台插件提供（features.directories）；没装就整项隐藏
-    if (item.name === 'directory') return consolePlugins.hasFeature('directories')
     return true
   })
 )

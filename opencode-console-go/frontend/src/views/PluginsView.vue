@@ -26,7 +26,7 @@ const { plugins, pluginsLoading } = storeToRefs(store)
 
 // ===== 控制台插件（console plugin）=====
 // 与下面的 opencode 插件不是一回事：这里装的是控制台自己的扩展包，装完立刻点亮/隐藏
-// 对应页签（例如增强插件带 features:["directories"] → 侧边栏出现「目录」）。
+// 对应页签（例如供应商插件带 features:["providers"] → OpenCode 设置页出现供应商入口）。
 const consolePlugins = useConsolePluginsStore()
 const consoleFileInput = ref<HTMLInputElement | null>(null)
 const consoleBusy = ref('')

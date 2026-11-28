@@ -53,13 +53,21 @@ const (
 	// opencodePackageName 是 opencode 在 npm 上的包名。
 	opencodePackageName = "@opencode/cli"
 	// opencodeMinVersion 是控制台允许下载/切换的最低 opencode 版本：**列表里更早的版本一律隐藏**
-	// （锚定 0.2.0-rc.1 及更新版本，见 filterOpencodeVersions）。
-	// 技术背景：0.1.7-alpha.1 起 opencode 前端才全部走文档相对路径（靠 <base href="./"> 自己
-	// 拼出挂载前缀），更早的版本在控制台的子路径挂载（<AdminBaseURL>/opencode）下必然
-	// 404；这条线现在抬到 0.2.0-rc.1 —— 0.2.0 之前的客户端
-	// 已不再维护（当年针对它们的反代兼容代码也随 opencode 上游自修陆续移除，见 README
-	// 「反代对 opencode 产物的改写（已全部移除）」），控制台只对 0.2.0-rc.1 及更新的版本负责。
-	opencodeMinVersion = "1.0.0"
+	// （见 filterOpencodeVersions）。
+	//
+	// 2.0.3 这条线来自会话消息的编解码兼容性：opencode 2.0.3 起消息类型联合里新增了
+	// `idle`（`packages/schema/src/session-message.ts` 的 `Schema.tag("idle")`），2.4.x 仍然
+	// 保留。2.0.0 / 2.0.1 / 2.0.2 **没有**这个类型：读到 2.0.3 及以后写入的会话时，
+	// `session.messages` 会在解码阶段抛 `Session.MessageDecodeError`，handler 把它映射成
+	// HTTP 500「Unexpected server error」，会话页因此打不开消息列表（实测 limit=4 能出
+	// 前四条、limit≥5 一律 500，按类型过滤时 `type=idle` 直接 400）。
+	//
+	// 旧版还有一条历史约束：0.1.7-alpha.1 之前的 opencode 前端不走文档相对路径，在控制台的
+	// 子路径挂载（<AdminBaseURL>/opencode）下必然 404；该线早已被 1.0.0 覆盖，现在由 2.0.3 接手。
+	//
+	// 低于这条线的已安装版本不会被删除，但会标成 Deprecated：列表里沉到底部，只留「删除」与
+	// 「切到更新版本」两条路，安装与切换接口也会直接拒绝（见 Install / Switch）。
+	opencodeMinVersion = "2.0.3"
 	// opencodeMirrorTimeout 是单次镜像源请求的超时（「5 秒没反应就判这次失败」）。
 	opencodeMirrorTimeout = 5 * time.Second
 	// opencodeInstallCancelGrace 是取消安装时先 SIGTERM、再 SIGKILL 的宽限时间。

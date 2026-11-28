@@ -1116,9 +1116,8 @@ func (m *AdminMux) handleRemovePlugin(w http.ResponseWriter, r *http.Request) {
 // 连同插件与配置一并清空），并在后台重启 opencode（opencode）服务并触发一次
 // node-pty 自动 patch。注意：不再逐个卸载插件，直接清除 profiles 目录即可。
 //
-// 关键：重启 + node-pty patch 会长期阻塞（ensureNodePty 要轮询等待 pnpm 与
-// web 目录，最长可达数分钟），因此改为立即返回、把重活交给后台 goroutine，
-// 避免请求线程被拖垮而触发前端网关的 502 Bad Gateway。
+// 关键：重启 + 依赖重建会长期阻塞（pnpm install 不可控），因此改为立即返回、
+// 把重活交给后台 goroutine，避免请求线程被拖垮而触发前端网关的 502 Bad Gateway。
 func (m *AdminMux) handleResetPlugins(w http.ResponseWriter, r *http.Request) {
 	// 忙守卫（AGENTS 第 5 节硬约束）：插件的安装/卸载在 opencode 进程内持有 profile 写锁
 	// （profiles/web/package.json.lock），而这里会删掉整个 profiles 目录并重启 opencode

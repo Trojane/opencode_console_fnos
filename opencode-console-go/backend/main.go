@@ -263,9 +263,11 @@ func main() {
 			// 换取 opencode 会话 cookie，供反代转发时携带。
 			boot.set(phaseAuth, "")
 			captureOpencodeSession(opencode)
-			// 执行 node-pty 固定版本与清理（会等待目录生成）。传入空 home 由函数内部
-			// 回退到启动时解析出的主目录（主目录不可切换，见 OpencodeManager.effectiveHome）。若返回需要重启，
-			// 则在 pnpm install 完成后重启 opencode 使 node-pty 1.2.0-beta.15 生效。
+			// 执行 node-pty 固定版本与清理：web 目录不存在时直接跳过，只有真的需要重建
+			// 依赖时才现场解析 pnpm（2.3.14 起不再轮询等待固定路径的 pnpm）。传入空 home
+			// 由函数内部回退到启动时解析出的主目录（主目录不可切换，见
+			// OpencodeManager.effectiveHome）。若返回需要重启，则在 pnpm install 完成后
+			// 重启 opencode 使 node-pty 1.2.0-beta.15 生效。
 			boot.set(phaseDeps, "")
 			restartNeeded, err := ensureNodePty(&renv, "")
 			if err != nil {

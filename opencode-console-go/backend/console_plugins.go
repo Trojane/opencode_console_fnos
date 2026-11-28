@@ -15,7 +15,12 @@ package main
 //
 // 安装位置：<DataDir>/console-plugins/<id>/；内置包在 <APPDIR>/console-plugins/<id>/，
 // 所以离线也能装（插件页「从 NAS 安装」直接选内置包或上传 zip）。
-// 前端只认 features：没有 features 里的 "directories"，侧边栏就不出现「目录」页签。
+// 前端只认 features：没有 features 里的 "providers"，OpenCode 设置页就不出现「模型供应商」。
+//
+// 注意：`opencode-fnos-advanced`（目录增强）自 2.3.14 起**已并入控制台本体**——目录页签、
+// 授权共享目录、备份/恢复、添加目录、设为工作目录都是控制台自带能力，恒常显示。
+// 它的 console 插件包只保留在旧版本的数据目录里，扫描时按 integratedConsolePluginIDs 忽略，
+// 免得升级上来的用户还看到一条「装/卸插件控制目录页签」的入口。
 
 import (
 	"archive/zip"
@@ -54,6 +59,13 @@ type consolePlugin struct {
 
 // consolePluginIDRe 限定插件 id：它会直接当目录名用，不能带路径分隔符或 ..
 var consolePluginIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+
+// integratedConsolePluginIDs 是「功能已经并入控制台本体」的旧插件 id。
+// 它们的 plugin.json 可能还留在 <DataDir>/console-plugins/ 里（升级上来的设备），
+// 但列插件、汇总 features 时一律忽略：对应页面现在恒常可用，不再由插件控制。
+var integratedConsolePluginIDs = map[string]bool{
+	"opencode-fnos-advanced": true, // 目录页签（授权/备份/添加目录/设为工作目录）
+}
 
 func (m *AdminMux) consolePluginsDir() string {
 	if m.renv.DataDir == "" {
@@ -103,6 +115,9 @@ func scanConsolePlugins(dir string) map[string]consolePluginManifest {
 			continue
 		}
 		if mf := readConsolePlugin(filepath.Join(dir, e.Name())); mf != nil {
+			if integratedConsolePluginIDs[mf.ID] {
+				continue
+			}
 			out[mf.ID] = *mf
 		}
 	}

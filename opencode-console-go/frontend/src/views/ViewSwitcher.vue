@@ -3,10 +3,8 @@ import { computed, defineAsyncComponent, onErrorCaptured, ref } from 'vue'
 import type { Component } from 'vue'
 import { useRoute } from 'vue-router'
 import OverviewView from '@/views/OverviewView.vue'
-import { useConsolePluginsStore } from '@/stores/consolePlugins'
 
 const route = useRoute()
-const consolePlugins = useConsolePluginsStore()
 
 // 子页面按需分包，但**默认页（概览）静态引入**：它本来每次打开都要加载，再拆成一层
 // 异步 chunk 只会把首屏变成 index → ViewSwitcher → Overview 三跳（本地实测多 ~40ms，
@@ -31,8 +29,7 @@ const view = computed(() => {
   // 这里的 TerminalView 仍会被 import 解析，但构建时已被 vite 的 alias 换成占位页，
   // xterm 与终端逻辑不会进入产物。
   if (q === 'terminal' && !__TERMINAL_ENABLED__) return 'overview'
-  // 「目录」页由控制台插件提供：插件没装时直达链接退回概览（侧边栏也已隐藏）
-  if (q === 'directory' && !consolePlugins.hasFeature('directories')) return 'overview'
+  // 目录页是控制台自带能力（2.3.14 起不再由插件门控），直达链接恒可用。
   // 必须用 own property 判断：`q in views` 会把 toString / constructor / __proto__
   // 这些原型链上的键也当成合法页面，`views[q]` 拿到的是函数，component :is 会报错。
   return Object.prototype.hasOwnProperty.call(views, q) ? q : 'overview'

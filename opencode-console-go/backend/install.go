@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // ensureNodePty 把 node-pty 固定到 1.2.0-beta.15 并清理旧的 patch 产物。
@@ -23,9 +22,11 @@ import (
 //  4. 只有发现了旧的 patch 依赖条目或旧 patch 目录时，才执行 pnpm install 并
 //     标记“需要重启 opencode”。
 //
-// 初次安装（既无 overrides 也无旧 patch）只写 pnpm-workspace.yaml，跳过
-// pnpm install：之后用户安装的插件若引用 node-pty，会按 overrides 自动装上
-// 固定版本。
+// 2.3.14 起不再「先等 pnpm 可用」：pnpm 由运行环境提供（cmd/main 把 node 的 bin
+// 目录插到 PATH 最前，飞牛平台另外注入 PNPM_HOME），不在任何 /var/apps/<appname>/var
+// 的固定位置。以前写死的 /var/apps/OpenCode/var/pnpm/pnpm 是旧 appname 的路径，
+// 新装/改名后永远不存在，冷启动会白白卡满 5 分钟（日志 "timed out waiting for pnpm"）。
+// 现在只有真的需要重建依赖时才现场解析 pnpm，解析不到就 WARN 跳过，不阻塞启动。
 //
 // 返回的 bool 表示是否需要重启 opencode（仅在执行了 pnpm install 时为真），由调用方
 // 在 pnpm install 完成后按该标记重启 opencode。
@@ -39,43 +40,16 @@ func ensureNodePty(renv *RuntimeEnv, home string) (restartNeeded bool, err error
 		home = "/var/apps/OpenCode/shares/OpenCode"
 	}
 
-	// 等待 pnpm 可用（冷启动时 opencode 可能刚安装完 pnpm）。
-	pnpmPath := pnpmBinPath()
-	timeout := time.After(5 * time.Minute)
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-timeout:
-			return false, fmt.Errorf("timed out waiting for pnpm at %s", pnpmPath)
-		case <-ticker.C:
-			if _, err := os.Stat(pnpmPath); err == nil {
-				goto waitWebDir
-			} else if !os.IsNotExist(err) {
-				return false, fmt.Errorf("checking pnpm existence: %w", err)
-			}
-		}
-	}
-
-waitWebDir:
+	// web profile 由 opencode 自己创建（第一次装 profile 插件时）。目录不存在就既没有
+	// pnpm-workspace.yaml 可写，也没有依赖可重建 —— 直接返回，绝不在这里等待。
 	webDir := filepath.Join(home, ".opencode", "profiles", "web")
-	webTimeout := time.After(2 * time.Minute)
-	webTicker := time.NewTicker(3 * time.Second)
-	defer webTicker.Stop()
-	for {
-		select {
-		case <-webTimeout:
-			return false, fmt.Errorf("timed out waiting for web dir %s", webDir)
-		case <-webTicker.C:
-			if _, err := os.Stat(webDir); err == nil {
-				goto setup
-			} else if !os.IsNotExist(err) {
-				return false, fmt.Errorf("checking web dir existence: %w", err)
-			}
+	if _, statErr := os.Stat(webDir); statErr != nil {
+		if os.IsNotExist(statErr) {
+			return false, nil
 		}
+		return false, fmt.Errorf("stat %s: %w", webDir, statErr)
 	}
 
-setup:
 	// 1) 确保 overrides 固定 node-pty 版本；2) 清理 patchedDependencies。
 	_, hadPatched, err := ensureWorkspaceYAML(webDir)
 	if err != nil {
@@ -115,9 +89,19 @@ setup:
 	}
 
 	// 5) 进入 web 目录执行 pnpm install，让 node-pty 1.2.0-beta.15 真正生效。
+	//    pnpm 由运行环境提供（PATH / PNPM_HOME），不再假设某个固定路径；解析不到就
+	//    WARN 跳过——依赖重建失败不该把整条启动流水线（以及等待页）拖住。
+	pnpmPath := pnpmBinPath()
+	if pnpmPath == "" {
+		logWarn("[node-pty] pnpm not found in PATH or PNPM_HOME; skip dependency rebuild for %s", webDir)
+		return false, nil
+	}
 	cmd := exec.Command(pnpmPath, "install", "--no-frozen-lockfile")
 	cmd.Dir = webDir
-	cmd.Env = append(os.Environ(), "PNPM_HOME="+renv.PnpmHome)
+	cmd.Env = os.Environ()
+	if renv != nil && renv.PnpmHome != "" {
+		cmd.Env = setEnv(cmd.Env, "PNPM_HOME", renv.PnpmHome)
+	}
 	// 清理了残留的 patchedDependencies 条目后，node_modules 目录会被 pnpm 移除
 	// 重建；在无 TTY 环境下需显式放行，否则会触发
 	// ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY 而中止安装。已在上一步把顶层
@@ -134,9 +118,30 @@ setup:
 	return restartNeeded, nil
 }
 
-// pnpmBinPath 返回 pnpm 可执行文件路径（平台部署目录的固定位置）。
+// pnpmBinPath 解析 pnpm 可执行文件，找不到返回空串（调用方跳过重建，不阻塞启动）。
+//
+// 顺序：
+//  1. PATH —— cmd/main 启动时把飞牛 node 的 bin 目录（/var/apps/nodejs_v24/target/bin）
+//     插到最前，系统提供的那份 pnpm 就在这里；
+//  2. PNPM_HOME —— 飞牛平台注入的环境变量（pnpm 的安装根，可执行名可能是 pnpm/pnpm.cjs）；
+//  3. /var/apps/OpenCode/var/pnpm/pnpm —— 仅作旧设备兼容（appname=OpenCode 时代的遗留路径）。
 func pnpmBinPath() string {
-	return filepath.Join("/var/apps/OpenCode", "var/pnpm/pnpm")
+	if p, err := exec.LookPath("pnpm"); err == nil {
+		return p
+	}
+	if home := strings.TrimSpace(os.Getenv("PNPM_HOME")); home != "" {
+		for _, name := range []string{"pnpm", "pnpm.cjs"} {
+			p := filepath.Join(home, name)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+		}
+	}
+	legacy := "/var/apps/OpenCode/var/pnpm/pnpm"
+	if st, err := os.Stat(legacy); err == nil && !st.IsDir() {
+		return legacy
+	}
+	return ""
 }
 
 // setEnv 在 env 切片中把键 key 的值设为 value：先剔除已有的同名条目再追加，

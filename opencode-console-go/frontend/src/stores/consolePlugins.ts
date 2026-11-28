@@ -4,8 +4,8 @@ import { api, type ConsolePlugin } from '@/serverapi'
 
 // 控制台插件 store：缓存「内置 / 已安装插件」与当前生效的 features。
 //
-// 侧边栏靠 features 决定显示哪些页签（例如 installed 里的 opencode-fnos-advanced
-// 带 features:["directories"]，才出现「目录」）。列表在应用启动时拉一次，
+// 侧边栏靠 features 决定显示哪些页签（例如供应商插件带 features:["providers"]）。
+// 「目录」页签自 2.3.14 起是控制台自带能力，不再受插件影响。列表在应用启动时拉一次，
 // 插件页安装/卸载后再强制刷新，所以装完立刻能看到页签出现/消失，不用重启。
 export const useConsolePluginsStore = defineStore('consolePlugins', () => {
   const plugins = ref<ConsolePlugin[]>([])
