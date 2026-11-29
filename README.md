@@ -1,41 +1,152 @@
 # OpenCode 控制台 for 飞牛 fnOS
 
-在飞牛 fnOS 上托管 [opencode](https://opencode.ai) 服务的 Web 控制台：Go 单体后端 + Vue 3 前端，
-打包为 FPK 应用。一个端口对外，负责版本管理、进程守护、反向代理、设备配对与公网隧道。
+在飞牛 fnOS 上托管 [opencode](https://opencode.ai) 的 Web 控制台。后端是一个 Go 单体进程
+（前端用 `go:embed` 打进二进制），外壳是 FPK 应用包。它负责下载与切换 opencode 版本、
+守护进程、反向代理、设备配对与公网隧道、共享目录授权、日志与监控、数据备份恢复。
 
-- 控制台：`http://<NAS>:8099`（端口由飞牛安装时分配，默认 8099）
-- opencode：默认 `127.0.0.1:14567`，经控制台反代；开启远程访问后同时监听 `0.0.0.0`
-- 数据目录：`/var/apps/opencodeconsole/var`，配置文件为其中的 `config.json`
+- 控制台：飞牛网关入口 `/app/opencodeconsole`，或端口直连 `http://<NAS>:8099`
+- opencode：默认 `127.0.0.1:14567`，只经控制台反代；开启远程访问后额外绑定 `0.0.0.0`
+- 数据目录：`/var/apps/opencodeconsole/var`，配置为其中的 `config.json`
 
 ## 功能
 
 | 模块 | 说明 |
 | --- | --- |
-| 服务托管 | 下载 / 安装 / 切换 / 启动 / 停止 opencode 各版本；始终以 `serve --service` 启动，自动捕获启动凭据并注入反代 |
-| 统一入口 | 根路径反代到 opencode；飞牛网关下同时挂在 `/app/opencodeconsole/opencode/` 子路径（改写 HTML/CSS/JS 基址、屏蔽根作用域 Service Worker） |
-| 设备配对 | 调用 opencode pairing 接口生成二维码与 `auth/connect` 链接；远程访问开启时只出公网地址 |
-| 公网访问 | service 模式 + OpenTunnel，自动获得 `https://<route>.opentunnel.xyz`；关闭后立即断开 |
+| 版本管理 | 从 npm 镜像下载 `@opencode/cli` 任意版本、切换、删除；低于 2.0.3 的版本拒绝切换 |
+| 服务托管 | 始终以 `serve --service` 启动；预生成 server password 写入 `service.json`，自动捕获启动凭据供反代使用 |
+| 统一入口 | 控制台 SPA 与 `/opencode/*` 反代同源同前缀；改写 HTML/CSS/JS 基址、登记内联脚本的 CSP 哈希、屏蔽根作用域 Service Worker |
+| 设备配对 | 调 opencode 的 pairing 接口生成二维码与 `auth/connect` 链接；远程访问开启时只出公网地址，隧道未就绪则显示「正在设置远程访问」 |
+| 公网访问 | service 模式 + OpenTunnel，自动获得 `https://<route>.opentunnel.xyz`；关闭即断开 |
 | 目录 | 授权飞牛共享目录、在文件管理器中打开、设为 opencode 工作目录、修改备份目录（改目录时自动迁移已有备份包） |
-| 可观测 | CPU / 内存 / 运行时间、实时日志（分级分类筛选）、访客列表、网络自检 |
-| 运维 | 内置终端、账号与登录鉴权、国家/地区镜像源、HTTP 代理设置、opencode 数据备份与恢复 |
+| 插件 | 管理 opencode 插件市场与增强插件；启停走官方 profile bundle 语义，兼容性判定用自实现的 semver |
+| 可观测 | CPU / 内存 / 运行时间（SSE 推送）、分级分类的实时日志、访客列表、`/_diag` 网络自检页 |
+| 运维 | 内置 Web 终端、登录鉴权、账号（DeepSeek 官方 OAuth）、npm 镜像源、HTTP 代理、opencode 数据备份与恢复 |
 
 ## 架构
 
+两条独立的进站通道，共用同一套 Handler：
+
 ```
-浏览器 / 飞牛 App
-      │  8099（飞牛网关或端口直连）
+飞牛网关（trim_http_cgi）
+      │  unix socket  /var/apps/opencodeconsole/opencodeconsole.sock
       ▼
-┌──────────────────────────────┐
-│ opencode-console（Go 单体）   │
-│  ├─ 控制台 SPA（go:embed）    │
-│  ├─ /api/*  管理接口 + SSE    │
-│  ├─ /terminal  WebSocket      │
-│  └─ /opencode/*  反向代理 ────┼──▶ opencode（127.0.0.1:14567）
-└──────────────────────────────┘
+┌────────────────────────────────────────────────────┐
+│ opencode-console（Go 单体，单进程）                 │
+│                                                    │
+│  入口 A：admin socket → /api/*、SPA、/opencode/*    │
+│  入口 B：TCP :8099    → 同一 Handler（端口直连）    │
+│                                                    │
+│  ├─ /                控制台 SPA（go:embed + .gz）   │
+│  ├─ /api/*           管理接口 + SSE 推送            │
+│  ├─ /terminal        WebSocket（bash + xterm）      │
+│  ├─ /health          FPK 端口探测                   │
+│  └─ /opencode/*  ──── 反向代理 ──▶ 127.0.0.1:14567  │
+└────────────────────────────────────────────────────┘
 ```
 
-前端构建产物通过 `go:embed` 打进二进制，部署时只有一个可执行文件；FPK 里只多一个
-`bin/opencode` 启动包装脚本。
+`/opencode/*` 在网关入口下挂在 `/app/opencodeconsole/opencode` 子路径：进站剥前缀、
+出站给跳转与静态资源补前缀。opencode 只认根路径，剥干净才能命中它的 `/`、`/api`。
+
+## 关键技术实现
+
+### 启动流水线（`boot.go` + `main.go`）
+
+反代在 opencode 之前就开始监听，因此「能不能放行」由一个阶段机统一裁决，而不是各自
+判断：
+
+```
+starting → auth → deps → ready
+                 ↘ auth-failed / disabled / not-installed / failed
+```
+
+放行条件是唯一入口 `reverseProxy.state()`：流水线到 `ready` **且** opencode 端口在监听
+**且** 本代会话凭据已落定（`SessionSettled`）。任一不满足就出等待页，页面轮询 `/_ready`。
+`not-installed`（没下载过 opencode）、`auth-failed`（拿不到凭据）这类需要用户动手的
+阶段，等待页会直接给出去概览页下载 / 重试的指引。
+
+### opencode 进程托管（`opencode_manager.go` / `remote.go`）
+
+- 启动命令固定 `opencode serve --port <port>`，再按需要追加 `--service`；开启远程访问时
+  追加 `--hostname 0.0.0.0`。
+- 对齐桌面端：`--service` 是常驻形态，公网开关只是 `service.json` 里的一个设置。因此
+  server password 必须由控制台**预生成**并写入 `$XDG_CONFIG_HOME/opencode/service.json`，
+  再通过 `OPENCODE_SERVER_PASSWORD` 下发给子进程 —— service 模式不会把它打到日志里。
+- 非 service 场景仍保留日志捕获：`tokenScanner` 包裹子进程 stdout/stderr，一边原样转写到
+  全局日志，一边扫出 `?token=XXX` 供反代注入 cookie。
+- 控制台重启时若发现端口上已有 opencode（`AdoptExisting`），就读 `service.json` 的密码
+  认领它，而不是杀掉重来 —— 避免升级控制台打断用户会话。
+- 工作目录必须显式配置，且**绝不回退**到应用安装目录（`/volx/@appcenter/<app>` 是只读的
+  代码目录，回退会让新项目落到那里）。未配置时启动直接报错并提示去「设置 → 工作目录」。
+
+### 子路径反向代理（`proxy.go`）
+
+opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/opencode/` 需要一整套改写：
+
+| 问题 | 处理 |
+| --- | --- |
+| HTML 里的绝对路径 | `rewriteAbsPaths` 补前缀 |
+| 前端 bundle 里写死的 `location.origin` / `/` | `patchJSBase` 改写服务基址 |
+| 严格 CSP 挡掉注入脚本 | `relaxCSPForInjectedScripts` 把内联脚本的 SHA-256 登记进 CSP |
+| 根作用域 Service Worker 会接管整个飞牛域名 | 子路径下 `/sw.js` 直接 404 |
+| `Content-Length: -1` 的 chunked 写请求被 Node 读成空 body | 先读满（上限 64MB）再带明确长度转发 |
+| `POST /api/session` 空 body | 补 `{}`，避免 opencode 报 `Expected object` |
+| 上游把「有代理」当风险（市场 / 技能中心） | 转发前删掉 `Forwarded`、`X-Forwarded-*`、`X-Real-Ip`、`Cf-Connecting-Ip` |
+| 上游压缩影响 SSE 时序 | 强制 `Accept-Encoding: identity` |
+
+### SSE 经飞牛网关 / FN Connect 中继时的 30 秒延迟
+
+中继通道按字节攒够一批才往下转发。opencode 的连接首帧（`server.connected`）只有一百多
+字节，会被压在中继缓冲里，客户端等不到事件就报「无法访问此服务器」。控制台的做法：
+
+- 经网关的 SSE（`viaGw`）在**首个真实事件写出时**，用 SSE 注释行把这一批补到 64KB 再
+  Flush，让首帧跟着一起出去；
+- 之后每 3 秒把「这一批」补到 64KB；上游静默 1.2 秒后也补一次；
+- 空闲时只保留 1KB / 8 秒的保活注释；
+- 局域网与端口直连不做补齐，行为与以前完全一致；
+- 连接级诊断日志 `[sse] start/end` 记录 `viaGw`、`real`/`pad` 字节数、写入次数、
+  相邻写出最大间隔（`gapMax`），用于区分「服务端没写出」和「通道在攒批」。
+
+### 设备配对与公网隧道（`pairing.go` / `remote.go`）
+
+- 配对码由 opencode 自己签发（`POST /api/pair`，默认 5 分钟有效），控制台负责渲染二维码
+  与 `auth/connect` 链接。
+- 一键配对：`POST /api/pair/quick` 先打开远程访问并保存，需要时重启一次 opencode，再等隧道
+  地址（最多 30 秒）。隧道未就绪时**不再回退局域网地址**，界面显示「正在设置远程访问」，
+  地址就绪后自动换码 —— 与桌面端一致。
+- 隧道地址从 opencode 的 `/api/info` 里挑 `.opentunnel.` 的 URL；后台 `pollTunnel` 前 1 分钟
+  每秒轮询、之后每 5 秒，最多 5 分钟。
+
+### 插件管理（`market.go` / `profile.go` / `semver.go`）
+
+- 安装 / 更新 / 卸载一律走 opencode 自己的命令
+  `opencode plugin --profile web add|remove <pkg>@<ver> --registry=<镜像>`，命令成功后才重启
+  opencode（否则会留下 profile 写锁，之后所有插件操作白等 120 秒）。
+- 启停复刻官方 `@opencode/cli-plugin-manager` 的 bundle 语义：停用 = 从
+  `opencode.profile.bundles` 有序列表移除（依赖保留），启用 = 追加到末尾；不改
+  `cordis.patch.yml`。profile 清单由 opencode-hmr 监听，保存即生效、无需重启。
+- `semver.go` 是为了判定 `engines.opencode` / `peerDependencies` 而自实现的 SemVer 2.0
+  子集（`^` `~` `~>` `*` `x`、连字符范围、`||`），语义对齐 node-semver 7 的
+  `includePrerelease: true`。自己写而不是引库，是为了离线可构建、依赖最少。
+
+### 鉴权模型（`auth.go`）
+
+- 两种进站身份：**飞牛网关**（认 `X-Trim-Userid` 等身份头，平台已完成登录）与**端口直连**
+  （校验控制台自己的 cookie）。
+- cookie 是 `expireTs.nonce.mac`，HMAC 密钥为 `password + "\x00" + session.key`，`session.key`
+  持久化在数据目录 —— 控制台重启不会让已登录的浏览器失效。
+- 网关身份头**只在 admin socket 那条线上认**：socket 不在网络上暴露，只有本机网关进程能连；
+  TCP 端口线在局域网内可达，认这些头等于把鉴权交给客户端自己声明。
+- 登录有效期默认 4 小时（`auth_ttl_hours`），上限 720 小时。
+
+### 前端（`frontend/`）
+
+- `base: './'`：部署前缀（`/app/opencodeconsole`）只有运行期才知道，后端在返回 HTML 时注入
+  `<base>`，所以构建产物不能烘焙绝对路径。
+- `precompressAssets()` 给 >1KB 的 js/css 生成 `.gz` 兄弟文件，后端按 `Accept-Encoding`
+  直接发并带 `Vary`；`index.html` 不预压，因为它每次都要注入 `<base>`。
+- `VITE_TERMINAL=0` 时把 `TerminalView.vue` alias 到空实现，xterm 整个不进产物。
+- 中英双语在 `composables/useI18n.ts` 里成对维护；后端错误统一带 `code` + `params`，
+  前端按 code 取文案，取不到才用后端给的中文原文兜底。
 
 ## 目录结构
 
@@ -43,7 +154,17 @@
 .
 ├── opencode-console-go/
 │   ├── backend/            Go 后端（module: opencode-console/backend）
-│   │   ├── *.go            代理、启动器、配对、隧道、日志、鉴权、终端…
+│   │   ├── main.go         启动顺序与信号处理
+│   │   ├── proxy.go        反代、子路径改写、SSE 处理、等待页
+│   │   ├── admin.go        ~70 条 /api/* 路由
+│   │   ├── boot.go         启动阶段机与放行判定
+│   │   ├── opencode_manager.go  进程托管、状态与统计
+│   │   ├── remote.go       service.json 与隧道地址
+│   │   ├── pairing.go      配对码与二维码
+│   │   ├── server.go       版本安装 / 切换 / npm 镜像
+│   │   ├── update.go       版本检查、备份与恢复
+│   │   ├── auth.go         登录鉴权与网关身份
+│   │   ├── terminal.go     Web 终端（-tags noterminal 可整体剔除）
 │   │   └── embed/          前端构建产物（仓库只保留 .gitkeep）
 │   └── frontend/           Vue 3 + Vite + TypeScript + Pinia + Tailwind
 ├── opencode-console-fpk/   FPK 外壳
@@ -66,11 +187,12 @@
 
 | 工具 | 版本 | 用途 |
 | --- | --- | --- |
-| Go | 1.27+ | 后端编译（`GOOS=linux` 交叉编译） |
-| Node.js | 22.12+ | 前端构建、运行时的 npm（安装 opencode 版本） |
-| Python | 3.9+ | 打包脚本（无需 fnpack） |
+| Go | 1.27+ | 后端编译（交叉编译到 `linux/amd64`、`linux/arm64`） |
+| Node.js | 22.12+ | 前端构建；运行时由飞牛提供 Node 24 用于安装 opencode |
+| Python | 3.9+ | 打包脚本（不依赖官方 fnpack） |
 
-运行时由飞牛平台提供 Node 24（`/var/apps/nodejs_v24/target/bin`），控制台启动时会自动注入 `PATH`。
+运行时由飞牛平台提供 Node（`/var/apps/nodejs_v24/target/bin`），控制台启动时会自动探测
+`v24` / `v22` / `v20` 并注入 `PATH`。
 
 ## 构建
 
@@ -82,10 +204,9 @@ python tools/build.py --arch arm      # ARM 包
 python tools/build.py --arch all      # 两个架构各一个包
 ```
 
-脚本会依次完成：`npm ci`（首次）/ `npm run build` → 复制 `dist` 到 `backend/embed` →
-`GOOS=linux` 交叉编译 → 调用 `tools/build_fpk.py` 打包 → 打印产物大小与 SHA-256。
-
-常用参数：
+脚本依次完成：`npm ci`（`node_modules` 不存在时）/ `npm run build` → 清空并复制 `dist` 到
+`backend/embed` → `GOOS=linux` 交叉编译 → 调 `tools/build_fpk.py` 打包 → 打印产物大小与
+SHA-256。**顺序不能颠倒**：先编后拷会让二进制里缺前端资源。
 
 | 参数 | 说明 |
 | --- | --- |
@@ -94,7 +215,8 @@ python tools/build.py --arch all      # 两个架构各一个包
 | `--out-dir DIR` | 输出目录，默认仓库上一级 |
 | `--arch x86\|arm\|all` | 目标架构，默认 `x86` |
 
-`opencode-console-fpk/build.sh` 是同一入口的薄包装，Linux/macOS 下可直接 `./build.sh`。
+`GO_BIN` / `NPM_BIN` 可覆盖可执行文件路径（例如 Go 不在 `PATH` 里时）。
+`opencode-console-fpk/build.sh` 是同一入口的薄包装。
 
 ### 分步构建
 
@@ -118,31 +240,67 @@ cd ../..
 python tools/build_fpk.py
 ```
 
-直接 `go build` 时若 `embed/` 为空，会报 `pattern all:embed: no matching files found` ——
-先把前端产物拷进去。
+`embed/` 为空时直接 `go build` 会报 `pattern all:embed: no matching files found`。
+打包脚本固定了 tar/gzip 的时间戳，同样的输入产出同样的字节（可用 SHA-256 校验）。
 
 ## 安装
 
-1. 在飞牛「应用中心 → 手动安装」选择 `opencodeconsole_<arch>_<版本>.fpk`；
+1. 飞牛「应用中心 → 手动安装」选择 `opencodeconsole_<arch>_<版本>.fpk`；
 2. 安装完成后从桌面或应用中心打开「OpenCode 控制台」；
 3. 首次进入后在「概览」页下载一个 opencode 版本并点「切换」，服务即启动。
 
-> 手动安装的包未签名。若要分发给其他设备，建议在 GitHub Releases 附上 SHA-256；
-> 需要平台签名时可用官方 `fnpack build`（不传 `--nosign`）重新打包。
+> 手动安装的包未做平台签名。分发时建议在 Release 附上 SHA-256；需要签名可用官方
+> `fnpack build`（不传 `--nosign`）重新打包。
 
 ## 运行时约定
 
 | 项 | 说明 |
 | --- | --- |
-| 控制台端口 | `manifest.service_port`（默认 8099），安装时由飞牛分配并通过 `TRIM_SERVICE_PORT` 注入 |
+| 控制台端口 | `manifest.service_port`（8099），安装时由飞牛分配并通过 `TRIM_SERVICE_PORT` 注入；同时作为 TCP 直连监听端口 |
 | opencode 端口 | 默认 14567；仅在开启远程访问时额外绑定 `0.0.0.0` |
-| 应用目录 | `/var/apps/opencodeconsole/target`（`TRIM_APPDEST`） |
-| 数据目录 | `/var/apps/opencodeconsole/var`（`TRIM_PKGVAR`），含 `config.json`、日志、已下载版本、备份包 |
+| 应用目录 | `/var/apps/opencodeconsole/target`（`TRIM_APPDEST`），只读代码目录 |
+| 数据目录 | `/var/apps/opencodeconsole/var`（`TRIM_PKGVAR`）：`config.json`、日志、已下载版本、备份包、`session.key`、`master.key` |
+| opencode HOME | `<数据目录>/opencode_client/opencode`，让 `~/.opencode` 与会话数据随卸载一起走 |
 | 共享目录 | `config/resource` 声明的 `opencode-console` 共享；默认工作目录为 `<共享>/workspace` |
-| 最低 opencode | 2.0.3（更低版本的消息结构不兼容，控制台会拒绝切换） |
+| 最低 opencode | 2.0.3（更低版本读新版会话会在解码阶段报错） |
 
-生命周期脚本可用的关键环境变量：`TRIM_APPDEST`、`TRIM_PKGVAR`、`TRIM_SERVICE_PORT`、
+`config.json` 里的主要字段：`opencodePort`、`proxyPort`、`authEnabled`、`password`、
+`authTTLHours`、`npmRegistry`（`aliyun` / `tencent` / `huawei` / `npmjs`）、`opencodeVersion`、
+`workspace`、`backupDir`、`remoteTunnel`、`remoteRoute`、`opencodeMemLimit`、`proxyEnabled` /
+`proxyAddr`、`opencodeEnvEnabled`。
+
+生命周期脚本可用的环境变量：`TRIM_APPDEST`、`TRIM_PKGVAR`、`TRIM_SERVICE_PORT`、
 `TRIM_DATA_SHARE_PATHS`、`TRIM_APPNAME`、`TRIM_APPVER`。脚本里不硬编码安装路径。
+
+## 开发
+
+```bash
+# 后端（Linux 专有的 syscall 在 Windows/macOS 上无法直接跑，建议交叉编译验证）
+cd opencode-console-go/backend
+go build ./...
+go vet ./...
+go test ./...
+
+# 前端
+cd opencode-console-go/frontend
+npm run dev        # 仅 Vite 开发服务器，/api 与 /terminal 需自行代理到本机后端
+npm run typecheck
+npm run lint
+npm test
+```
+
+提交前建议跑 `npm run check`（typecheck + lint + test）与 `go vet ./...`。
+
+## 安全说明
+
+- 控制台默认开启密码登录；**从飞牛网关访问会跳过登录**（平台已完成身份校验），端口直连
+  才会校验。日志里出现 `[auth] no password configured - login auth disabled` 表示开了鉴权
+  但没设密码 —— 此时登录校验整体关闭。
+- 开启「远程访问」会把 opencode 通过加密隧道暴露到公网（随机子域名），不需要时请关闭。
+- opencode 的 server password 由控制台生成并保存在数据目录，仅用于内部反代，不需要用户记忆。
+- 内置终端直接执行 `/bin/bash`，等同于该应用用户的 shell 权限；不需要时可用
+  `-tags noterminal` 编译不含终端的版本。
+- 供应商 API Key 以明文写入 opencode 的配置（opencode 必须能读），接口只回掩码。
 
 ## 版本与发布
 
@@ -160,29 +318,10 @@ python tools/build_fpk.py
 2. 在 `docs/修改记录.md` 增加对应小节与版本对照表行；
 3. `python tools/build.py --arch all`；
 4. 在飞牛设备上安装验证：打开控制台、下载/切换 opencode、发一条消息、卸载重装；
-5. 打 tag 并在 GitHub Releases 附上 FPK 与 SHA-256。
-
-## 开发
-
-```bash
-# 后端（本机调试；Linux 专有的 syscall 在 Windows/macOS 上无法直接跑，建议交叉编译）
-cd opencode-console-go/backend
-go build ./...
-
-# 前端热更新（Vite 开发服务器；/api、/terminal 需要自行代理到本机运行的后端）
-cd opencode-console-go/frontend
-npm run dev
-```
-
-提交前建议执行 `npm run typecheck`、`npm run lint`、`npm test`。
-
-## 安全说明
-
-- 控制台默认开启密码登录；**从飞牛网关访问会跳过登录**（平台已完成身份校验），端口直连才会校验。
-- 开启「远程访问」会把 opencode 通过加密隧道暴露到公网，地址是随机子域名；不需要时请关闭。
-- opencode 的 server password 由控制台生成并保存在数据目录，用于内部反代，不需要用户记忆。
+5. 打 tag（`v<版本>`）推送到 GitHub，Release 工作流会校验 tag 与 manifest 一致后自动构建并
+   上传两个架构的 FPK。
 
 ## 许可
 
-本项目以 [GPL-3.0](./LICENSE) 发布。你可以自由使用、修改和再分发；分发基于本项目的衍生作品时，
-必须以同样的许可证开源，并保留版权声明与修改说明。
+本项目以 [GPL-3.0](./LICENSE) 发布。你可以自由使用、修改和再分发；分发基于本项目的衍生
+作品时，必须以同样的许可证开源，并保留版权声明与修改说明。
