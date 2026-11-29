@@ -1896,15 +1896,51 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		// 不补足就会整段卡在中间层 20–30 秒，浏览器等不到响应头便反复重连（日志里
 		// 同一路径每 3 秒一条 start、旧连接还能挂 2 分钟就是这么来的）。SSE 注释行
 		// 客户端一律忽略，补字节没有语义副作用。
+		//
+		// 只补首帧还不够：中继的缓冲是「攒够一批就发、发完继续攒」，连接建立之后
+		// 每段回复的开头同样只有几十字节，于是用户看到「发出去要等 20–30 秒才出
+		// 第一个字」。所以经网关的流在**有真实数据在流**的时候每 ssePadEvery 再补
+		// 一次，把「自上次补齐以来写出的字节」补到 64KB。
+		//
+		// 只在活跃期补：中继攒批只在「有字节要发」时才累积，所以把补齐挂在真实
+		// 事件写出的那一刻就够了 —— 回复结束后连接空转，不再补，只剩 1KB/8s 保活，
+		// 不会整条常驻连接长期按 21KB/s 烧手机流量。局域网与端口直连完全不受影响。
 		const ssePrimeTarget = int64(ssePrimeBytes)
-		var ssePrimed bool
+		var sincePad int64
 		var sseWritten int64
+		lastPad := time.Now()
+		padNow := func() {
+			// 调用方必须已持有 wmu。
+			if !sseViaGw || sincePad >= ssePrimeTarget {
+				return
+			}
+			fill := ssePrimeTarget - sincePad
+			if fill <= 4 {
+				return
+			}
+			pad := ":" + strings.Repeat(" ", int(fill)-3) + "\n\n"
+			if !atLineStart {
+				pad = "\n" + pad
+			}
+			if pn, perr := w.Write([]byte(pad)); perr == nil {
+				sseStat(pn, false)
+				sseWritten += int64(pn)
+				atLineStart = true
+				lastWrite = time.Now()
+				sincePad = 0
+				lastPad = time.Now()
+			}
+		}
 
 		wmu.Lock()
 		if n, err := w.Write([]byte(":" + strings.Repeat(" ", 8192) + "\n\n")); err == nil {
 			sseStat(n, false)
 			sseWritten += int64(n)
+			sincePad += int64(n)
 		}
+		// 连接建立时就把这一批补满：否则响应头与首帧一起卡在中间层，
+		// EventSource 迟迟拿不到 opened 事件，界面显示「无法访问此服务器」。
+		padNow()
 		doFlush()
 		lastWrite = time.Now()
 		wmu.Unlock()
@@ -1943,23 +1979,14 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 				if werr == nil {
 					sseStat(n, true)
 					sseWritten += int64(n)
+					sincePad += int64(n)
 					atLineStart = buf[n-1] == '\n'
 					lastWrite = time.Now()
-					// 经网关的流：首个事件到达时一次性补到 64KB，让中继立刻转发这一批
-					// （事件本身 + 注释填充）。只做一次，之后靠真实流量与 1KB/8s 保活。
-					if sseViaGw && !ssePrimed && sseWritten < ssePrimeTarget {
-						ssePrimed = true
-						fill := ssePrimeTarget - sseWritten
-						pad := ":" + strings.Repeat(" ", int(fill)-3) + "\n\n"
-						if !atLineStart {
-							pad = "\n" + pad
-						}
-						if pn, perr := w.Write([]byte(pad)); perr == nil {
-							sseStat(pn, false)
-							sseWritten += int64(pn)
-							atLineStart = true
-							lastWrite = time.Now()
-						}
+					// 经网关的流：距上次补齐已满 ssePadEvery 就再补一批（见 padNow 注释）。
+					// 补字节只发生在有真实事件写出的时刻，所以回复结束、连接空转时不会
+					// 继续烧流量，只剩下面的 1KB/8s 保活。
+					if sseViaGw && time.Since(lastPad) >= ssePadEvery {
+						padNow()
 					}
 					doFlush()
 				}

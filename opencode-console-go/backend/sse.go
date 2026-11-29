@@ -15,7 +15,16 @@ import (
 // 几十到几百字节，会一直卡在中间层，客户端 20–30 秒收不到响应头就判定失败并
 // 反复重连（日志里同一路径每 3 秒一条 start、旧连接还能挂 2 分钟）。SSE 注释行
 // （":" 开头）客户端一律忽略，用它把第一批数据补到 64KB，就能让首帧立刻到达。
+//
+// 实测 8KB 不够、64KB 有效，说明中继的攒批阈值在这之间。所以不止连接建立时补，
+// 每次「静默之后又有新数据」也要补 —— 否则连接虽然能建立，后面每段回复的首帧
+// 仍会卡住（用户看到的就是「点了发送要等 20–30 秒才出第一个字」）。
 const ssePrimeBytes = 64 << 10
+
+// ssePadEvery 是补字节的最小间隔：两条 pad 之间至少隔这么久，避免持续输出时
+// 每个增量都补一次 64KB。按 3 秒算，最坏约 21KB/s（约 1.3MB/min），只在经飞牛
+// 网关/中继访问时发生；局域网直连与端口直连完全不受影响。
+const ssePadEvery = 3 * time.Second
 
 // ssePrime 在已经写出 written 字节之后，补一条注释行把本次写出凑到
 // ssePrimeBytes，并立即 Flush；非网关连接原样返回。返回新的已写字节数。
@@ -151,7 +160,14 @@ func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) 
 	events++
 	// 经飞牛网关/中继时，把首帧和补足字节一起冲出去（中继按字节攒够才转发，
 	// 只发几百字节会让概览空白几十秒）。非网关连接这里不做任何事。
-	ssePrime(cw, int(cw.n), viaGw)
+	sincePad := int(cw.n)
+	sincePad = ssePrime(cw, sincePad, viaGw)
+	// 之后每秒一条状态只有两三百字节，中继同样会攒 20–30 秒才转发 —— 概览页打开
+	// 后头十几秒的 CPU/内存数字因此明显滞后。只在开头这段时间继续补：状态流是常驻
+	// 连接，长期按 64KB/3s 补会白白吃掉手机流量（约 21KB/s），而它的内容只是数字，
+	// 晚一点无所谓；真正需要低延迟的是对话流（见 proxy.go 的 SSE 分支）。
+	const padWindow = 15 * time.Second
+	lastPad := time.Now()
 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -161,8 +177,14 @@ func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			before := cw.n
 			sseSend(cw, "status", sseJSON(m.opencode.Status()))
 			events++
+			sincePad += int(cw.n - before)
+			if viaGw && time.Since(started) < padWindow && time.Since(lastPad) >= ssePadEvery {
+				sincePad = ssePrime(cw, sincePad, viaGw)
+				lastPad = time.Now()
+			}
 		}
 	}
 }
