@@ -68,6 +68,8 @@ PR 请填写模板里的自测项，并确认：
 2. 用户可见改动已写入 `docs/修改记录.md`；
 3. 涉及发布时已更新 `manifest` 的 `version` 与 `changelog`（`changelog` 只保留最近几个版本，保持简洁）。
 
+提交 PR 即视为同意以 [GPL-3.0](./LICENSE) 授权你的贡献。
+
 ## 发布流程
 
 1. 更新 `manifest`：`version`、`changelog`；
