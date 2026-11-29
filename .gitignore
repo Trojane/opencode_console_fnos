@@ -2,6 +2,8 @@
 *.exe
 *.fpk
 dist/
+dist-fpk/
+.build-*/
 
 # 依赖
 node_modules/
@@ -20,3 +22,7 @@ opencode-console-fpk/app/builtin-plugins/
 .idea/
 .vscode/
 *.log
+
+# Python（打包脚本）
+__pycache__/
+*.pyc

@@ -1,0 +1,78 @@
+# 贡献指南
+
+感谢愿意改进 OpenCode 控制台。先说明一点：这个项目直接管理宿主机上的 opencode 进程与目录，
+改动会同时影响「控制台界面」和「用户 NAS 上的数据」，所以请优先保证可复现、可回退。
+
+## 开发环境
+
+| 工具 | 版本 |
+| --- | --- |
+| Go | 1.27+ |
+| Node.js | 22.12+ |
+| Python | 3.9+（仅打包用） |
+
+前端依赖用 `npm ci` 安装（仓库带 `package-lock.json`，不要提交 `node_modules/`）。
+Go 后端没有 CGO 依赖，可在任意平台交叉编译到 `linux/amd64`、`linux/arm64`。
+
+## 常用命令
+
+```bash
+# 前端
+cd opencode-console-go/frontend
+npm ci
+npm run dev        # Vite 热更新
+npm run typecheck
+npm run lint
+npm test
+
+# 后端（Linux/macOS；Windows 上部分 syscall 只存在于 Linux，直接构建会失败）
+cd opencode-console-go/backend
+go vet ./...
+GOOS=linux go build ./...
+
+# 完整打包（前端 → 后端 → FPK）
+python3 tools/build.py --arch x86
+```
+
+`tools/build.py` 会自己完成 `npm ci`（首次）、`npm run build`、把 `dist` 拷进
+`backend/embed`、交叉编译并调用 `tools/build_fpk.py`。只改后端时加 `--skip-frontend`，
+只改打包脚本时加 `--skip-backend`。
+
+## 目录约定
+
+- `opencode-console-go/backend/`：Go 后端。新增 HTTP 路由时同时更新 `admin.go` 的路由表与前端 `serverapi/index.ts`。
+- `opencode-console-go/frontend/`：Vue 3 + TypeScript。组件放 `src/components/`，页面放 `src/views/`，状态放 `src/stores/`。
+- `opencode-console-fpk/`：FPK 外壳。`manifest` 是版本与元信息的唯一来源；生命周期脚本在 `cmd/`。
+- `tools/`：构建与打包脚本。打包必须可复现（固定 mtime、gzip mtime=0），不要引入当前时间。
+- `docs/修改记录.md`：用户可见的改动都要有记录；`docs/开发踩坑记录.md` 记录排查结论，避免重复踩坑。
+
+## 代码风格
+
+- TypeScript / Vue：2 空格缩进，单引号，不使用分号结尾（与现有文件保持一致）；组件内注释解释「为什么」，不要复述代码。
+- Go：`gofmt` 默认风格（tab 缩进）；错误信息用中文时保持与现有 `uiErr` 一致的措辞。
+- 用户可见文案必须同时提供中英文：中文键在 `useI18n.ts` 的中文段，英文键在英文段，键名相同。
+- 不要在前端硬编码端口、路径或版本号；从 `settings` / `runtime` / `manifest` 读取。
+
+## 提交与 PR
+
+提交信息用「版本号: 摘要」的形式（没有版本变化时用 `repo:` / `docs:` 前缀），例如：
+
+```
+2.3.30: 首条事件与补齐同批发送，修复中继模式又报无法访问
+docs: 补充 GitHub 发布流程
+```
+
+PR 请填写模板里的自测项，并确认：
+
+1. 没有提交构建产物（`dist/`、`backend/embed/` 下的前端文件、`app/bin/opencode-console`、`*.fpk`）；
+2. 用户可见改动已写入 `docs/修改记录.md`；
+3. 涉及发布时已更新 `manifest` 的 `version` 与 `changelog`（`changelog` 只保留最近几个版本，保持简洁）。
+
+## 发布流程
+
+1. 更新 `manifest`：`version`、`changelog`；
+2. 更新 `docs/修改记录.md`（版本小节 + 底部对照表）；
+3. `python3 tools/build.py --arch all`；
+4. 在飞牛设备上安装验证：打开控制台、下载/切换 opencode、发一条消息、卸载重装；
+5. 提交并打 tag（`v<version>`）；推送 tag 后 GitHub Actions 会自动构建 x86/arm 包并创建 Release。
+   tag 必须与 `manifest` 的 `version` 完全一致，否则工作流会直接失败。

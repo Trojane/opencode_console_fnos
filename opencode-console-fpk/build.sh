@@ -1,122 +1,22 @@
-#!/bin/bash
-set -eu
+#!/usr/bin/env bash
+# 兼容旧入口：实际构建逻辑在 tools/build.py（跨平台纯 Python 打包，无需 fnpack）。
+#
+#   ./build.sh                  # x86 包
+#   ./build.sh --arch arm       # ARM 包
+#   ./build.sh --arch all       # x86 + ARM
+#
+# 参数会原样透传，详见 `python3 tools/build.py --help`。
+set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-GO_SRC="${ROOT}/../opencode-console-go"
-cd "$ROOT"
 
-# ===== 版本号：只读 manifest，绝不改写 =====
-# manifest 是仓库里的静态源文件：版本号、changelog 都由人直接编辑它。
-# 构建脚本只读取，不做自动 +1、不覆盖 changelog、不改 README ——
-# 否则每构建一次，工作区就被改脏一次，版本号也不受控。
-CUR_VERSION=$(sed -n 's/^version=//p' manifest | head -1 | tr -d '\r')
-if [ -z "$CUR_VERSION" ]; then
-  echo "manifest 缺少 version= 字段" >&2
-  exit 1
-fi
-NEW_VERSION="$CUR_VERSION"
-echo "构建版本：${CUR_VERSION}（读取自 manifest）"
-
-# ===== 编译 Go 后端（前端已 embed 在 opencode-console-go/backend/embed）=====
-if command -v /usr/local/go1.27/bin/go >/dev/null 2>&1; then
-  GO_BIN=/usr/local/go1.27/bin/go
-elif command -v go >/dev/null 2>&1; then
-  GO_BIN=$(command -v go)
+if command -v python3 >/dev/null 2>&1; then
+  PY=python3
+elif command -v python >/dev/null 2>&1; then
+  PY=python
 else
-  echo "未找到 Go 工具链（需要 go 1.27+，沙箱路径 /usr/local/go1.27/bin/go）" >&2
+  echo "需要 Python 3.9+（找不到 python3 / python）" >&2
   exit 1
 fi
 
-export GOROOT="$(dirname "$GO_BIN" | xargs dirname)"
-export PATH="$(dirname "$GO_BIN"):$PATH"
-echo "使用工具链: $($GO_BIN version), GOROOT=$GOROOT"
-export GOCACHE="${GOCACHE:-/tmp/gocache_build}"
-export GOPATH="${GOPATH:-/tmp/gopath_build}"
-export GOFLAGS=-buildvcs=false
-
-mkdir -p "$ROOT/app/bin"
-# ===== 不再内置任何插件（2.2.6 起）=====
-# 以前会把 plugin/opencode-fnos-advanced 复制到 app/builtin-plugins 随包发布，
-# 并带一份 app/console-plugins/<id>/plugin.json 作为内置插件清单。用户要求
-# 「不再内置插件」：插件统一从控制台「插件」页上传安装，包里不再携带任何插件代码。
-# plugin/ 源码目录也已从本仓库移除，插件源码单独维护在 workbuddy/opencode_console_plugin。
-rm -rf "$ROOT/app/builtin-plugins" "$ROOT/app/console-plugins"
-# 当前主机架构二进制（fnpack platform=all 主包用）
-HOST_ARCH=$(uname -m)
-case "$HOST_ARCH" in
-  x86_64) GOARCH_HOST=amd64 ;;
-  aarch64|arm64) GOARCH_HOST=arm64 ;;
-  *) GOARCH_HOST=amd64 ;;
-esac
-echo "编译 Go 后端（${GOARCH_HOST}）..."
-( cd "$GO_SRC/backend" && CGO_ENABLED=0 GOARCH=$GOARCH_HOST go build -trimpath -ldflags='-s -w' \
-  -o "$ROOT/app/bin/opencode-console" . )
-chmod +x "$ROOT/app/bin/opencode-console"
-
-# ===== fnpack 打包 =====
-TOOLS_DIR="${ROOT}/.tools"
-mkdir -p "$TOOLS_DIR"
-FNPACK_BIN="${FNPACK_BIN:-}"
-if [ -z "$FNPACK_BIN" ] && command -v fnpack >/dev/null 2>&1; then
-  FNPACK_BIN=$(command -v fnpack)
-fi
-if [ -z "$FNPACK_BIN" ] && [ -x "${TOOLS_DIR}/fnpack" ]; then
-  FNPACK_BIN="${TOOLS_DIR}/fnpack"
-fi
-if [ -z "$FNPACK_BIN" ]; then
-  case "$(uname -s):$(uname -m)" in
-    Linux:x86_64)      URL="https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64" ;;
-    Linux:aarch64|Linux:arm64) URL="https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-arm" ;;
-    Darwin:x86_64)     URL="https://static2.fnnas.com/fnpack/fnpack-1.3.3-darwin-amd64" ;;
-    Darwin:arm64)      URL="https://static2.fnnas.com/fnpack/fnpack-1.3.3-darwin-arm64" ;;
-    *) echo "未找到 fnpack，且当前平台无法自动下载。请设置 FNPACK_BIN。" >&2; exit 1 ;;
-  esac
-  echo "下载官方 fnpack..."
-  curl -fsSL -o "${TOOLS_DIR}/fnpack" "$URL"
-  chmod +x "${TOOLS_DIR}/fnpack"
-  FNPACK_BIN="${TOOLS_DIR}/fnpack"
-fi
-
-chmod +x cmd/* app/bin/opencode-console
-
-# 每次构建前清理所有历史产物（含旧版本号），只保留本次生成的最新包
-rm -f "${ROOT}"/*.fpk
-
-cd "$ROOT/.."
-if [ "${FNPACK_SIGN:-0}" = "1" ]; then
-  "$FNPACK_BIN" build --directory "$ROOT"
-else
-  echo "未使用开发者证书，生成 --nosign 本地调试包。"
-  "$FNPACK_BIN" build --directory "$ROOT" --nosign
-fi
-
-cp -f "${ROOT}/../opencodeconsole.fpk" "${ROOT}/opencodeconsole.fpk"
-cp -f "${ROOT}/../opencodeconsole.fpk" "${ROOT}/opencodeconsole_${NEW_VERSION}.fpk"
-rm -f "${ROOT}/../opencodeconsole.fpk"
-
-# x86 / arm 分包：替换 Go 二进制为对应架构后重新打包
-for ARCH in amd64 arm64; do
-  TAG=$([ "$ARCH" = "amd64" ] && echo x86 || echo arm)
-  BUILD_DIR="${ROOT}/.build-${TAG}"
-  rm -rf "$BUILD_DIR"
-  mkdir -p "$BUILD_DIR"
-  (cd "$ROOT" && tar --exclude='.build-x86' --exclude='.build-arm' --exclude='*.fpk' -cf - .) | (cd "$BUILD_DIR" && tar -xf -)
-  echo "编译 ${ARCH} Go 后端..."
-  ( cd "$GO_SRC/backend" && CGO_ENABLED=0 GOARCH=$ARCH go build -trimpath -ldflags='-s -w' \
-    -o "$BUILD_DIR/app/bin/opencode-console" . )
-  # 只改临时副本的 platform（一个包只能填一个架构值）；os_min_version 等其它字段
-  # 一律沿用 manifest，不再在构建时覆盖。
-  sed -i "s/^platform=.*/platform=${TAG}/" "$BUILD_DIR/manifest"
-  cd "$ROOT/.."
-  if [ "${FNPACK_SIGN:-0}" = "1" ]; then
-    "$FNPACK_BIN" build --directory "$BUILD_DIR" >/dev/null
-  else
-    "$FNPACK_BIN" build --directory "$BUILD_DIR" --nosign >/dev/null
-  fi
-  cp -f "${ROOT}/../opencodeconsole.fpk" "${ROOT}/opencodeconsole_${TAG}_${NEW_VERSION}.fpk"
-  rm -f "${ROOT}/../opencodeconsole.fpk"
-  rm -rf "$BUILD_DIR"
-done
-
-echo "打包完成："
-ls -lh "${ROOT}"/opencodeconsole*.fpk
+exec "$PY" "${ROOT}/../tools/build.py" "$@"

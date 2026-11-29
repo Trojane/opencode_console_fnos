@@ -54,10 +54,10 @@ describe('pluginFilter', () => {
   })
 
   it('combines category and query', () => {
-    // 注意大小写：查询词统一 toLowerCase，`DSH-Better-Sidebar` 也匹配 "opencode-"。
+    // 查询词统一 toLowerCase 后做子串匹配：只有 `opencode-fnos-advanced` 含 "opencode-"，
+    // `DSH-Better-Sidebar` 虽同属停用状态但不匹配这个查询。
     expect(filterPlugins(list, 'disabled', 'opencode-').map((p) => p.name)).toEqual([
-      'opencode-fnos-advanced',
-      'DSH-Better-Sidebar'
+      'opencode-fnos-advanced'
     ])
     expect(filterPlugins(list, 'enabled', 'advanced')).toEqual([])
   })

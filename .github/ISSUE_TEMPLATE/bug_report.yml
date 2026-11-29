@@ -1,0 +1,86 @@
+name: Bug report
+description: 报告一个可复现的问题
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把「环境 + 复现步骤 + 日志」一次写全，能大幅缩短定位时间。
+        提交前请先搜索已有 issue，避免重复。
+
+  - type: input
+    id: app-version
+    attributes:
+      label: 控制台版本
+      description: 设置页或应用中心里显示的版本号，例如 2.3.30
+      placeholder: 2.3.30
+    validations:
+      required: true
+
+  - type: input
+    id: fnos-version
+    attributes:
+      label: 飞牛 fnOS 版本
+      placeholder: 1.1.8
+    validations:
+      required: true
+
+  - type: input
+    id: opencode-version
+    attributes:
+      label: opencode 版本
+      description: 概览页版本列表里当前选中的版本；未安装可写「未安装」
+      placeholder: 2.4.2
+
+  - type: dropdown
+    id: access
+    attributes:
+      label: 访问方式
+      options:
+        - 飞牛桌面 / 网关（/app/opencodeconsole）
+        - 端口直连（http://NAS:8099）
+        - 飞牛手机 App（FN Connect 中继）
+        - 飞牛手机 App（非局域网模式）
+        - 自定义域名反代
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开哪个页面、点了什么按钮开始，越具体越好
+      placeholder: |
+        1. 打开「设置 → 配对」
+        2. 点「配对设备」
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 有报错提示请附原文（不要截图里看不清就省略）
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 控制台「日志」页里对应时间段的几行即可；注意先删掉域名、令牌等敏感信息
+      render: text
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 截图、浏览器/手机型号、是否开了远程访问、是否用了代理等
