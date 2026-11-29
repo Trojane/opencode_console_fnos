@@ -169,7 +169,7 @@ python tools/build_fpk.py
 cd opencode-console-go/backend
 go build ./...
 
-# 前端热更新（Vite 代理到本机后端）
+# 前端热更新（Vite 开发服务器；/api、/terminal 需要自行代理到本机运行的后端）
 cd opencode-console-go/frontend
 npm run dev
 ```
