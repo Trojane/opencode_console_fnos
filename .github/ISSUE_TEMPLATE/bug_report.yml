@@ -12,8 +12,8 @@ body:
     id: app-version
     attributes:
       label: 控制台版本
-      description: 设置页或应用中心里显示的版本号，例如 2.3.30
-      placeholder: 2.3.30
+      description: 设置页或应用中心里显示的版本号，例如 1.0.0
+      placeholder: 1.0.0
     validations:
       required: true
 

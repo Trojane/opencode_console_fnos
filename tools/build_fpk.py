@@ -225,7 +225,7 @@ for field in ("appname", "display_name", "desc", "source", "maintainer", "os_min
 if not port_ok:
     sys.exit("自检失败：cmd/main 里没有 TARGET_PORT:-14567（是不是又复用了旧包？）")
 # 这两项是「原生目录选择器 + TRIM_API_TOKEN」的前置条件，缺了目录页会报
-# TRIM_API_TOKEN not set、pickUserFile 抛 NotSupportedInExtensionHost。2.3.4 由自检兜住。
+# TRIM_API_TOKEN not set、pickUserFile 抛 NotSupportedInExtensionHost，由自检兜住。
 if "micro_app=true" not in packed:
     sys.exit("自检失败：manifest 缺少 micro_app=true（JS SDK / TRIM_API_TOKEN 依赖）")
 if '"api-scope"' not in resource_raw:
@@ -235,7 +235,7 @@ if icon_headers.get("ICON.PNG") != (64, 64):
 if icon_headers.get("ICON_256.PNG") != (256, 256):
     sys.exit(f"自检失败：ICON_256.PNG 不是 256×256（实际 {icon_headers.get('ICON_256.PNG')}）")
 if "wizard/install" in names:
-    # 2.3.21 起安装向导文件被移除（应用中心不接受零步骤向导）。
+    # 安装向导文件已移除（应用中心不接受零步骤向导）。
     # 若以后加回来，只允许放说明，不允许收集字段。
     try:
         steps = json.loads(install_raw)
