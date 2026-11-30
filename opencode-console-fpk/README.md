@@ -24,13 +24,14 @@
 
 ```bash
 # 全流程：前端构建 → 内嵌 → 交叉编译 → 打包（需要 Go 1.27+、Node 22.12+、Python 3.9+）
-python tools/build.py --arch all --out-dir dist-fpk
+python tools/build.py --out-dir dist-fpk
 
 # 只重新打包（前端与二进制都已就绪）
 python tools/build_fpk.py --platform x86 --out-dir dist-fpk
 ```
 
-产物为 `opencodeconsole_<arch>_<version>.fpk`（`arch` = `x86` / `arm`）。
+产物为 `opencodeconsole_<arch>_<version>.fpk`，对外只发布 `arch=x86`。`--platform arm`
+仍可用于自行构建，但项目不做 ARM 适配与验证。
 包是 gzip 压缩的 tar，内部含 `app.tgz`，不是 zip；打包过程固定 mtime 与 gzip 头，
 同样的输入会得到逐字节相同的产物。
 

@@ -3,7 +3,7 @@
 
 用法：
     python tools/build_fpk.py                    # x86（读取 manifest 的 platform）
-    python tools/build_fpk.py --platform arm     # 打 ARM 包（需要先编 arm64 二进制）
+    python tools/build_fpk.py --platform arm     # 打 ARM 包（自行构建用，需先编 arm64 二进制；不对外发布）
     python tools/build_fpk.py --out-dir dist     # 自定义输出目录
 
 输出：<仓库上一级>/opencodeconsole_<platform>_<manifest 版本>.fpk

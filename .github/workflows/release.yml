@@ -34,8 +34,8 @@ jobs:
           go-version-file: opencode-console-go/backend/go.mod
           cache-dependency-path: opencode-console-go/backend/go.sum
 
-      - name: Build x86 + arm packages
-        run: python3 tools/build.py --arch all --out-dir dist-fpk
+      - name: Build FPK (x86)
+        run: python3 tools/build.py --out-dir dist-fpk
 
       - name: Checksums
         run: cd dist-fpk && sha256sum *.fpk > SHA256SUMS.txt && cat SHA256SUMS.txt

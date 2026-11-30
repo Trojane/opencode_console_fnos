@@ -8,9 +8,9 @@
   4. 打包：调用 tools/build_fpk.py 生成 FPK，并打印 SHA-256。
 
 用法：
-    python tools/build.py                 # x86 包（默认）
-    python tools/build.py --arch arm      # ARM 包（需要 arm64 Go 工具链，天然支持交叉编译）
-    python tools/build.py --arch all      # x86 + arm 各一个包
+    python tools/build.py                 # x86 包（默认，也是唯一对外发布的架构）
+    python tools/build.py --arch arm      # ARM 包（自行构建用，不对外发布；需要 arm64 Go 工具链）
+    python tools/build.py --arch all      # x86 + arm 各一个包（自行构建用）
     python tools/build.py --skip-frontend # 复用已有 dist（只改后端时用）
     python tools/build.py --skip-backend  # 只重新打包（二进制已就绪）
     python tools/build.py --out-dir dist  # 输出目录，默认仓库上一级
@@ -122,6 +122,7 @@ def sha256(path):
 
 def main():
     parser = argparse.ArgumentParser(description="构建 opencodeconsole FPK")
+    # 只对外发布 x86；arm 编译能力保留，方便自行构建（见 README「构建」一节）。
     parser.add_argument("--arch", choices=["x86", "arm", "all"], default="x86")
     parser.add_argument("--skip-frontend", action="store_true", help="复用已有 frontend/dist")
     parser.add_argument("--skip-backend", action="store_true", help="跳过 Go 编译（二进制已就绪）")

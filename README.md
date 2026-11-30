@@ -187,7 +187,7 @@ opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/ope
 
 | 工具 | 版本 | 用途 |
 | --- | --- | --- |
-| Go | 1.27+ | 后端编译（交叉编译到 `linux/amd64`、`linux/arm64`） |
+| Go | 1.27+ | 后端编译（交叉编译到 `linux/amd64`；本项目只发布 x86 包） |
 | Node.js | 22.12+ | 前端构建；运行时由飞牛提供 Node 24 用于安装 opencode |
 | Python | 3.9+ | 打包脚本（不依赖官方 fnpack） |
 
@@ -199,10 +199,13 @@ opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/ope
 ### 一键构建（推荐）
 
 ```bash
-python tools/build.py                 # x86 包
-python tools/build.py --arch arm      # ARM 包
-python tools/build.py --arch all      # 两个架构各一个包
+python tools/build.py                 # x86 包（默认，也是唯一对外发布的架构）
+python tools/build.py --arch arm      # ARM 包（自行构建用，不对外发布）
+python tools/build.py --arch all      # 两个架构各一个包（自行构建用）
 ```
+
+> 本项目只适配并发布 x86（amd64）包。`--arch arm` 仍可用（Go 天然支持交叉编译到
+> `linux/arm64`），但 ARM 包不做适配验证、不归档、不发 Release。
 
 脚本依次完成：`npm ci`（`node_modules` 不存在时）/ `npm run build` → 清空并复制 `dist` 到
 `backend/embed` → `GOOS=linux` 交叉编译 → 调 `tools/build_fpk.py` 打包 → 打印产物大小与
@@ -213,7 +216,7 @@ SHA-256。**顺序不能颠倒**：先编后拷会让二进制里缺前端资源
 | `--skip-frontend` | 复用已有 `frontend/dist`（只改后端时） |
 | `--skip-backend` | 跳过 Go 编译（二进制已就绪，只重新打包） |
 | `--out-dir DIR` | 输出目录，默认仓库上一级 |
-| `--arch x86\|arm\|all` | 目标架构，默认 `x86` |
+| `--arch x86\|arm\|all` | 目标架构，默认 `x86`（对外发布只用 x86） |
 
 `GO_BIN` / `NPM_BIN` 可覆盖可执行文件路径（例如 Go 不在 `PATH` 里时）。
 `opencode-console-fpk/build.sh` 是同一入口的薄包装。
@@ -235,7 +238,7 @@ cp -R ../frontend/dist/* embed/
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
   -o ../../opencode-console-fpk/app/bin/opencode-console .
 
-# 4. 打包（可加 --platform arm）
+# 4. 打包（可加 --platform arm 自行构建 arm 包）
 cd ../..
 python tools/build_fpk.py
 ```

@@ -12,7 +12,8 @@
 | Python | 3.9+（仅打包用） |
 
 前端依赖用 `npm ci` 安装（仓库带 `package-lock.json`，不要提交 `node_modules/`）。
-Go 后端没有 CGO 依赖，可在任意平台交叉编译到 `linux/amd64`、`linux/arm64`。
+Go 后端没有 CGO 依赖，可在任意平台交叉编译到 `linux/amd64`（对外只发布 x86 包；
+`linux/arm64` 仍可自行编译，但项目不做 ARM 适配与验证）。
 
 ## 常用命令
 
@@ -75,7 +76,7 @@ PR 请填写模板里的自测项，并确认：
 
 1. 更新 `manifest`：`version`、`changelog`；
 2. 更新 `docs/修改记录.md`（版本小节 + 底部对照表）；
-3. `python3 tools/build.py --arch all`；
+3. `python3 tools/build.py`（只出 x86 包）；
 4. 在飞牛设备上安装验证：打开控制台、下载/切换 opencode、发一条消息、卸载重装；
-5. 提交并打 tag（`v<version>`）；推送 tag 后 GitHub Actions 会自动构建 x86/arm 包并创建 Release。
+5. 提交并打 tag（`v<version>`）；推送 tag 后 GitHub Actions 会自动构建 x86 包并创建 Release。
    tag 必须与 `manifest` 的 `version` 完全一致，否则工作流会直接失败。
