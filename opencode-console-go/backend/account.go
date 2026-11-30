@@ -162,43 +162,14 @@ var accountAttempts struct {
 
 // accountHTTPClient 返回平台请求用的客户端。
 //
-// 出网策略与 opencode 对齐：走设置页的「代理opencode」（换来的 token 就是给 opencode 用的，opencode 自己也是
-// 经那套环境变量出网）；关闭时直连（探针实测本机可直连 platform.deepseek.com）。
+// 出网策略与版本列表、插件市场一致：走设置页的代理开关（见 httpclient.go）；
+// 关闭时直连，回环地址始终直连。
 //
-// **包级复用同一个 client**：核验轮询在 5 秒窗口里最多打 20 次请求、状态查询一次要打 2 次，
-// 每次新建 Transport 就等于每次新建一个连接池（且都不关）。代理配置变化时按 key 重建，
-// 并把旧 client 的空闲连接收掉。
-var accountHTTPClientCache struct {
-	sync.Mutex
-	key    string
-	client *http.Client
-}
-
+// **包级复用同一个 Transport**：核验轮询在 5 秒窗口里最多打 20 次请求、状态查询一次
+// 要打 2 次，每次新建 Transport 就等于每次新建一个连接池（且都不关）。代理配置变化时
+// outboundTransport 会重建并收掉旧池的空闲连接。
 func accountHTTPClient() *http.Client {
-	cfg := GetConfig()
-	key := ""
-	if cfg.ProxyEnabled {
-		key = strings.TrimSpace(cfg.ProxyAddr)
-	}
-	accountHTTPClientCache.Lock()
-	defer accountHTTPClientCache.Unlock()
-	if accountHTTPClientCache.client != nil && accountHTTPClientCache.key == key {
-		return accountHTTPClientCache.client
-	}
-	tr := &http.Transport{MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second}
-	if key != "" {
-		if u, err := url.Parse(key); err == nil {
-			tr.Proxy = http.ProxyURL(u)
-		}
-	}
-	if old := accountHTTPClientCache.client; old != nil {
-		if oldTr, ok := old.Transport.(*http.Transport); ok {
-			oldTr.CloseIdleConnections()
-		}
-	}
-	accountHTTPClientCache.key = key
-	accountHTTPClientCache.client = &http.Client{Timeout: accountHTTPTimeout, Transport: tr}
-	return accountHTTPClientCache.client
+	return outboundClient(accountHTTPTimeout)
 }
 
 // accountPlatformPost 调一个平台端点，并按 opencode 的 envelope 约定取 biz_data。

@@ -577,10 +577,10 @@ func (m *ServerManager) npmCacheDir() string {
 
 // mirrorClient 构造访问 npm 镜像源的 HTTP 客户端：单次请求 5 秒上限。
 //
-// 刻意直连、不走「代理opencode」开关：那个开关只作用于 opencode 进程自身的出网，
-// 国内镜像源经代理反而更慢或不可达。
+// 走「加速设置」里配置的代理（见 httpclient.go）：把源切到官方源时，NAS 往往只能
+// 经代理出网；国内镜像源一般直连即可，代理开着也只是多一跳。回环地址始终直连。
 func mirrorClient() *http.Client {
-	return &http.Client{Timeout: opencodeMirrorTimeout}
+	return outboundClient(opencodeMirrorTimeout)
 }
 
 // fetchMirrorPackument 从某个镜像源读取指定包的版本元数据（versions + dist-tags）。

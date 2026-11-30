@@ -656,7 +656,7 @@ func (ix *notesIndex) fetchAll() (map[string]releaseNotes, error) {
 		githubAPIBase, ix.repo.owner, ix.repo.name, ix.perPage)
 	client := ix.client()
 	if client == nil {
-		client = &http.Client{Timeout: ix.timeout}
+		client = outboundClient(ix.timeout)
 	}
 	req, err := http.NewRequest("GET", apiURL, nil)
 	if err != nil {
@@ -765,10 +765,12 @@ func stripNotesNav(block string) string {
 // --- HTTP 客户端 ---
 
 // httpClientForUpdate 构造用于「元数据拉取」（GitHub release notes / npm registry）
-// 的 HTTP 客户端，带 60s 总超时。控制台不再下载更新包，因此没有「代理/直连双通路」
-// 那套逻辑，也不需要代理探测。
+// 的 HTTP 客户端，带 60s 总超时。
+//
+// 与版本列表、插件市场共用 outboundClient：这些请求都要出网，代理开关必须对它们
+// 同样生效，否则选了官方源或 GitHub 被墙时控制台自己先失败。
 func (m *UpdateManager) httpClientForUpdate() *http.Client {
-	return &http.Client{Timeout: 60 * time.Second}
+	return outboundClient(60 * time.Second)
 }
 
 // --- 检测主流程 ---

@@ -24,9 +24,11 @@ type AppConfig struct {
 	// 「opencode 端口」的对偶（opencode 只监听本机，由反代转发），因此改端口只影响反代自身：
 	// 保存后立即重新绑定（见 rebindProxyPort），不需要重启 opencode 或控制台。
 	ProxyPort int `json:"proxyPort"`
-	// ProxyEnabled 是设置页「代理opencode」开关：只影响 opencode 进程自身的出网环境变量
-	// （见 opencode.go 的 buildEnv）。控制台自身的版本检测与 opencode 版本安装、插件安装都
-	// 直连各自的数据源，不走这个代理。
+	// ProxyEnabled 是设置页「代理 opencode 与控制台」开关：
+	//   - opencode 进程：注入 http_proxy/https_proxy 等环境变量（见 buildEnv）；
+	//   - 控制台自身：版本列表、插件市场、Release 说明、渠道测速、账号平台等出网请求
+	//     走 outboundClient（见 httpclient.go）。控制台不再下载更新包，但版本与插件
+	//     安装要访问 npm 源，所以同样受这个开关影响。回环地址始终直连。
 	ProxyEnabled bool   `json:"proxyEnabled"`
 	ProxyAddr    string `json:"proxyAddr"`
 	// NpmRegistry 是设置页「npm 镜像源」选中的源，取值是 npmMirrors 里的 Slug

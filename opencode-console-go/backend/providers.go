@@ -1522,7 +1522,8 @@ func fetchProviderModels(baseURL, protocol, apiKey string) ([]providerFetchedMod
 	default:
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	client := &http.Client{Timeout: 20 * time.Second}
+	// 渠道在公网（OpenAI/Anthropic/中转站），与版本列表一样要走「加速设置」的代理。
+	client := outboundClient(20 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("请求渠道失败：%v", err)

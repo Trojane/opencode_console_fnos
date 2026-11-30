@@ -1371,8 +1371,9 @@ func (m *OpencodeManager) buildEnv() []string {
 	// 覆盖），却会让 node 在启动时解析 HTTP_PROXY/HTTPS_PROXY —— 遇到无法解析的值（漏写
 	// scheme 的 127.0.0.1:7890、空白等）node 直接以 ERR_INVALID_URL 退出，opencode 随之完全起
 	// 不来；而 opencode 自身对这类值只是报告并跳过，继续直连。
-	// 注意：这里是「代理opencode」开关（ProxyEnabled），只影响 opencode 进程自身的出网；
-	// 控制台自身不下载更新包，opencode 版本与插件安装也直连 npm 镜像源，与这里无关。
+	// 注意：这里只负责把代理注入 opencode 子进程的环境变量；控制台自身的出网请求
+	// （版本列表、插件市场、渠道测速等）由 httpclient.go 读取同一个 ProxyEnabled/ProxyAddr，
+	// 两者共用设置页的同一个开关，但互不依赖。
 	if cfg.ProxyEnabled && cfg.ProxyAddr != "" {
 		set("http_proxy=", cfg.ProxyAddr)
 		set("https_proxy=", cfg.ProxyAddr)
