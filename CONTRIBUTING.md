@@ -78,5 +78,6 @@ PR 请填写模板里的自测项，并确认：
 2. 更新 `docs/修改记录.md`（版本小节 + 底部对照表）；
 3. `python3 tools/build.py`（只出 x86 包）；
 4. 在飞牛设备上安装验证：打开控制台、下载/切换 opencode、发一条消息、卸载重装；
-5. 提交并打 tag（`v<version>`）；推送 tag 后 GitHub Actions 会自动构建 x86 包并创建 Release。
-   tag 必须与 `manifest` 的 `version` 完全一致，否则工作流会直接失败。
+5. 提交并打 tag（`v<version>`）推送，然后在 GitHub 上创建并发布该 Release；Release 发布后
+   工作流会自动构建 x86 包并作为附件上传。tag 必须与 `manifest` 的 `version` 完全一致，
+   否则工作流会直接失败。

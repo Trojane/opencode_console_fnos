@@ -1,27 +1,42 @@
 name: Release
 
+# 只在「发布 Release」时跑：在 GitHub 上创建并发布一个 Release（tag 形如 v1.0.5），
+# 这里自动构建 x86 安装包并挂到这个 Release 上。
+# 也可以在 Actions 页面手动触发，用来给已有 Release 补包。
 on:
-  push:
-    tags:
-      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要补包的 Release tag（例如 v1.0.5）
+        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   release:
-    name: Build and publish FPK
+    name: Build and attach FPK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
 
       - name: Check tag matches manifest version
         run: |
           version=$(sed -n 's/^version=//p' opencode-console-fpk/manifest | head -1 | tr -d '\r')
-          test "v${version}" = "${GITHUB_REF_NAME}" || {
-            echo "tag ${GITHUB_REF_NAME} does not match manifest version ${version}" >&2
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          if [ "v${version}" != "${tag}" ]; then
+            echo "::error::tag ${tag} does not match manifest version ${version}"
             exit 1
-          }
+          fi
+          echo "building ${tag}"
 
       - uses: actions/setup-node@v4
         with:
@@ -42,7 +57,8 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
           files: |
             dist-fpk/*.fpk
             dist-fpk/SHA256SUMS.txt
+          fail_on_unmatched_files: true

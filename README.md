@@ -321,10 +321,10 @@ npm test
 
 1. 更新 `opencode-console-fpk/manifest` 的 `version` 与 `changelog`；
 2. 在 `docs/修改记录.md` 增加对应小节与版本对照表行；
-3. `python tools/build.py --arch all`；
+3. `python tools/build.py`（只出 x86 包）；
 4. 在飞牛设备上安装验证：打开控制台、下载/切换 opencode、发一条消息、卸载重装；
-5. 打 tag（`v<版本>`）推送到 GitHub，Release 工作流会校验 tag 与 manifest 一致后自动构建并
-   上传两个架构的 FPK。
+5. 推 tag（`v<版本>`）到 GitHub，然后在 GitHub 上创建并发布对应 Release：工作流会校验 tag 与
+   manifest 的 `version` 一致，自动构建 x86 包并挂到该 Release 上（含 `SHA256SUMS.txt`）。
 
 ## 许可
 
