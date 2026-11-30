@@ -7,7 +7,7 @@
 // 注意：这是**展示用**的常量，与后端更新链路里的仓库地址无关，不要互相替换。
 export const repoSlugs = {
   // 本仓库（控制台与增强插件的源码；设置页「关于」弹窗用它）
-  console: 'shuangji66/opencode',
+  console: 'Trojane/opencode_console_fnos',
   // opencode 服务：官方仓库（版本来自 npm 的 opencode-ai 包）
   opencode: 'anomalyco/opencode',
   // 插件市场：opencode-market
