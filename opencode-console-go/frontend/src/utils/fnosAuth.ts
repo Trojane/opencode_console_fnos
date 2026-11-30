@@ -30,6 +30,16 @@ export interface FnosAuthReturn {
 /** sessionStorage 里待校验的 state（同一次 WebView 内跨整页跳转仍然有效）。 */
 const AUTH_STATE_KEY = 'opencode:fnos-app-auth-state'
 
+/**
+ * 本次授权的用途。同一条授权通路既服务于「添加授权目录」，也服务于「修改备份目录」——
+ * 后者选中目录后要把路径写进备份目录配置（并触发旧备份迁移），所以整页跳转回来时
+ * 必须知道这次是为了什么。
+ */
+export type FnosAuthPurpose = 'authorize' | 'backup-dir'
+
+/** sessionStorage 里记着本次授权的用途（与 AUTH_STATE_KEY 同生命周期）。 */
+const AUTH_PURPOSE_KEY = 'opencode:fnos-auth-purpose'
+
 /** 授权页回传、需要从控制台 URL 上清理掉的参数。 */
 const AUTH_RETURN_PARAMS = ['status', 'method', 'appName', 'state', 'path', 'error'] as const
 
@@ -104,6 +114,27 @@ export function takeFnosAuthState(): string {
     return state
   } catch {
     return ''
+  }
+}
+
+/** 记住本次授权的用途；没记过时按「添加授权目录」处理。 */
+export function rememberFnosAuthPurpose(purpose: FnosAuthPurpose): void {
+  try {
+    if (purpose === 'backup-dir') sessionStorage.setItem(AUTH_PURPOSE_KEY, purpose)
+    else sessionStorage.removeItem(AUTH_PURPOSE_KEY)
+  } catch {
+    /* 存储不可用时退回默认用途 */
+  }
+}
+
+/** 取出并清掉本次授权的用途；没记过时返回 authorize。 */
+export function takeFnosAuthPurpose(): FnosAuthPurpose {
+  try {
+    const v = sessionStorage.getItem(AUTH_PURPOSE_KEY)
+    sessionStorage.removeItem(AUTH_PURPOSE_KEY)
+    return v === 'backup-dir' ? 'backup-dir' : 'authorize'
+  } catch {
+    return 'authorize'
   }
 }
 

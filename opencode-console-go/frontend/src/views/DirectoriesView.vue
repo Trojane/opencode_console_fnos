@@ -13,8 +13,10 @@ import {
   buildFnosAuthURL,
   fnosAuthReturnURL,
   readFnosAuthReturn,
+  rememberFnosAuthPurpose,
   rememberFnosAuthState,
   stripFnosAuthReturn,
+  takeFnosAuthPurpose,
   takeFnosAuthState,
 } from '@/utils/fnosAuth'
 import { randomId } from '@/utils/randomId'
@@ -57,6 +59,11 @@ const backupDirConverted = ref('')
 // 默认备份目录（<数据目录>/backup），用于弹窗里「留空 = 恢复默认」的提示。
 const backupDirDefault = ref('')
 const backupDirDialogVisible = ref(false)
+// 正在选/改备份目录（防重复点击）
+const backupDirBusy = ref(false)
+// 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
+// 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
+let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
 
 // 移除授权目录的确认弹窗状态（确认框由 ConfirmDialog 自己锁滚动/焦点）
 const removeDirDialogVisible = ref(false)
@@ -169,6 +176,44 @@ async function loadBackupDir() {
   }
 }
 
+// 把选中的目录设为备份目录。后端会顺带把旧目录里的备份包搬过来，响应里的
+// migrated / failed 与手动填写弹窗（BackupDirDialog）同一套提示。
+async function applyBackupDir(next: string) {
+  try {
+    const res = await api.setBackupDir(next)
+    const moved = res.migrated ?? 0
+    const failed = res.failed?.length ?? 0
+    if (failed > 0) {
+      toast.show(t('directory_backup_dir_migrate_partial', { n: moved, f: failed }), 'error', 6000)
+    } else if (moved > 0) {
+      toast.show(t('directory_backup_dir_migrate_done', { n: moved }), 'success', 4000)
+    } else {
+      toast.show(t('directory_backup_dir_saved'), 'success')
+    }
+    await loadBackupDir()
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  }
+}
+
+// 「备份目录 → 修改」：直接弹飞牛原生目录选择器，选中即保存。
+// 用选择器而不是让用户手填路径：选目录的同时平台会把该目录授权给本应用，手填的路径
+// 控制台进程往往没有读写权限。需要手填（或留空恢复默认）时走旁边的「手动填写」。
+async function chooseBackupDir() {
+  if (backupDirBusy.value) return
+  backupDirBusy.value = true
+  try {
+    const picked = await openPicker('backup-dir')
+    if (picked) {
+      // 选目录的同时平台也把它授权给了本应用，授权列表跟着刷新
+      void store.load()
+      await applyBackupDir(picked)
+    }
+  } finally {
+    backupDirBusy.value = false
+  }
+}
+
 // 备份目录改完（弹窗已保存到后端）：重新取一次路径与语义路径，卡片立即反映新位置。
 async function onBackupDirSaved() {
   await loadBackupDir()
@@ -196,6 +241,7 @@ function handleFnosAuthReturn() {
   if (!result) return
 
   const expected = takeFnosAuthState()
+  const purpose = takeFnosAuthPurpose()
   stripFnosAuthReturn()
 
   if (expected && result.state !== expected) {
@@ -204,6 +250,11 @@ function handleFnosAuthReturn() {
   }
 
   if (result.status === 'success') {
+    // 这次授权是为了改备份目录：平台已把目录授权给本应用，这里把它设为备份目录。
+    if (purpose === 'backup-dir' && result.path[0]) {
+      void applyBackupDir(result.path[0])
+      return
+    }
     toast.show(t('directory_auth_success'), 'success')
     return
   }
@@ -221,10 +272,18 @@ function handleAuthCallback(event: MessageEvent) {
   // 独立 Web 环境下通过 OAuth 授权页回传的结果
   if (result) {
     if (result.status === 'success' && result.method === 'pickUserFile') {
+      const purpose = popupPurpose
+      popupPurpose = 'authorize'
       store.load()
+      // 这次弹窗是为了改备份目录：同上，选中即保存
+      if (purpose === 'backup-dir' && result.path?.[0]) {
+        void applyBackupDir(result.path[0])
+        return
+      }
       toast.show(t('directory_auth_success'), 'success')
       return
     }
+    popupPurpose = 'authorize'
     if (result.status === 'cancel' || result.error === 'access_denied') {
       toast.show(t('directory_auth_cancel'), 'info')
       return
@@ -236,7 +295,7 @@ function handleAuthCallback(event: MessageEvent) {
 
 // 飞牛 App（1.38.0 之前）：把内置 WebView 当作「独立 Web」，打开平台的目录授权页。
 // 授权完成后平台整页跳回本页，结果由 onMounted 里的 handleFnosAuthReturn 消费。
-async function startFnosAppAuth() {
+async function startFnosAppAuth(purpose: 'authorize' | 'backup-dir') {
   let appName = settings.runtime?.appName || ''
   if (!appName) {
     await settings.load()
@@ -249,6 +308,7 @@ async function startFnosAppAuth() {
 
   const state = randomId()
   rememberFnosAuthState(state)
+  rememberFnosAuthPurpose(purpose)
   const url = buildFnosAuthURL({
     appName,
     redirectUri: fnosAuthReturnURL(),
@@ -279,14 +339,28 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   })
 }
 
-async function openPicker() {
+// 页头「添加」：选中目录后刷新授权列表。
+async function onAddDirClick() {
+  if (await openPicker('authorize')) {
+    await store.load()
+    toast.show(t('directory_auth_success'), 'success')
+  }
+}
+
+// 打开飞牛原生目录选择器。purpose 说明这次选目录是为了什么：
+//   - authorize：「添加」授权目录（默认）——选中后目录出现在列表里；
+//   - backup-dir：「备份目录 → 修改」——选中后设为备份目录。
+// 只有宿主桥接的原生选择器能把选中路径直接返回给调用方；两条网页授权通路要么整页
+// 跳转、要么开新窗口，结果分别由 handleFnosAuthReturn / handleAuthCallback 按用途处理，
+// 此时返回 null。
+async function openPicker(purpose: 'authorize' | 'backup-dir' = 'authorize'): Promise<string | null> {
   // 飞牛 App（1.38.0 之前或版本未知）：官方桥接的 pickUserFile 会按「应用共享授权」
   // 处理并报应用鉴权异常（个人目录授权不可用），改走平台的网页授权通路。
   // 1.38.0 起官方已修复，继续走下面的原生选择器（App 内 SDK 的 isWeb 为 false，
   // 不会命中 isStandaloneWeb 的网页授权分支）。
   if (fnosAppNeedsWebDirectoryAuth()) {
-    await startFnosAppAuth()
-    return
+    await startFnosAppAuth(purpose)
+    return null
   }
 
   // 顶层浏览器（非 fnOS 桌面 iframe）没有宿主桥接，只能走网页授权。授权页必须在
@@ -307,7 +381,7 @@ async function openPicker() {
   if (!sdk) {
     authWindow?.close()
     toast.show(t('directory_host_bridge_lost'), 'error')
-    return
+    return null
   }
   try {
     if (sdk.isStandaloneWeb) {
@@ -321,7 +395,7 @@ async function openPicker() {
       if (!appName) {
         authWindow?.close()
         toast.show(t('directory_appid_missing'), 'error')
-        return
+        return null
       }
       // 回调地址指向本应用基路径下的 callback.html（由后端托管提供）
       const basePath = document.baseURI ? new URL(document.baseURI).pathname.replace(/\/$/, '') : ''
@@ -347,32 +421,35 @@ async function openPicker() {
         authWindow = window.open(url, '_blank')
         if (!authWindow) {
           toast.show(t('directory_auth_popup_blocked'), 'error', 5000)
-          return
+          return null
         }
       }
+      // 授权窗口已打开：回传时按这个用途处理结果
+      popupPurpose = purpose
       toast.show(t('directory_open_window'), 'info', 4000)
+      return null
     } else {
       // iframe/桥接模式（含飞牛 App 原生 WebView）：SDK 选择用户文件并授权给当前应用。
       // 顶层浏览器预开的空白窗口在这里没有用，先关掉，避免留下一个空白标签页。
       authWindow?.close()
+      const isBackup = purpose === 'backup-dir'
       const result = await withTimeout(
         sdk.pickUserFile({
           directory: true,
-          title: t('directory_pick_title'),
-          okText: t('directory_pick_ok'),
+          title: isBackup ? t('directory_backup_dir_pick_title') : t('directory_pick_title'),
+          okText: isBackup ? t('directory_backup_dir_pick_ok') : t('directory_pick_ok'),
           sidebarGroup: ['myFiles', 'external', 'favorites', 'team'],
         }),
         30_000,
         t('directory_pick_timeout'),
       )
-      if (result?.data?.length) {
-        await store.load()
-        toast.show(t('directory_auth_success'), 'success')
-      }
+      // 用户取消时没有数据，静默返回 null
+      return result?.data?.[0] || null
     }
   } catch (err) {
     authWindow?.close()
     toast.show(uiErrText(err, t('common_op_failed')), 'error')
+    return null
   }
 }
 
@@ -415,7 +492,7 @@ onBeforeUnmount(() => {
         ></span>
         {{ t('directory_backup') }}
       </button>
-      <button class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0" @click="openPicker()">{{ t('directory_add') }}</button>
+      <button class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0" @click="onAddDirClick">{{ t('directory_add') }}</button>
     </PageHeader>
 
     <!-- 工作目录已改、但正在运行的 opencode 还是旧目录（cwd 在 exec 时固定）：
@@ -477,9 +554,15 @@ onBeforeUnmount(() => {
           >{{ t('directory_open') }}</button>
           <button
             class="g-btn-secondary h-8 px-3 text-xs"
-            :title="t('directory_backup_dir_edit')"
-            @click="backupDirDialogVisible = true"
+            :title="t('directory_backup_dir_edit_hint')"
+            :disabled="backupDirBusy"
+            @click="chooseBackupDir"
           >{{ t('directory_backup_dir_edit') }}</button>
+          <button
+            class="g-btn-secondary h-8 px-3 text-xs"
+            :title="t('directory_backup_dir_manual_hint')"
+            @click="backupDirDialogVisible = true"
+          >{{ t('directory_backup_dir_manual') }}</button>
         </div>
       </div>
 

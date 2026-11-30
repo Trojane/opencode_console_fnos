@@ -406,6 +406,11 @@ const zh = {
   directory_backup_dir_migrate_done: '备份目录已更新，已迁移 {n} 个备份文件',
   directory_backup_dir_save: '保存',
   directory_backup_dir_cancel: '取消',
+  directory_backup_dir_manual: '手动填写',
+  directory_backup_dir_edit_hint: '打开飞牛目录选择器，选中后立即生效',
+  directory_backup_dir_manual_hint: '自己输入路径，留空恢复默认目录',
+  directory_backup_dir_pick_title: '选择备份目录',
+  directory_backup_dir_pick_ok: '选择',
 
   // 插件管理
   plugin_title: '插件管理',
@@ -1337,6 +1342,11 @@ const en: Record<keyof typeof zh, string> = {
   directory_backup_dir_migrate_partial: 'Backup directory updated; {n} moved, {f} stayed in the old directory because a file with the same name exists',
   directory_backup_dir_save: 'Save',
   directory_backup_dir_cancel: 'Cancel',
+  directory_backup_dir_manual: 'Enter path',
+  directory_backup_dir_edit_hint: 'Open the fnOS folder picker; takes effect right after choosing',
+  directory_backup_dir_manual_hint: 'Type a path yourself; leave empty to restore the default',
+  directory_backup_dir_pick_title: 'Choose backup directory',
+  directory_backup_dir_pick_ok: 'Choose',
 
   // 插件管理
   plugin_title: 'Plugins',
