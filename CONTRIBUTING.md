@@ -54,6 +54,15 @@ python3 tools/build.py --arch x86
 - 用户可见文案必须同时提供中英文：中文键在 `useI18n.ts` 的中文段，英文键在英文段，键名相同。
 - 不要在前端硬编码端口、路径或版本号；从 `settings` / `runtime` / `manifest` 读取。
 
+## 分支
+
+- `dev`：日常开发都在这里提交，改动先推 `dev`；
+- `main`：只接收从 `dev` 合并进来的、准备发版的代码。合并到 `main` 时才构建安装包、
+  打 tag、发 Release（见「发布流程」）。
+
+不要直接在 `main` 上提交功能改动；需要热修的紧急问题时，从 `main` 拉分支、修完合回
+`main` 与 `dev` 两条线。
+
 ## 提交与 PR
 
 提交信息用「版本号: 摘要」的形式（`feat:` / `fix:` / `docs:` / `chore:` 前缀也可），例如：
@@ -74,10 +83,12 @@ PR 请填写模板里的自测项，并确认：
 
 ## 发布流程
 
+发版动作只在把 `dev` 合并到 `main` 时做，日常在 `dev` 上开发不需要改版本号。
+
 1. 更新 `manifest`：`version`、`changelog`；
 2. 更新 `docs/修改记录.md`（版本小节 + 底部对照表）；
 3. `python3 tools/build.py`（只出 x86 包）；
 4. 在飞牛设备上安装验证：打开控制台、下载/切换 opencode、发一条消息、卸载重装；
-5. 提交并打 tag（`v<version>`）推送，然后在 GitHub 上创建并发布该 Release；Release 发布后
-   工作流会自动构建 x86 包并作为附件上传。tag 必须与 `manifest` 的 `version` 完全一致，
-   否则工作流会直接失败。
+5. 把 `dev` 合并到 `main` 并推送，打 tag（`v<version>`）推送；
+6. 在 GitHub 上创建并发布该 Release；Release 发布后工作流会自动构建 x86 包并作为附件上传。
+   tag 必须与 `manifest` 的 `version` 完全一致，否则工作流会直接失败。
