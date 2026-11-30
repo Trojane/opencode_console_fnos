@@ -203,6 +203,8 @@ func newUpdateManager(renv *RuntimeEnv, opencode *OpencodeManager) *UpdateManage
 		m.refreshManagedPluginsLocal(true)
 	}()
 	m.server.refreshOpencodeStatus()
+	// 默认备份目录改名（backup → opencode备份）：把旧目录里的备份包搬到新目录。
+	m.migrateLegacyBackupDir()
 	// 清理旧版自我更新遗留的待安装包（backup/pending/）：升级只走 fpk，这些包不会再被
 	// 任何路径读取，留着只会占磁盘。
 	m.removeLegacyPendingDir()
@@ -210,6 +212,37 @@ func newUpdateManager(renv *RuntimeEnv, opencode *OpencodeManager) *UpdateManage
 	// 但一直占着磁盘 —— 备份是 GB 级，漏一个就够明显。
 	m.sweepPartialBackups()
 	return m
+}
+
+// migrateLegacyBackupDir 把旧默认备份目录（<数据目录>/backup）里的备份包搬到新默认目录
+// （<数据目录>/opencode备份）。
+//
+// 只在用户没有自定义备份目录时做：自定义目录与旧默认目录无关。搬运走 MigrateBackups
+// （只认本控制台的备份产物、同盘改名、目标同名不覆盖）；搬完旧目录已空就删掉，里面
+// 还有别的文件则原样保留，不碰用户自己的东西。每次启动都会跑一次，旧目录不存在时
+// 只是一次 stat。
+func (m *UpdateManager) migrateLegacyBackupDir() {
+	if GetConfig().BackupDir != "" {
+		return
+	}
+	legacy := filepath.Join(m.dataDir(), legacyBackupDirName)
+	if st, err := os.Stat(legacy); err != nil || !st.IsDir() {
+		return
+	}
+	// 旧版自我更新的待安装包目录只可能存在于旧目录里，新目录的例行清理看不到它。
+	_ = os.RemoveAll(filepath.Join(legacy, "pending"))
+	target := m.defaultBackupDir()
+	moved, failed := m.MigrateBackups(legacy, target)
+	err := os.Remove(legacy)
+	if err == nil {
+		if moved > 0 || len(failed) > 0 {
+			logInfo("[backup] default backup directory renamed: migrated %d backup file(s) from %s to %s",
+				moved, legacy, target)
+		}
+		return
+	}
+	// 删不掉 = 旧目录里还有搬不走的文件（目标同名等）。留着，卸载脚本也会一并保留。
+	logWarn("[backup] legacy backup directory %s kept (moved %d, %d not moved): %v", legacy, moved, len(failed), err)
 }
 
 // removeLegacyPendingDir 删除旧版自我更新遗留的「已下载待安装」包目录。
@@ -1340,7 +1373,20 @@ func tgzCopy(dst io.Writer, src io.Reader, prog *tgzProgress) error {
 	}
 }
 
-// backupDir 返回备份产物的存放目录（统一数据目录下的 backup/，避免写入只读的
+// 默认备份目录在数据目录下的文件夹名。1.0.3 及之前叫 backup —— 在文件管理器里与其它
+// 应用的 backup 混在一起分不清是谁的，改成带应用名。旧目录里的备份包启动时自动搬到
+// 新目录（见 migrateLegacyBackupDir）。
+const (
+	defaultBackupDirName = "opencode备份"
+	legacyBackupDirName  = "backup"
+)
+
+// defaultBackupDir 返回默认备份目录：<数据目录>/opencode备份。
+func (m *UpdateManager) defaultBackupDir() string {
+	return filepath.Join(m.dataDir(), defaultBackupDirName)
+}
+
+// backupDir 返回备份产物的存放目录（统一数据目录下的 opencode备份/，避免写入只读的
 // target）。
 func (m *UpdateManager) backupDir() string {
 	// 用户在目录页改过备份目录就用他的绝对路径（AppConfig.BackupDir）。创建/写入
@@ -1353,7 +1399,7 @@ func (m *UpdateManager) backupDir() string {
 			logWarn("[backup] custom backup dir unusable (%s), falling back to default: %v", cfg.BackupDir, err)
 		}
 	}
-	dir := filepath.Join(m.dataDir(), "backup")
+	dir := m.defaultBackupDir()
 	os.MkdirAll(dir, 0755)
 	return dir
 }

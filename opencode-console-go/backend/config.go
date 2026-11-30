@@ -89,7 +89,7 @@ type AppConfig struct {
 	RemoteRoute string `json:"remoteRoute,omitempty"`
 	// BackupDir 是「备份」页签与每日自动清理使用的备份目录（opencode 数据备份包存放处）。
 	//
-	// 空 = 默认 `<DataDir>/backup`（历史行为）。非空时必须是绝对路径：用户常把备份
+	// 空 = 默认 `<DataDir>/opencode备份`。非空时必须是绝对路径：用户常把备份
 	// 放到大容量卷（如 /vol2/backup），装在系统盘的数据目录迟早会被备份包撑爆。
 	// 只影响新写入的备份包；已有备份留在原目录，需要时在备份列表里手动删除。
 	BackupDir string `json:"backupDir,omitempty"`

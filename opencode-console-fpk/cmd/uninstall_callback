@@ -59,12 +59,15 @@ do
   if [ "$KEEP_BACKUP" = "1" ]; then
     # 「仅保留备份数据」：不能 rm -rf 整个数据目录，逐个删子项、跳过备份目录。
     # 备份目录从 config.json 的 backupDir 读（用户在「目录」页改过的绝对路径）；
-    # 没配 / 读不到就是默认的 <数据目录>/backup。
+    # 没配 / 读不到就是默认的 <数据目录>/opencode备份（1.0.3 及之前叫 backup）。
     BACKUP_PATH=""
     if [ -f "$real/config.json" ]; then
       BACKUP_PATH=$(sed -n 's/^[[:space:]]*"backupDir":[[:space:]]*"\(.*\)",\{0,1\}[[:space:]]*$/\1/p' "$real/config.json" | head -n 1)
     fi
-    [ -n "$BACKUP_PATH" ] || BACKUP_PATH="$real/backup"
+    [ -n "$BACKUP_PATH" ] || BACKUP_PATH="$real/opencode备份"
+    # 旧版默认备份目录：正常情况下启动时已把备份包搬走并删除；搬运失败时备份包还会
+    # 留在里面，只要这个目录还在就一并保留。
+    LEGACY_BACKUP="$real/backup"
     log "backup mode: real='$real' keep='$BACKUP_PATH'"
     for entry in "$real"/* "$real"/.[!.]* "$real"/..?*; do
       [ -e "$entry" ] || [ -L "$entry" ] || continue
@@ -78,6 +81,10 @@ do
           continue
           ;;
       esac
+      if [ "$entry" = "$LEGACY_BACKUP" ] && [ -d "$LEGACY_BACKUP" ]; then
+        log "keep '$entry' (legacy default backup dir)"
+        continue
+      fi
       rm -rf -- "$entry" 2>>"$LOG_FILE"
     done
     # 数据目录本身与 var 符号链接都保留（重装后备份仍在原路径可读）。

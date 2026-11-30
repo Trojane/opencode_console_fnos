@@ -22,7 +22,6 @@ import {
 import { randomId } from '@/utils/randomId'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import BackupDialog from '@/components/directories/BackupDialog.vue'
-import BackupDirDialog from '@/components/directories/BackupDirDialog.vue'
 import RestoreDialog from '@/components/directories/RestoreDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { icons } from '@/utils/icons'
@@ -56,9 +55,6 @@ const restoreVisible = ref(false) // 恢复备份选择弹窗
 // 备份目录（统一备份路径 + sdk 转换后的语义路径）
 const backupDirPath = ref('')
 const backupDirConverted = ref('')
-// 默认备份目录（<数据目录>/backup），用于弹窗里「留空 = 恢复默认」的提示。
-const backupDirDefault = ref('')
-const backupDirDialogVisible = ref(false)
 // 正在选/改备份目录（防重复点击）
 const backupDirBusy = ref(false)
 // 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
@@ -166,7 +162,6 @@ async function loadBackupDir() {
   try {
     const res = await api.backupDir()
     backupDirPath.value = res.path || ''
-    backupDirDefault.value = res.default || ''
     const language = navigator.language || 'zh-CN'
     const converted = await api.convertPath([backupDirPath.value], language)
     backupDirConverted.value = converted?.result?.[0]?.semanticPath || ''
@@ -177,7 +172,7 @@ async function loadBackupDir() {
 }
 
 // 把选中的目录设为备份目录。后端会顺带把旧目录里的备份包搬过来，响应里的
-// migrated / failed 与手动填写弹窗（BackupDirDialog）同一套提示。
+// migrated / failed 的提示与迁移结果一致。
 async function applyBackupDir(next: string) {
   try {
     const res = await api.setBackupDir(next)
@@ -198,7 +193,7 @@ async function applyBackupDir(next: string) {
 
 // 「备份目录 → 修改」：直接弹飞牛原生目录选择器，选中即保存。
 // 用选择器而不是让用户手填路径：选目录的同时平台会把该目录授权给本应用，手填的路径
-// 控制台进程往往没有读写权限。需要手填（或留空恢复默认）时走旁边的「手动填写」。
+// 控制台进程往往没有读写权限。
 async function chooseBackupDir() {
   if (backupDirBusy.value) return
   backupDirBusy.value = true
@@ -212,11 +207,6 @@ async function chooseBackupDir() {
   } finally {
     backupDirBusy.value = false
   }
-}
-
-// 备份目录改完（弹窗已保存到后端）：重新取一次路径与语义路径，卡片立即反映新位置。
-async function onBackupDirSaved() {
-  await loadBackupDir()
 }
 
 onMounted(() => {
@@ -558,11 +548,6 @@ onBeforeUnmount(() => {
             :disabled="backupDirBusy"
             @click="chooseBackupDir"
           >{{ t('directory_backup_dir_edit') }}</button>
-          <button
-            class="g-btn-secondary h-8 px-3 text-xs"
-            :title="t('directory_backup_dir_manual_hint')"
-            @click="backupDirDialogVisible = true"
-          >{{ t('directory_backup_dir_manual') }}</button>
         </div>
       </div>
 
@@ -630,12 +615,5 @@ onBeforeUnmount(() => {
     <!-- 备份 / 恢复弹窗（内部各自处理滚动锁、焦点与嵌套确认） -->
     <BackupDialog v-model:visible="backupDialogVisible" />
     <RestoreDialog v-model:visible="restoreVisible" />
-    <!-- 备份目录可以改到大容量卷，避免备份包撑满系统盘 -->
-    <BackupDirDialog
-      v-model:visible="backupDirDialogVisible"
-      :current="backupDirPath"
-      :default-path="backupDirDefault"
-      @saved="onBackupDirSaved"
-    />
   </div>
 </template>

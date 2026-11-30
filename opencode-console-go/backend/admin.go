@@ -2153,7 +2153,7 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]interface{}{
 			"ok":       true,
 			"path":     newDir,
-			"default":  filepath.Join(m.update.dataDir(), "backup"),
+			"default":  m.update.defaultBackupDir(),
 			"migrated": moved,
 			"failed":   failed,
 		})
@@ -2162,6 +2162,6 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{
 		"ok":      true,
 		"path":    m.update.BackupDir(),
-		"default": filepath.Join(m.update.dataDir(), "backup"),
+		"default": m.update.defaultBackupDir(),
 	})
 }

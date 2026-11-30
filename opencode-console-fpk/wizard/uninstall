@@ -24,7 +24,7 @@
       },
       {
         "type": "tips",
-        "helpText": "卸载前会停止控制台与 opencode。备份目录默认是数据目录下的 backup/（可在「目录」页修改），改到数据目录之外时不会被卸载删除。opencode 的会话数据（~/.opencode、~/.local/share/opencode）不在卸载范围内。"
+        "helpText": "卸载前会停止控制台与 opencode。备份目录默认是数据目录下的 opencode备份/（可在「目录」页修改），改到数据目录之外时不会被卸载删除。opencode 的会话数据（~/.opencode、~/.local/share/opencode）不在卸载范围内。"
       }
     ]
   }
