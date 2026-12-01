@@ -181,12 +181,17 @@ const MAX_LEN = 500 * 1024
 const MAX_LINES = 2000
 
 // 日志行着色。行格式与后端 logging.go 的约定一致：
-//   - `[OpenCode] <时间> [LEVEL] message` → INFO 用日志区域的默认前景色 / WARN 黄 / ERROR 红；
-//   - 其余行（没有 [OpenCode] 前缀）是 opencode 子进程的原样输出 → 固定黄色，
+//   - `[Console] <时间> [LEVEL] message` → 控制台自己的日志，INFO 用日志区域的默认
+//     前景色 / WARN 黄 / ERROR 红；
+//   - 其余行（没有 [Console] 前缀）是 opencode 子进程的原样输出 → 固定黄色，
 //     内容不做任何加工（后端也是原样透传的）。
+//
+// 1.0.13 起控制台前缀从 `[OpenCode]` 改成 `[Console]`：同一个日志文件里两类日志并存，
+// 旧前缀和服务同名，用户会以为「日志里只有 opencode 的」。旧日志文件（升级前留下的）
+// 仍按 [OpenCode] 解析，所以正则两个都认。
 // 具体颜色写在 style.css 的 .log-* 里（浅色主题用深一档的语义色），这样底色与行色
 // 都跟随主题；这里只给类名，不再写死十六进制颜色。
-const OPENCODE_LINE = /^\[OpenCode\] \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} \[(INFO|WARN|ERROR)\] (.*)$/
+const CONSOLE_LINE = /^\[(?:Console|OpenCode)\] \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} \[(INFO|WARN|ERROR)\] (.*)$/
 
 // 日志分级 / 分类：
 //   - 级别：INFO / WARN / ERROR 来自控制台自己的日志行；opencode 子进程的原样输出
@@ -230,7 +235,7 @@ interface ParsedLine {
 }
 
 function parseLine(text: string): ParsedLine {
-  const m = OPENCODE_LINE.exec(text)
+  const m = CONSOLE_LINE.exec(text)
   if (m) {
     const level = m[1] as 'INFO' | 'WARN' | 'ERROR'
     const body = m[2] || ''

@@ -13,10 +13,12 @@ import (
 //
 // 后端所有 opencode 自身的日志都经这里输出，约定：
 //  1. 等级：INFO（白）/ WARN（黄）/ ERROR（红）。日志行固定为
-//     `[OpenCode] 2006/01/02 15:04:05 [LEVEL] message`，控制台日志页按 `[LEVEL]`
+//     `[Console] 2006/01/02 15:04:05 [LEVEL] message`，控制台日志页按 `[LEVEL]`
 //     着色；终端（stdout 是 TTY）同时用 ANSI 着色，日志文件保持纯文本。
+//     前缀是 `[Console]` 而不是 `[OpenCode]`：同一个日志文件里还有 opencode 子进程
+//     的原样输出，两者必须一眼分开，否则用户会以为「日志里只有 opencode 的」。
 //  2. opencode 子进程的输出不属于 opencode 日志：由 opencodeLogWriter 原样透传（一个字节都不改），
-//     仅在终端上固定黄色，控制台日志页同样按「无 [OpenCode] 前缀」识别为黄色。
+//     仅在终端上固定黄色，控制台日志页同样按「无 [Console] 前缀」识别为黄色。
 //  3. 连续重复的同一行只写一次，重复次数在序列结束时补一条汇总行，避免刷屏
 //     （历史上 opencode PID 轮询曾把同一行写了几千遍）。
 //  4. 基础的成功操作不写日志：只记录状态变化、用户发起的操作与失败/异常。
@@ -129,7 +131,7 @@ func repeatSummary(msg string, n int) string {
 
 // emitLocked 按固定格式写出单行日志（调用方需持有 s.mu）。
 func (s *logSink) emitLocked(level logLevel, msg string) {
-	line := fmt.Sprintf("[OpenCode] %s %s %s\n", time.Now().Format("2006/01/02 15:04:05"), level.tag(), msg)
+	line := fmt.Sprintf("[Console] %s %s %s\n", time.Now().Format("2006/01/02 15:04:05"), level.tag(), msg)
 	if s.stdout != nil {
 		if s.color && level.ansi() != "" {
 			io.WriteString(s.stdout, level.ansi()+strings.TrimSuffix(line, "\n")+ansiReset+"\n")

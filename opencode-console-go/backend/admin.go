@@ -2,6 +2,8 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -1336,7 +1339,118 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.serveSPA(w, r, spaPath(p))
 		}
 	})
-	return mux
+	return logAPIFailures(base, mux)
+}
+
+// statusBodyCap 是失败审计截留响应体的上限：错误 body 很短（code + 一句话），
+// 512 字节足够，也避免把流式响应整个吃进内存。
+const statusBodyCap = 512
+
+// statusRecorder 记录状态码，并在失败时截留一小段响应体。
+//
+// 必须转发 Flush / Hijack：SSE（sse.go 的 sseByteCounter 是同一套路）与 WebSocket
+// 终端（terminal.go）靠类型断言拿这两个接口，包一层不转发就会把它们弄坏。
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(p []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	if room := statusBodyCap - s.body.Len(); room > 0 {
+		if len(p) > room {
+			s.body.Write(p[:room])
+		} else {
+			s.body.Write(p)
+		}
+	}
+	return s.ResponseWriter.Write(p)
+}
+
+func (s *statusRecorder) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("hijack not supported")
+	}
+	return hj.Hijack()
+}
+
+// logAPIFailures 给 `/api/*` 加一层失败审计：失败请求统一写一条日志
+// （4xx → WARN，5xx → ERROR），带上方法、路径、状态码与响应体里的错误文案。
+//
+// 为什么用中间件而不是在 writeErr* 里记：控制台有 130+ 处错误出口，逐个补既容易
+// 漏、也会把业务代码淹掉；这里只认最终结果，以后新增的接口自动覆盖。
+//
+// 不记录 opencode 反代（`/opencode/*`）与静态资源：前者是 opencode 自己的 4xx/5xx，
+// 后者是浏览器要资源的 404，都不属于「控制台操作失败」。
+func logAPIFailures(base string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if base != "" && strings.HasPrefix(p, base) {
+			p = strings.TrimPrefix(p, base)
+			if p == "" {
+				p = "/"
+			}
+		}
+		if !strings.HasPrefix(p, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		body := strings.TrimSpace(rec.body.String())
+		// 200 + {"ok":false} 也是一次失败：飞牛的 /api/fnos/* 就是这么回报的。
+		if status < 400 && !strings.HasPrefix(body, "{") {
+			return
+		}
+		if status < 400 && !strings.Contains(body, "\"ok\":false") {
+			return
+		}
+		detail := apiFailureDetail(body, status)
+		if status >= 500 {
+			logError("[api] %s %s -> %d %s", r.Method, p, status, detail)
+			return
+		}
+		logWarn("[api] %s %s -> %d %s", r.Method, p, status, detail)
+	})
+}
+
+// apiFailureDetail 把错误 body 压成一行：优先取 code + error，取不到就用原文。
+func apiFailureDetail(body string, status int) string {
+	var payload struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err == nil && payload.Error != "" {
+		if payload.Code != "" {
+			return payload.Code + ": " + payload.Error
+		}
+		return payload.Error
+	}
+	if body != "" {
+		return body
+	}
+	return http.StatusText(status)
 }
 
 func spaPath(p string) string {

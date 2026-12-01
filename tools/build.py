@@ -38,6 +38,14 @@ BIN_PATH = os.path.join(FPK_DIR, "app", "bin", "opencode-console")
 ARCHS = {"x86": "amd64", "arm": "arm64"}
 
 
+def manifest_version():
+    """读 manifest 的 version=，用于注入启动日志里的控制台版本号。"""
+    for line in open(os.path.join(FPK_DIR, "manifest"), encoding="utf-8"):
+        if line.startswith("version="):
+            return line.split("=", 1)[1].strip()
+    return "dev"
+
+
 def run(cmd, cwd=None, env=None):
     print("+ " + " ".join(cmd))
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
@@ -97,8 +105,19 @@ def build_backend(arch):
         }
     )
     os.makedirs(os.path.dirname(BIN_PATH), exist_ok=True)
+    # 版本号注入 main.consoleVersion：启动日志第一行就打出来，排查时不用猜跑的是哪个包。
+    version = manifest_version()
     run(
-        [go, "build", "-trimpath", "-ldflags=-s -w", "-o", BIN_PATH, "."],
+        [
+            go,
+            "build",
+            "-trimpath",
+            "-ldflags",
+            f"-s -w -X main.consoleVersion={version}",
+            "-o",
+            BIN_PATH,
+            ".",
+        ],
         cwd=GO_DIR,
         env=env,
     )

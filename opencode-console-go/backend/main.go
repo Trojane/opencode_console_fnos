@@ -27,6 +27,13 @@ func embeddedFrontend() embed.FS {
 // stopCh is closed when the process should shut down gracefully.
 var stopCh = make(chan struct{})
 
+// consoleVersion 是控制台自身版本号，由构建脚本注入：
+//
+//	go build -ldflags "-X main.consoleVersion=<manifest 里的 version>"
+//
+// 没注入时是 "dev"（本地 `go run` / 单测）。它只用于启动日志与排查，不参与任何逻辑。
+var consoleVersion = "dev"
+
 // setupLogFile 根据运行时日志路径（RuntimeEnv.LogFile，含默认值）打开日志文件；
 // 路径为空则不落盘。日志出口见 logging.go（等级 / 终端着色 / 重复抑制 /
 // opencode 输出原样透传）。返回的清理函数负责关闭并删除日志文件。
@@ -107,13 +114,21 @@ func main() {
 	adoptLegacyEnv()
 	renv := loadRuntimeEnv()
 
+	// 日志文件尽早打开：后面每一步（数据迁移、PID、鉴权、版本列表、反代监听）出错
+	// 都要留痕。它排在 migrateServerRoot 之前，迁移失败也能落进日志页，而不是只留在
+	// 启动脚本重定向的 stdout 里。
+	cleanupLog := setupLogFile(renv.LogFile)
+	defer cleanupLog()
+
+	// 启动横幅：控制台从这一刻起就在日志里，用户打开日志页第一眼能看到版本、数据
+	// 目录与入口，出问题时不用再去猜跑的是哪个包、数据在哪。
+	logInfo("opencode 控制台 %s 启动（pid=%d）", consoleVersion, os.Getpid())
+	logInfo("数据目录 %s；日志 %s；管理入口 %s", renv.DataDir, renv.LogFile, renv.AdminBaseURL)
+
 	// 2.2.5：opencode 版本目录从 ${DataDir}/server 挪到 ${DataDir}/opencode_client/server。
 	// 安装/升级脚本也会搬（cmd/migrate_data），这里再兜一次底 —— 用户手动换二进制
 	// 或脚本没跑到时，版本列表也不会凭空消失。
 	migrateServerRoot(&renv)
-
-	cleanupLog := setupLogFile(renv.LogFile)
-	defer cleanupLog()
 
 	// 数据目录下的 opencode.pid 记录的是 opencode 控制台自身 PID（用于平台识别
 	// 控制台进程），opencode 服务 PID 单独由 opencode.pid 记录（见 OpencodeManager，随 opencode

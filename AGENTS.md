@@ -112,6 +112,16 @@
 - 改 `injectIntoHTML` / `relaxCSPForInjectedScripts` / `prefixShim` 后必须同步测试里的期望哈希；
 - SSE 行为在 `sse.go`，中继补齐常量在 `proxy.go`（`ssePrimeBytes`、`padWindow`、`ssePadQuiet`）。
 
+### 改日志
+
+- 控制台日志一律走 `backend/logging.go` 的 `logInfo` / `logWarn` / `logError`，行格式
+  `[Console] <时间> [LEVEL] message`；opencode 子进程输出由 `opencodeLogWriter` 原样透传，
+  **没有前缀**，日志页据此区分两类来源（`frontend/src/views/LogView.vue` 的 `CONSOLE_LINE`）。
+- 不要为了「让用户看到」而给 opencode 输出加前缀，也不要改回 `[OpenCode]`：那会和
+  opencode 服务同名，用户会以为日志里只有 opencode 的。
+- `/api/*` 的失败由 `admin.go` 的 `logAPIFailures` 中间件统一记录（4xx → WARN，5xx → ERROR），
+  新增接口不需要再手写日志；需要更多上下文时在 handler 里补一条即可。
+
 ### 改配置项
 
 1. `backend/config.go` 的 `Config` 结构体 + `defaultConfig()`；
