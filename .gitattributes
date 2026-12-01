@@ -7,6 +7,9 @@
 *.go   text eol=lf
 *.md   text eol=lf
 *.json text eol=lf
+Makefile text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
 
 # FPK 外壳里的生命周期脚本和向导没有扩展名，单独指定
 cmd/*    text eol=lf

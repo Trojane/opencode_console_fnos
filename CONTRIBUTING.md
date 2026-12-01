@@ -17,6 +17,18 @@ Go 后端没有 CGO 依赖，可在任意平台交叉编译到 `linux/amd64`（�
 
 ## 常用命令
 
+标准入口是根目录的 `Makefile`：
+
+```bash
+make                  # 构建 x86 包（唯一对外发布的架构）
+make test             # 前端测试 + 后端测试（后端只在 Linux 上真跑）
+make check            # go vet + typecheck + lint + test
+make release V=1.1.0  # 校验 manifest 版本一致 → check → 构建
+make clean            # 清产物（不动 node_modules）
+```
+
+没有 `make` 时直接调实现：
+
 ```bash
 # 前端
 cd opencode-console-go/frontend
@@ -26,10 +38,12 @@ npm run typecheck
 npm run lint
 npm test
 
-# 后端（Linux/macOS；Windows 上部分 syscall 只存在于 Linux，直接构建会失败）
+# 后端（只能交叉编译验证；backend 用了 syscall.Kill / Setpgid / Statfs，
+# Windows/macOS 上直接 go build / go test 都会失败，且没有 build tag 隔离）
 cd opencode-console-go/backend
-go vet ./...
-GOOS=linux go build ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
+# go test 必须在 Linux 上跑：cd backend && go test ./...
 
 # 完整打包（前端 → 后端 → FPK）
 python3 tools/build.py --arch x86
@@ -44,7 +58,8 @@ python3 tools/build.py --arch x86
 - `opencode-console-go/backend/`：Go 后端。新增 HTTP 路由时同时更新 `admin.go` 的路由表与前端 `serverapi/index.ts`。
 - `opencode-console-go/frontend/`：Vue 3 + TypeScript。组件放 `src/components/`，页面放 `src/views/`，状态放 `src/stores/`。
 - `opencode-console-fpk/`：FPK 外壳。`manifest` 是版本与元信息的唯一来源；生命周期脚本在 `cmd/`。
-- `tools/`：构建与打包脚本。打包必须可复现（固定 mtime、gzip mtime=0），不要引入当前时间。
+- `Makefile`：唯一构建入口；`tools/`：构建与打包实现。打包必须可复现（固定 mtime、gzip mtime=0），不要引入当前时间。
+- `AGENTS.md`：模块职责、改功能时的同步清单与踩坑。改动了跨文件契约（路由、类型、文案）时顺手更新它。
 - `docs/修改记录.md`：用户可见的改动都要有记录；`docs/开发踩坑记录.md` 记录排查结论，避免重复踩坑。
 
 ## 代码风格
@@ -87,7 +102,7 @@ PR 请填写模板里的自测项，并确认：
 
 1. 更新 `manifest`：`version`、`changelog`；
 2. 更新 `docs/修改记录.md`（版本小节 + 底部对照表）；
-3. `python3 tools/build.py`（只出 x86 包）；
+3. `make`（或 `python3 tools/build.py`，只出 x86 包）；
 4. 在飞牛设备上安装验证：打开控制台、下载/切换 opencode、发一条消息、卸载重装；
 5. 把 `dev` 合并到 `main` 并推送，打 tag（`v<version>`）推送；
 6. 在 GitHub 上创建并发布该 Release；Release 发布后工作流会自动构建 x86 包并作为附件上传。

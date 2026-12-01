@@ -150,6 +150,8 @@ opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/ope
 
 ```
 .
+├── Makefile                唯一构建入口（build / test / check / clean / release）
+├── AGENTS.md               代理与新人操作手册：模块职责、改功能的同步清单、踩坑
 ├── opencode-console-go/
 │   ├── backend/            Go 后端（module: opencode-console/backend）
 │   │   ├── main.go         启动顺序与信号处理
@@ -174,7 +176,7 @@ opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/ope
 │   ├── ICON.PNG            64×64 应用图标
 │   └── ICON_256.PNG        256×256 应用图标
 ├── tools/
-│   ├── build.py            一键构建：前端 → 后端 → FPK（跨平台）
+│   ├── build.py            构建实现：前端 → embed → 交叉编译 → 打包（跨平台）
 │   └── build_fpk.py        只负责打包与自检（可复现）
 └── docs/
     ├── 修改记录.md          每个版本的变更明细
@@ -195,6 +197,18 @@ opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/ope
 ## 构建
 
 ### 一键构建（推荐）
+
+标准入口是根目录的 `Makefile`（CI、发版、本地都用它）：
+
+```bash
+make                  # x86 包（默认，也是唯一对外发布的架构）
+make test             # 前端测试 + 后端测试
+make check            # go vet + typecheck + lint + test
+make release V=1.1.0  # 校验 manifest 版本一致 → check → 构建
+make clean            # 清产物（不动 node_modules）
+```
+
+没有 `make` 的机器（Windows）直接调同一个实现：
 
 ```bash
 python tools/build.py                 # x86 包（默认，也是唯一对外发布的架构）
@@ -275,12 +289,22 @@ python tools/build_fpk.py
 
 ## 开发
 
+改代码前先看 [`AGENTS.md`](./AGENTS.md)：里面按模块列了每个功能住在哪些文件，
+以及「改一个功能要同步改哪些地方」的清单（路由、类型、文案、文档六处最容易漏）。
+
+```bash
+make check        # 提交前跑这个：go vet + typecheck + lint + test
+make test         # 只跑测试
+```
+
+手工执行时：
+
 ```bash
 # 后端（Linux 专有的 syscall 在 Windows/macOS 上无法直接跑，建议交叉编译验证）
 cd opencode-console-go/backend
 go build ./...
 go vet ./...
-go test ./...
+go test ./...     # 只能在 Linux 上跑，见下
 
 # 前端
 cd opencode-console-go/frontend
@@ -290,7 +314,16 @@ npm run lint
 npm test
 ```
 
-提交前建议跑 `npm run check`（typecheck + lint + test）与 `go vet ./...`。
+后端直接调用了 Linux 专有 API（`syscall.Kill`、`Getpgid`、`SysProcAttr.Setpgid`、
+`Statfs`、`/proc/*`），没有 build tag 隔离，**在 Windows / macOS 上连编译都过不去**。
+Windows 上做类型检查用交叉编译的 `go vet`：
+
+```bash
+cd opencode-console-go/backend
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
+```
+
+要真跑后端测试，把仓库拷到 Linux（NAS / 容器 / CI）上 `cd backend && go test ./...`。
 
 ## 安全说明
 
