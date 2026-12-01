@@ -1747,6 +1747,9 @@ func (m *AdminMux) handleOpencodeDataRestoreStatus(w http.ResponseWriter, r *htt
 }
 
 // handleBackupDir 返回统一备份目录的实际路径（供前端转换语义路径）。
+//
+// 语义：配置里存的是用户选的目录，实际落点恒为 <所选目录>/opencode备份
+// （normalizeBackupDir，见 update.go）。GET 返回的是实际落点，前端直接展示。
 func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 	// POST 修改备份目录（空串 = 恢复默认）。修改时当场 mkdir + 写探测：备份包动辄
 	// 数百 MB，等用户点了「备份」才发现目录不可写是最差体验。改完把旧目录里的备份
@@ -1771,12 +1774,16 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 				writeErrU(w, http.StatusBadRequest, "err_backup_dir_absolute", "备份目录要填绝对路径（例如 /vol2/backup）")
 				return
 			}
+			// 配置里存用户选的目录，实际落点由 normalizeBackupDir 并上 opencode备份
+			// （见 update.go）：探测与建目录都针对真正的落点，才能挡住「父目录可写、
+			// 子目录建不出来」的情况。
 			clean := filepath.Clean(path)
-			if err := os.MkdirAll(clean, 0755); err != nil {
+			target := normalizeBackupDir(clean)
+			if err := os.MkdirAll(target, 0755); err != nil {
 				writeErrU(w, http.StatusBadRequest, "err_backup_dir_create", "无法创建备份目录：%s", "detail", err.Error())
 				return
 			}
-			probe := filepath.Join(clean, ".opencodeconsole-write-test")
+			probe := filepath.Join(target, ".opencodeconsole-write-test")
 			if err := os.WriteFile(probe, []byte("ok"), 0644); err != nil {
 				writeErrU(w, http.StatusBadRequest, "err_backup_dir_write", "备份目录不可写：%s", "detail", err.Error())
 				return

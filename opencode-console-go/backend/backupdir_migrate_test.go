@@ -104,3 +104,58 @@ func TestMigrateLegacyBackupDirSkipped(t *testing.T) {
 		t.Errorf("default dir must not be created when a custom backup dir is set")
 	}
 }
+
+// TestNormalizeBackupDir 用户选的目录一律再并一层 opencode备份：备份包不与用户目录里的
+// 其它文件混在一起；选中的目录本身已叫 opencode备份 时不再套娃。
+func TestNormalizeBackupDir(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"/vol1/1000/workspace", "/vol1/1000/workspace/opencode备份"},
+		{"/vol1/1000/workspace/", "/vol1/1000/workspace/opencode备份"},
+		{"/vol1/1000/workspace/opencode备份", "/vol1/1000/workspace/opencode备份"},
+		{"/vol2", "/vol2/opencode备份"},
+	}
+	for _, c := range cases {
+		if got := normalizeBackupDir(c.in); got != c.want {
+			t.Errorf("normalizeBackupDir(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestMigrateCustomBackupDirIntoSubdir 旧版把用户选的目录直接当落点：升级后启动时把根下
+// 的备份产物搬进 <所选目录>/opencode备份，用户自己的文件原地不动。
+func TestMigrateCustomBackupDirIntoSubdir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("OPENCODE_DATA_DIR", dir)
+	base := filepath.Join(dir, "custom")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artifact := "opencode-data-2.3.0-20261129010203.tar.gz"
+	if err := os.WriteFile(filepath.Join(base, artifact), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "notes.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgLock.Lock()
+	saved := cfg
+	cfg.BackupDir = base
+	cfgLock.Unlock()
+	defer func() {
+		cfgLock.Lock()
+		cfg = saved
+		cfgLock.Unlock()
+	}()
+
+	m := &UpdateManager{}
+	m.migrateLegacyBackupDir()
+
+	target := filepath.Join(base, defaultBackupDirName)
+	if _, err := os.Stat(filepath.Join(target, artifact)); err != nil {
+		t.Errorf("backup artifact not migrated into %s: %v", target, err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "notes.txt")); err != nil {
+		t.Errorf("user file must stay where it was: %v", err)
+	}
+}

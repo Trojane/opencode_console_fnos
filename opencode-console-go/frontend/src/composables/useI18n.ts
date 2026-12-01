@@ -393,7 +393,7 @@ const zh = {
   directory_backup_dir_saved: '备份目录已更新',
   directory_backup_dir_migrate_partial: '备份目录已更新，已迁移 {n} 个备份文件；{f} 个因目标目录已有同名文件，留在原目录',
   directory_backup_dir_migrate_done: '备份目录已更新，已迁移 {n} 个备份文件',
-  directory_backup_dir_edit_hint: '打开飞牛目录选择器，选中后立即生效',
+  directory_backup_dir_edit_hint: '打开飞牛目录选择器；备份会写入所选目录下的 opencode备份 子目录，选中后立即生效',
   directory_backup_dir_pick_title: '选择备份目录',
   directory_backup_dir_pick_ok: '选择',
 
@@ -1142,7 +1142,7 @@ const en: Record<keyof typeof zh, string> = {
   directory_backup_dir_saved: 'Backup directory updated',
   directory_backup_dir_migrate_done: 'Backup directory updated; {n} backup file(s) migrated',
   directory_backup_dir_migrate_partial: 'Backup directory updated; {n} moved, {f} stayed in the old directory because a file with the same name exists',
-  directory_backup_dir_edit_hint: 'Open the fnOS folder picker; takes effect right after choosing',
+  directory_backup_dir_edit_hint: 'Open the fnOS folder picker; backups go into an "opencode备份" subfolder of the chosen directory and take effect right away',
   directory_backup_dir_pick_title: 'Choose backup directory',
   directory_backup_dir_pick_ok: 'Choose',
 

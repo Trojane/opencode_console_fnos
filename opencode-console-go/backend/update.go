@@ -139,15 +139,26 @@ func newUpdateManager(renv *RuntimeEnv, opencode *OpencodeManager) *UpdateManage
 	return m
 }
 
-// migrateLegacyBackupDir 把旧默认备份目录（<数据目录>/backup）里的备份包搬到新默认目录
-// （<数据目录>/opencode备份）。
+// migrateLegacyBackupDir 收敛历史备份目录布局：
 //
-// 只在用户没有自定义备份目录时做：自定义目录与旧默认目录无关。搬运走 MigrateBackups
+//   - 用户自定义了备份目录：旧版把该目录本身当落点，备份包散在根下；现统一为
+//     <所选目录>/opencode备份，把根下的备份产物搬进子目录（用户文件不动）；
+//   - 没有自定义目录：把旧默认目录（<数据目录>/backup）里的备份包搬到新默认目录
+//     （<数据目录>/opencode备份）。
+//
+// 搬运走 MigrateBackups
 // （只认本控制台的备份产物、同盘改名、目标同名不覆盖）；搬完旧目录已空就删掉，里面
 // 还有别的文件则原样保留，不碰用户自己的东西。每次启动都会跑一次，旧目录不存在时
 // 只是一次 stat。
 func (m *UpdateManager) migrateLegacyBackupDir() {
-	if GetConfig().BackupDir != "" {
+	if cfg := GetConfig(); cfg.BackupDir != "" {
+		// 1.0.19 及之前把用户选的目录直接当落点，备份包散在那个目录的根下。现在落点固定为
+		// <所选目录>/opencode备份：启动时把根下的备份产物搬进子目录。只搬 isBackupArtifact
+		// 认得的文件，用户自己的东西一律不动，也不删用户选的目录本身。
+		base := filepath.Clean(cfg.BackupDir)
+		if target := normalizeBackupDir(base); target != base {
+			m.MigrateBackups(base, target)
+		}
 		return
 	}
 	legacy := filepath.Join(m.dataDir(), legacyBackupDirName)
@@ -1083,17 +1094,31 @@ func (m *UpdateManager) defaultBackupDir() string {
 	return filepath.Join(m.dataDir(), defaultBackupDirName)
 }
 
+// normalizeBackupDir 把用户选择的目录换算成实际备份落点：最后一级永远叫 opencode备份。
+// 用户选 /vol1/1000/workspace，备份包就写到 /vol1/1000/workspace/opencode备份 —— 备份是
+// 应用自己的产物，不该和用户目录里的其它文件混在一起。选中的目录本身已经叫
+// opencode备份 时原样使用，避免出现 opencode备份/opencode备份 的套娃。
+func normalizeBackupDir(base string) string {
+	clean := filepath.Clean(base)
+	if filepath.Base(clean) == defaultBackupDirName {
+		return clean
+	}
+	return filepath.Join(clean, defaultBackupDirName)
+}
+
 // backupDir 返回备份产物的存放目录（统一数据目录下的 opencode备份/，避免写入只读的
 // target）。
 func (m *UpdateManager) backupDir() string {
-	// 用户在目录页改过备份目录就用他的绝对路径（AppConfig.BackupDir）。创建/写入
-	// 失败时回退默认目录并记 WARN：备份是兜底功能，磁盘拔了/权限变了也应该继续
-	// 写到默认目录，至少留一份，而不是让整个备份任务直接失败。
+	// 用户在目录页改过备份目录就用他选的父目录（AppConfig.BackupDir），实际落点再并上
+	// opencode备份（见 normalizeBackupDir）。创建/写入失败时回退默认目录并记 WARN：
+	// 备份是兜底功能，磁盘拔了/权限变了也应该继续写到默认目录，至少留一份，而不是让
+	// 整个备份任务直接失败。
 	if cfg := GetConfig(); cfg.BackupDir != "" {
-		if err := os.MkdirAll(cfg.BackupDir, 0755); err == nil {
-			return cfg.BackupDir
+		dir := normalizeBackupDir(cfg.BackupDir)
+		if err := os.MkdirAll(dir, 0755); err == nil {
+			return dir
 		} else {
-			logWarn("[backup] custom backup dir unusable (%s), falling back to default: %v", cfg.BackupDir, err)
+			logWarn("[backup] custom backup dir unusable (%s), falling back to default: %v", dir, err)
 		}
 	}
 	dir := m.defaultBackupDir()

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDirectoriesStore } from '@/stores/directories'
 import { useSettingsStore } from '@/stores/settings'
@@ -57,23 +57,6 @@ const backupDirPath = ref('')
 const backupDirConverted = ref('')
 // 正在选/改备份目录（防重复点击）
 const backupDirBusy = ref(false)
-
-// 备份目录往往**同时**是已授权目录：飞牛原生选择器选目录时，平台会把该目录授权给
-// 本应用（这是拿到读写权限的唯一途径），于是它必然出现在授权列表里。若再单独画一张
-// 「备份目录」卡，同一路径就会显示两张卡（用户看到的「点修改多出来一个目录」）。
-// 因此把两件事合到同一张卡上：备份目录在授权列表里时，那张卡额外带「备份目录」标签
-// 与「修改」按钮；不在列表里（例如默认目录还没被授权）才单独占一张卡。
-//
-// 比较用归一化路径：授权列表与备份目录配置来自两个接口，末尾斜杠不一定一致
-// （`/vol1/1000/workspace` vs `/vol1/1000/workspace/`），直接 === 会漏判。
-function sameDir(a: string, b: string): boolean {
-  if (!a || !b) return false
-  const norm = (s: string) => (s.length > 1 ? s.replace(/\/+$/, '') : s)
-  return norm(a) === norm(b)
-}
-
-const backupDirInList = computed(() => backupDirPath.value !== '' && paths.value.some((p) => sameDir(p, backupDirPath.value)))
-
 // 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
 let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
@@ -99,7 +82,7 @@ async function loadWorkspace() {
 }
 
 function isWorkspace(path: string): boolean {
-  return sameDir(workspaceInfo.value?.path ?? '', path)
+  return workspaceInfo.value?.path === path
 }
 
 async function setAsWorkspace(path: string) {
@@ -217,10 +200,8 @@ async function chooseBackupDir() {
   try {
     const picked = await openPicker('backup-dir')
     if (picked) {
-      // 选目录的同时平台也把它授权给了本应用。先把授权列表刷完再写备份目录：
-      // 反过来的话，backupDirPath 已指向新目录、paths 里还没有它，会先闪一下
-      // 单独的「备份目录」卡，再合并成一张。
-      await store.load()
+      // 选目录的同时平台也把它授权给了本应用，授权列表跟着刷新
+      void store.load()
       await applyBackupDir(picked)
     }
   } finally {
@@ -260,9 +241,8 @@ function handleFnosAuthReturn() {
 
   if (result.status === 'success') {
     // 这次授权是为了改备份目录：平台已把目录授权给本应用，这里把它设为备份目录。
-    // 先等授权列表刷新完再写配置，否则会先闪一张单独的「备份目录」卡（见 chooseBackupDir）。
     if (purpose === 'backup-dir' && result.path[0]) {
-      void store.load().then(() => applyBackupDir(result.path[0]))
+      void applyBackupDir(result.path[0])
       return
     }
     toast.show(t('directory_auth_success'), 'success')
@@ -284,14 +264,12 @@ function handleAuthCallback(event: MessageEvent) {
     if (result.status === 'success' && result.method === 'pickUserFile') {
       const purpose = popupPurpose
       popupPurpose = 'authorize'
-      // 这次弹窗是为了改备份目录：同上，选中即保存。等授权列表刷完再写配置，
-      // 避免同一路径先单独出一张卡、再合并成一张。
+      store.load()
+      // 这次弹窗是为了改备份目录：同上，选中即保存
       if (purpose === 'backup-dir' && result.path?.[0]) {
-        const picked = result.path[0]
-        void store.load().then(() => applyBackupDir(picked))
+        void applyBackupDir(result.path[0])
         return
       }
-      store.load()
       toast.show(t('directory_auth_success'), 'success')
       return
     }
@@ -548,10 +526,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 备份目录（仅在它不在授权列表里时单独占一张卡，例如还没被授权的默认目录）。
-           它通常就是某条授权目录 —— 那种情况下卡片由下面的 v-for 渲染，并带上
-           「备份目录」标签与「修改」按钮，避免同一路径出现两张卡。 -->
-      <div v-if="backupDirPath && !backupDirInList" class="g-card g-card-hover p-4 flex flex-col">
+      <!-- 备份目录（独立卡片，结构与主目录卡片一致：上方路径 + 下方操作行） -->
+      <div v-if="backupDirPath" class="g-card g-card-hover p-4 flex flex-col">
         <div class="flex flex-col gap-1 min-w-0">
           <span class="font-mono text-sm text-ink dark:text-white break-all">{{ backupDirPath }}</span>
           <span v-if="backupDirConverted" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">{{ backupDirConverted }}</span>
@@ -597,29 +573,15 @@ onBeforeUnmount(() => {
               {{ convertedPaths[p] }}
             </span>
             <!-- 当前工作目录标记：与主目录/备份目录的标签同一套视觉 -->
-            <span v-if="isWorkspace(p) || sameDir(p, backupDirPath)" class="mt-1 flex flex-wrap items-center gap-1.5">
+            <span v-if="isWorkspace(p)" class="mt-1">
               <span
-                v-if="isWorkspace(p)"
                 class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-brand/10 text-brand dark:bg-brand/20 dark:text-brand"
                 :title="t('directory_workspace_hint')"
               >{{ t('directory_workspace_label') }}</span>
-              <span
-                v-if="sameDir(p, backupDirPath)"
-                class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-black/5 text-ink-soft dark:bg-white/10 dark:text-[#A6A6AD]"
-                :title="t('directory_backup_dir')"
-              >{{ t('directory_backup_dir') }}</span>
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-2 mt-auto pt-3 border-t border-line dark:border-[#2A2A32]">
             <button class="g-btn-secondary h-8 px-3 text-xs" @click="openFileManager(p)">{{ t('directory_open') }}</button>
-            <!-- 备份目录在这张卡上：直接给「修改」，与原来那张独立卡片的入口一致 -->
-            <button
-              v-if="sameDir(p, backupDirPath)"
-              class="g-btn-secondary h-8 px-3 text-xs"
-              :title="t('directory_backup_dir_edit_hint')"
-              :disabled="backupDirBusy"
-              @click="chooseBackupDir"
-            >{{ t('directory_backup_dir_edit') }}</button>
             <button
               v-if="!isWorkspace(p)"
               class="g-btn-secondary h-8 px-3 text-xs"
