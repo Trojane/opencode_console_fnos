@@ -25,9 +25,10 @@
 
 ```
 .
-├── Makefile                 唯一构建入口（build / test / check / clean / release）
-├── tools/build.py           跨平台构建实现（前端 → embed → 交叉编译 → 打包）
-├── tools/build_fpk.py       只负责打 FPK 与自检（可复现：固定 mtime + gzip mtime=0）
+├── Makefile                 本地（Windows）构建入口（build / test / check / clean / release）
+├── tools/build.py           本地跨平台构建实现（前端 → embed → 交叉编译 → 打包）
+├── tools/build_fpk.py       手搓 FPK 与自检（已被 fnpack 取代，仅保留给无 fnpack 的机器）
+├── tools/build_on_device.sh **正式构建入口**：在飞牛设备上跑完整链路（前端 → embed → Go → fnpack）
 ├── opencode-console-go/
 │   ├── backend/             Go 后端（module 名是 opencode-console/backend）
 │   │   └── embed/           前端产物，仓库里只有 .gitkeep
@@ -140,8 +141,8 @@
 
 1. `opencode-console-fpk/manifest`：`version` + `changelog` 首条；
 2. `docs/修改记录.md`：新版本小节 + 底部对照表行；
-3. 构建：`make`（或 `python tools/build.py`）；
-4. 归档到 `\\asus-fn\Workspace\fpk`，文件名 `opencodeconsole_x86_<version>.fpk`；
+3. 构建：在飞牛设备上跑 `bash tools/build_on_device.sh`（见「构建与验证」）；
+4. 归档到 `\\fnos-vm\workspace`（即测试机的 `/vol1/1000/workspace`），文件名 `opencodeconsole_x86_<version>.fpk`；脚本已自动放到那里；
 5. 提交并推 `dev`。
 
 ---
@@ -162,15 +163,36 @@
 
 ## 5. 构建与验证
 
+**源码只有一份，在设备的共享目录里**：Windows 侧 `\\fnos-vm\workspace\opencode_console`，
+设备侧 `/vol1/1000/workspace/opencode_console`。前端依赖、Go 工具链、打包全在设备上跑，
+Windows 侧只负责改代码（不要在那边的共享目录里跑 `npm run build`，那里的
+`node_modules` 是 Linux 版）。
+
+### 正式构建（设备上）
+
 ```bash
-make                # 构建 x86 FPK（默认，也是唯一对外发布的架构）
-make test           # 前端测试 + 后端测试（后端只在 Linux 上真跑）
-make check          # go vet + typecheck + lint + test
-make clean          # 清产物（不动 node_modules）
-make release V=1.1.0   # 校验 manifest 版本一致 → check → 构建
+cd /vol1/1000/workspace/opencode_console
+bash tools/build_on_device.sh                  # 前端 → embed → Go 编译 → fnpack 打包
+bash tools/build_on_device.sh --skip-frontend  # 只重编后端 + 打包
+bash tools/build_on_device.sh --skip-backend   # 只重新打包
 ```
 
-没有 `make` 的机器（本项目的开发机是 Windows）直接用：
+产物自动落到 `/vol1/1000/workspace/opencodeconsole_x86_<version>.fpk` 并打印 SHA-256。
+脚本内已固定：`PATH` 加 `/usr/local/bin` 与 `/var/apps/nodejs_v24/target/bin`、`GOTOOLCHAIN=local`、
+`GOMODCACHE` / `GOCACHE` / `npm_config_cache` 指向 `/vol1/1000/workspace/.tools/`、打包前 `chmod +x` 并删掉 `.tools/`。
+
+工具链位置（都已装好，不需要重装）：
+
+| 工具 | 路径 | 版本 |
+| --- | --- | --- |
+| Go | `go`（应用中心 `go-1.24`，软链到 `/usr/local/bin/go`） | go1.24.13 linux/amd64 |
+| node / npm | `/var/apps/nodejs_v24/target/bin` | 24.22.3 / 11.19.1 |
+| fnpack | `/usr/local/bin/fnpack` | 1.2.4 |
+
+`backend/go.mod` 声明 `go 1.24`，与商店里的 Go 对齐；脚本导出 `GOTOOLCHAIN=local`，
+避免 go 去 `proxy.golang.org` 下载更高版本工具链（国内网络下那条路必超时）。
+
+### 本地（Windows）构建 —— 仅备用
 
 ```bash
 $env:GO_BIN='C:\Users\Troja\WorkBuddy\2026-11-23-20-46-21\goroot\go\bin\go.exe'
@@ -178,6 +200,9 @@ python tools\build.py --out-dir dist-fpk
 ```
 
 `tools/build.py` 参数：`--arch x86|arm|all`（默认 x86）、`--skip-frontend`、`--skip-backend`、`--out-dir`。
+它走 `tools/build_fpk.py` 手搓 FPK，**不产生 fnpack 的 `checksum`**，只适合快速验证编译是否通过。
+
+`make` 目标（`make` / `make test` / `make check` / `make clean` / `make release V=x.y.z`）同样属于本地链路。
 
 ### 后端测试只能在 Linux 跑
 
@@ -212,11 +237,14 @@ npm run check       # 三个一起
 
 ### 构建
 
-- **先编前端再拷 `embed`**：顺序反了，二进制里就是上一次的前端。`tools/build.py` 已经按正确顺序做，别手写流程。
+- **先编前端再拷 `embed`**：顺序反了，二进制里就是上一次的前端。`tools/build_on_device.sh` 已经按正确顺序做，别手写流程。
 - `embed` 目录必须非空（`go:embed all:embed`），仓库里靠 `.gitkeep` 撑着；`make clean` 会保留它。
-- 打包必须可复现：`build_fpk.py` 固定了 `FIXED_MTIME` 与 `gzip mtime=0`。别在打包脚本里写当前时间，否则两次构建哈希不同。
+- **共享目录写入的文件权限是 `000`**：Windows 经 SMB 建的文件/目录一律 `----------`（`/vol1` 是 btrfs `trimacl`，`umask` 改不动）。`build_on_device.sh` 开头会 `chmod -R u+rwX`，并且给 `app/bin/*`、`cmd/*`、`build.sh` 补 `chmod +x`。手工跑 fnpack 前必须自己补，否则报 `.tools/fnpack: permission denied`。
+- **不要在共享目录里共用 `node_modules`**：Windows 装的是 win32 原生二进制（esbuild/rollup），Linux 上跑不了，反之亦然。设备上的 `node_modules` 由设备自己 `npm ci` 生成（198MB），Windows 侧不要再往里装。
 - `manifest` 的 `platform` 由打包器按目标架构覆盖，源码里固定 `platform=x86`；**不要**为了出 arm 包去改源码里的这一行。
 - `maintainer` / `distributor` 在应用中心是**纯文本渲染**，填 URL 会原样显示成链接。只写名字。
+- `fnpack build` 会重写 `manifest`（`key = value` 带空格、`changelog` 包成 `"""…"""`、追加 `checksum = <md5(app.tgz)>`），所以包里的 `manifest` 和仓库里的长得不一样属正常。
+- `wizard/install` 不能是空数组（应用中心报「数据包不完整」），本项目直接不放这个文件。
 
 ### Git / 提交
 
@@ -245,9 +273,9 @@ npm run check       # 三个一起
 
 - [ ] `npm run typecheck` 通过（删过类型字段的话，这一步是必需的）
 - [ ] `npm run lint` 没有新增 warning
-- [ ] 前端 `npm test` 通过；后端若在 Linux 上，`go test ./...` 通过
+- [ ] 前端 `npm test` 通过；后端在设备上 `cd opencode-console-go/backend && go test ./...` 通过
 - [ ] 新增文案中英成对
 - [ ] 删掉的接口 / 字段没有残留引用（`grep` 一遍旧名字）
 - [ ] `manifest` 的 `version` 与 `changelog` 已更新，`docs/修改记录.md` 有对应小节与对照表行
-- [ ] 包已构建、哈希已记录、已归档到 `\\asus-fn\Workspace\fpk`
-- [ ] 提交信息用 `git commit -F`，已推 `dev`
+- [ ] 包已用 `bash tools/build_on_device.sh` 构建、SHA-256 已记录、已归档到 `\\fnos-vm\workspace`
+- [ ] 提交信息用 `git commit -F`，已推 `dev`（GitHub 需带 `-c http.proxy=http://192.168.6.180:7890`）

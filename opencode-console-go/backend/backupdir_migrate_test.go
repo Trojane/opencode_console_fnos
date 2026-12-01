@@ -16,13 +16,16 @@ func TestMigrateLegacyBackupDir(t *testing.T) {
 		wantLegacyGone bool
 	}{
 		{
+			// 备份产物必须带 14 位时间戳（见 isBackupFile / backupTimestampRe）才会被搬走；
+			// 早期这里写成 `opencode-data-2.3.0-20261129`（只有 8 位日期），不是合法产物名，
+			// 用例必然失败 —— 见 1.0.17 修复记录。
 			name:            "only backup artifacts",
-			files:           []string{"opencode-data-2.3.0-20261129.tar.gz", "opencode-data-x.part"},
+			files:           []string{"opencode-data-2.3.0-20261129010203.tar.gz", "opencode-data-x.part"},
 			wantLegacyGone: true,
 		},
 		{
 			name:            "with user files",
-			files:           []string{"opencode-data-2.3.0-20261129.tar.gz", "notes.txt"},
+			files:           []string{"opencode-data-2.3.0-20261129010203.tar.gz", "notes.txt"},
 			wantLegacyGone: false,
 		},
 	}

@@ -75,11 +75,21 @@ func TestPatchJSBaseRootMountNoop(t *testing.T) {
 }
 
 // 2.4+ 用基址函数统一处理，patchJSBase 不能再动它的服务地址，否则前缀会被剥两次。
+//
+// 注意：基址函数本身就有两处前缀 —— `return t?\`<前缀>/${t}\`:\`<前缀>\``，所以
+// 原来「前缀只能出现一次」的断言是错的（用例从加进来那天起就一直红着）。真正要守的是
+// 「改写结果正好是这个形态，且重复调用不再变化」。
 func TestPatchJSBase24Untouched(t *testing.T) {
 	src := "let t=``.replace(/^\\/+|\\/+$/g,``);return t?`/${t}`:``}"
 	out := string(patchJSBase([]byte(src), "/app/x/opencode"))
-	if strings.Count(out, "/app/x/opencode") != 1 {
-		t.Fatalf("2.4 基址函数应只被替换一次：%s", out)
+	want := "let t=``.replace(/^\\/+|\\/+$/g,``);return t?`/app/x/opencode/${t}`:`/app/x/opencode`}"
+	if out != want {
+		t.Fatalf("2.4 基址函数改写结果不对：\n got %s\nwant %s", out, want)
+	}
+	// 幂等：第二次调用必须原样返回。2.2 那套「没有基址函数就补前缀」的分支不能命中，
+	// 否则前缀会被补/剥两次。
+	if again := string(patchJSBase([]byte(out), "/app/x/opencode")); again != out {
+		t.Fatalf("重复改写应保持不变：%s", again)
 	}
 }
 
