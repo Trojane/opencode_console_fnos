@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -333,165 +331,57 @@ type releaseRepo struct {
 	name  string
 }
 
-// url 返回仓库页面地址（拉 release 页面 HTML 用）。
-func (r releaseRepo) url() string {
-	return "https://github.com/" + r.owner + "/" + r.name
-}
-
 // opencodeReleaseRepo 是 opencode 服务端的**发布**仓库。它与 npm 上的一一对应关系由
 // 元数据（repository.url）决定，因此把「版本号数据源（npm 镜像源）」与「发布日志源
 // （GitHub Release）」分开，避免漂移：
 //
-//   - @opencode/cli → deepseek-ai/deepseek-opencode，tag 形如 `opencode-v0.2.1-alpha.2`
+//   - @opencode/cli → anomalyco/opencode，tag 形如 `v2.4.2`
+//
+// 仓库改过名：早期是 deepseek-ai/deepseek-opencode（tag 带 `opencode-v` 前缀），该仓库
+// 已删除，API 直接 404 —— 这正是「点版本号看更新详情」一直失败的原因。sst/opencode
+// 现在 301 重定向到 anomalyco/opencode，两者是同一仓库；写最终地址，免得每次多一跳。
 //
 // tag 前缀由 opencodeReleaseTag 拼。
-var opencodeReleaseRepo = releaseRepo{owner: "deepseek-ai", name: "deepseek-opencode"}
+var opencodeReleaseRepo = releaseRepo{owner: "anomalyco", name: "opencode"}
 
 // opencodeReleaseTag 把 npm 版本号还原成对应仓库的 release tag。
-func opencodeReleaseTag(version string) string { return "opencode-v" + version }
+// 当前上游用裸版本号加 `v` 前缀（v2.4.2）。
+func opencodeReleaseTag(version string) string { return "v" + version }
 
-// opencodeNotesReleases 是 opencode 版本列表的更新日志**一次拉取的 release 数量上限**：只覆盖
-// 最近 10 个版本。版本列表本身也只列最近这些版本，所以正常情况下每个能点的版本号都查得到；
-// 超出这个窗口的版本会得到「没有更新日志」，该文案里已写明覆盖范围（release_notes_empty）。
-const opencodeNotesReleases = 10
+// opencodeNotesReleases 是 opencode 版本列表的更新日志**一次拉取的 release 数量上限**。
+//
+// 取 GitHub 单页上限 100：版本列表里能点的版本是 npm 上 >= opencodeMinVersion 的全部
+// 版本（现在 50 个），而「最近 10 个」只覆盖到 2.3.x 以上 —— 用户点 2.2.x 会被告知
+// 「该版本没有更新日志」，其实上游有。100 一次就能覆盖 1.15.4 起的全部 release，
+// 响应约 1MB，且仍是一次请求、一份缓存，不增加请求数。
+//
+// 注意上游并非每个 npm 版本都发了 release（2.0.3、2.1.x 只有 npm 包），那些版本点开
+// 会如实显示「该版本没有更新日志」。
+const opencodeNotesReleases = 100
 
-// fetchReleaseNotes 获取指定仓库、指定 tag 的 release 正文（不含标题 name）。优先走
-// GitHub Releases API（取 body 字段）；API 受速率限制或不可用时，回退到非 API
-// 的 release 页面 HTML（此页面不受 API 限流），解析其中的 markdown-body 正文。
-// 任何失败都返回空串，不影响更新检测主流程。返回的正文保留原始 Markdown
-// 文本（API 路径）或经 stripHTMLToText 还原的可读文本（HTML 回退路径），
-// 由前端做轻量 Markdown 渲染展示。
-func fetchReleaseNotes(client *http.Client, repo releaseRepo, tag string) string {
-	if body := fetchReleaseNotesViaAPI(client, repo, tag); body != "" {
-		return body
-	}
-	return fetchReleaseNotesViaHTML(client, repo, tag)
-}
+// --- 按版本查更新日志（opencode 版本列表） ---
 
-// fetchReleaseNotesViaAPI 通过 GitHub Releases API 的 body 字段获取正文。
-func fetchReleaseNotesViaAPI(client *http.Client, repo releaseRepo, tag string) string {
-	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s",
-		githubAPIBase, repo.owner, repo.name, url.PathEscape(tag))
-	req, err := http.NewRequest("GET", apiURL, nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "opencode-console")
-	resp, err := client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return ""
-	}
-	var rel struct {
-		Body string `json:"body"`
-	}
-	if err := json.Unmarshal(raw, &rel); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(rel.Body)
-}
-
-// fetchReleaseNotesViaHTML 从非 API 的 release 页面 HTML 提取正文。该页面不受
-// GitHub API 速率限制。正文位于 <div ... data-test-selector="body-content"
-// class="markdown-body ...">...</div>，仅含正文（标题单独在页面其它位置）。
-// 提取后用纯文本方式展开，保留换行。
-func fetchReleaseNotesViaHTML(client *http.Client, repo releaseRepo, tag string) string {
-	pageURL := fmt.Sprintf("%s/releases/tag/%s", repo.url(), url.PathEscape(tag))
-	req, err := http.NewRequest("GET", pageURL, nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("User-Agent", "opencode-console")
-	resp, err := client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 6<<20))
-	if err != nil {
-		return ""
-	}
-	body := string(raw)
-	marker := `data-test-selector="body-content"`
-	i := strings.Index(body, marker)
-	if i < 0 {
-		return ""
-	}
-	// 回退定位 div 起点，避免把属性本身带进正文
-	start := strings.LastIndex(body[:i], "<div")
-	if start < 0 || start > i {
-		start = i
-	}
-	// 截取到该 div 闭合（找下一个 </div>，正文内部一般不含未配对 div）
-	j := strings.Index(body[i:], "</div>")
-	if j < 0 {
-		return ""
-	}
-	seg := body[start : i+j+len("</div>")]
-	return stripHTMLToText(seg)
-}
-
-// stripHTMLToText 把一段 HTML 转成纯文本：块级/换行标签替换为换行，其余标签删除，
-// 并解码实体、归一化连续空行。用于把 release 正文 HTML 还原成可读的多行文本。
-func stripHTMLToText(seg string) string {
-	// 常见块级标签与 <br> 视为换行
-	for _, tag := range []string{"</p>", "</div>", "</li>", "</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>", "</br>", "<br>", "<br/>", "<br />"} {
-		seg = strings.ReplaceAll(seg, tag, "\n")
-	}
-	seg = strings.ReplaceAll(seg, "<li>", "• ")
-	seg = strings.ReplaceAll(seg, "</li>", "\n")
-	seg = strings.ReplaceAll(seg, "</pre>", "\n")
-	// 其余标签全部剔除（保留文本内容）
-	seg = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(seg, "")
-	// 解码 HTML 实体（如 &amp; &lt;）
-	seg = html.UnescapeString(seg)
-	// 归一化：将空白行折叠为单个空行，去掉多余行首/行尾空白
-	lines := []string{}
-	for _, ln := range strings.Split(seg, "\n") {
-		ln = strings.TrimSpace(ln)
-		if ln == "" {
-			if len(lines) > 0 && lines[len(lines)-1] != "" {
-				lines = append(lines, "")
-			}
-			continue
-		}
-		lines = append(lines, ln)
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
-}
-
-// --- 按版本查更新日志（opencode 版本列表 / 插件市场） ---
-
-// githubAPIBase 是 GitHub REST API 的根地址。抽成变量只为单测能把请求打到假服务器
-// （见 release_notes_test.go）；运行时不会被改，也没有对应的环境变量。
+// githubAPIBase 是 GitHub REST API 的根地址。抽成变量便于将来把请求指向别的实例
+// （企业版 / 镜像）；运行时不会被改，也没有对应的环境变量。
 var githubAPIBase = "https://api.github.com"
 
-// releaseNotes 是一个版本的中英双语更新日志（任一为空串表示该语言没有对应段落）。
+// releaseNotes 是一个版本的更新日志正文。
+//
+// 只有一个字段：上游（anomalyco/opencode）的 release 正文是**纯英文 Markdown**，
+// 早期 deepseek-ai/deepseek-opencode 那种 `<h3 id="cn-…">` / `<h3 id="en-…">` 双语锚点
+// 已经彻底没有了（翻完全部 release 页验证）。原先按锚点切中文 / 英文两段的逻辑因此
+// 永远走退化分支，还平白把 Markdown 压成纯文本 —— 现在原样保留 Markdown，由前端渲染。
 type releaseNotes struct {
-	// Note 是中文正文（界面语言为中文时显示）。
+	// Note 是 release 正文的原始 Markdown（空串表示该版本没有更新日志）。
 	Note string `json:"note"`
-	// NoteEn 是英文正文（界面语言为英文时显示）。取不到英文段落时**留空**，
-	// 前端会回退显示中文 —— 不在这里复制一份，免得同一份文本在两个字段里各存一遍。
-	NoteEn string `json:"noteEn"`
 }
 
 // notesIndex 按「npm 版本号」索引某个 GitHub 仓库的 release 更新日志（目前只有 opencode
-// 版本列表在用；受管插件的日志只取「要装的那一版」走单 tag 拉取，不用这个索引）。
+// 版本列表在用）。
 //
 // 为什么要按版本号索引、而不是每次都去问 GitHub：一个版本点一次就发一次请求，
 // 用户来回点几下就会撞上未认证 API 的限流（60 次/小时）。这里把**最近 perPage 个
-// release 一次拉全**（opencode 用 10 个，见 opencodeNotesReleases）并按版本号建索引，之后所有
+// release 一次拉全**（opencode 用 100 个，见 opencodeNotesReleases）并按版本号建索引，之后所有
 // 查询都命中缓存；索引里没有的版本号由 loaded 一次性判定为「没有日志」，不会被反复重查。
 //
 // 并发：一把互斥锁 + inFlight/done（单飞）——并发的同一个拉取合并成一次，且**不在持锁
@@ -501,8 +391,8 @@ type notesIndex struct {
 	repo releaseRepo
 	tag  func(version string) string
 	// perPage 是一次拉取的 release 数量上限（= 索引覆盖的版本数）。
-	// 只覆盖最近这些版本：更早的版本查不到日志时会得到「没有更新日志」，
-	// 因此前端的空文案必须说清这个覆盖范围（见 useI18n 的 release_notes_empty）。
+	// opencode 取 GitHub 单页上限 100，已覆盖全部 >= opencodeMinVersion 的 release；
+	// 超出这个窗口的版本仍会得到「没有更新日志」，所以别把它调小。
 	perPage int
 	// client 与 timeout 由调用方给（与更新检测共用「代理更新」开关的客户端）。
 	client  func() *http.Client
@@ -596,10 +486,15 @@ func (ix *notesIndex) Lookup(version string) (releaseNotes, bool) {
 	return releaseNotes{}, false
 }
 
-// fetchAll 拉取该仓库**最近 perPage 个 release**（opencode 用 10 个，见 opencodeNotesReleases）
+// fetchAll 拉取该仓库**最近 perPage 个 release**（opencode 用 100 个，见 opencodeNotesReleases）
 // 并按版本号建索引。
-// Release 正文里可能带未展开的 HTML（上游用 <h3 id="…"> 做中英锚点、用 <details>
-// 收起长内容），这里统一用 stripHTMLToText 压成纯文本，前端按纯文本展示（不解析 HTML）。
+//
+// 正文**原样保留 Markdown**，不做 HTML 转纯文本：上游 release 是 Markdown（`### 标题`、
+// `- **粗体**: 说明([#123](链接))`），压成纯文本后前端只能看到一堆 `###` 和 `**`。
+// 前端用 MarkdownText.vue 渲染，原始 HTML 由 useMarkdown 转义，不存在注入风险。
+//
+// 失败一律留日志：此前这条链路静默 return，用户只能看到「取不到更新日志」，日志页
+// 里什么都没有，排查时完全无从下手。
 func (ix *notesIndex) fetchAll() (map[string]releaseNotes, error) {
 	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=%d",
 		githubAPIBase, ix.repo.owner, ix.repo.name, ix.perPage)
@@ -619,6 +514,9 @@ func (ix *notesIndex) fetchAll() (map[string]releaseNotes, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		// 403 最常见：未认证调用 60 次/小时被限流，或代理返回了拦截页。两者在日志里要分开看。
+		logWarn("[update] release notes: GitHub API returned %d for %s/%s",
+			resp.StatusCode, ix.repo.owner, ix.repo.name)
 		return nil, fmt.Errorf("releases API returned %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -646,69 +544,10 @@ func (ix *notesIndex) fetchAll() (map[string]releaseNotes, error) {
 		if !validVersionArg(v) {
 			continue
 		}
-		cn, en := splitBilingualNotes(r.Body)
-		out[v] = releaseNotes{Note: cn, NoteEn: en}
+		out[v] = releaseNotes{Note: strings.TrimSpace(r.Body)}
 	}
 	logInfo("[update] release notes index for %s/%s: %d versions", ix.repo.owner, ix.repo.name, len(out))
 	return out, nil
-}
-
-// splitBilingualNotes 把 opencode release 正文切成中文 / 英文两块。
-//
-// 上游正文形如（见 https://github.com/deepseek-ai/deepseek-opencode/releases）：
-//
-//	[中文](#cn-<版本>-community) | [English](#en-<版本>-community)
-//	<h3 id="cn-<版本>-community">新增功能</h3>
-//	- …
-//	<h3 id="en-<版本>-community">New Features</h3>
-//	- …
-//
-// 因此按两个**锚点 id**（不是标题文字）切分：中文块从 cn 锚点开始，英文块从 en 锚点
-// 开始。顶部那行导航链接在 cn 锚点之前，会被自然排除。
-//
-// 两种退化形态：
-//   - 只有 cn 锚点（英文段落缺失或旧格式没有锚点）→ 中文块 = 全文，英文留空，
-//     前端按界面语言回退到中文；
-//   - 两个锚点都没有（极早期版本的 id 是 `chinese` / `english`，与 `cn-` / `en-` 不一致）
-//     → 无法判定语言，中文块 = 全文（那是 0.2.0-rc.1 之前的版本，控制台根本不允许安装，
-//     见 opencodeMinVersion，所以不会再出现在这个弹窗里）。
-//
-// 刻意不按标题文字（如「新增功能」/「New Features」）判断：那是会变的展示文本，
-// 判错会把整段日志吞掉。
-func splitBilingualNotes(body string) (cn, en string) {
-	b := strings.TrimSpace(body)
-	if b == "" {
-		return "", ""
-	}
-	cnRe := regexp.MustCompile(`(?i)<h[1-6][^>]*id="cn-`)
-	enRe := regexp.MustCompile(`(?i)<h[1-6][^>]*id="en-`)
-	cnIdx := cnRe.FindStringIndex(b)
-	enIdx := enRe.FindStringIndex(b)
-	switch {
-	case cnIdx != nil && enIdx != nil && enIdx[0] > cnIdx[0]:
-		return stripNotesNav(stripHTMLToText(b[cnIdx[0]:enIdx[0]])), stripNotesNav(stripHTMLToText(b[enIdx[0]:]))
-	case enIdx != nil && (cnIdx == nil || enIdx[0] < cnIdx[0]):
-		// 只有英文锚点：整段当英文，中文留空（前端会回退到英文）。
-		return "", stripNotesNav(stripHTMLToText(b[enIdx[0]:]))
-	case cnIdx != nil:
-		return stripNotesNav(stripHTMLToText(b[cnIdx[0]:])), ""
-	default:
-		return stripNotesNav(stripHTMLToText(b)), ""
-	}
-}
-
-// stripNotesNav 去掉正文开头的「语言导航」行（`[中文](#…) | [English](#…)`）。
-//
-// 正常情况下它在 cn 锚点之前、切分时就已被排除；但对**没有语言锚点**的旧正文，
-// 整段都会落到中文块里，于是导航行成了正文第一行（真机上实测到过：0.1.3-alpha.2 的
-// 正文以 `[中文](#chinese) | [English](#english)` 开头）。它不是更新内容，去掉。
-func stripNotesNav(block string) string {
-	lines := strings.Split(block, "\n")
-	navRe := regexp.MustCompile(`^\s*\[中文\]\(#[^)]*\)\s*\|\s*\[English\]\(#[^)]*\)\s*$`)
-	for len(lines) > 0 && navRe.MatchString(lines[0]) {
-		lines = lines[1:]
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // --- HTTP 客户端 ---

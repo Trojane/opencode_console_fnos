@@ -157,7 +157,6 @@ const {
   loading: notesLoading,
   available: notesAvailable,
   note: notesNote,
-  noteEn: notesNoteEn,
   errorText: notesError,
   open: openNotes,
   close: closeNotes
@@ -384,7 +383,6 @@ const {
       :loading="notesLoading"
       :available="notesAvailable"
       :note="notesNote"
-      :note-en="notesNoteEn"
       :error-text="notesError"
       @close="closeNotes()"
     />

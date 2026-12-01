@@ -430,8 +430,8 @@ func newServerManager(renv *RuntimeEnv, opencode *OpencodeManager, upd *UpdateMa
 	return &ServerManager{renv: renv, opencode: opencode, upd: upd}
 }
 
-// LookupVersionNotes 取某个 opencode 版本的更新日志（来自上游 deepseek-ai/deepseek-opencode
-// 的 GitHub Release，tag 形如 `opencode-v0.2.1-alpha.2`）。第二个返回值为 false 表示
+// LookupVersionNotes 取某个 opencode 版本的更新日志（来自上游 anomalyco/opencode
+// 的 GitHub Release，tag 形如 `v2.4.2`）。第二个返回值为 false 表示
 // **这次没取到**（断网 / 限流）—— 与「取到了但该版本没有日志」（true + 空）区分开，
 // 前端据此决定说「暂时取不到，稍后重试」还是「该版本没有更新日志」。
 func (m *ServerManager) LookupVersionNotes(version string) (releaseNotes, bool) {

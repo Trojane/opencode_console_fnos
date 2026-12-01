@@ -20,9 +20,8 @@ export function useReleaseNotes(
   const loading = ref(false)
   const available = ref(true)
   const note = ref('')
-  const noteEn = ref('')
   const errorText = ref('')
-  const cache = new Map<string, { note: string; noteEn: string }>()
+  const cache = new Map<string, string>()
   // 正在请求的版本号（连点同一版本不重复发）。用集合而不是单个布尔：连点两个不同版本时，
   // 先发的那次结束不能把后发那次还在转的 loading 状态清掉（否则弹窗显示「没有日志」）。
   const inFlight = new Set<string>()
@@ -31,14 +30,12 @@ export function useReleaseNotes(
     if (!v) return
     version.value = v
     note.value = ''
-    noteEn.value = ''
     errorText.value = ''
     available.value = true
 
     const cached = cache.get(v)
-    if (cached) {
-      note.value = cached.note
-      noteEn.value = cached.noteEn
+    if (cached !== undefined) {
+      note.value = cached
       return
     }
     if (inFlight.has(v)) return
@@ -47,12 +44,11 @@ export function useReleaseNotes(
     loading.value = true
     try {
       const res = await load(v)
-      if (res.available) cache.set(v, { note: res.note, noteEn: res.noteEn })
+      if (res.available) cache.set(v, res.note)
       // 用户可能已经点了别的版本：迟到的响应直接丢掉。
       if (version.value !== v) return
       available.value = res.available
       note.value = res.note
-      noteEn.value = res.noteEn
     } catch (e) {
       if (version.value !== v) return
       available.value = false
@@ -68,5 +64,5 @@ export function useReleaseNotes(
     version.value = ''
   }
 
-  return { version, loading, available, note, noteEn, errorText, open, close }
+  return { version, loading, available, note, errorText, open, close }
 }

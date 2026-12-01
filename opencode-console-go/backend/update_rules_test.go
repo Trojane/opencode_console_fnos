@@ -8,7 +8,6 @@ package main
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -170,79 +169,31 @@ func TestLinkInside(t *testing.T) {
 	}
 }
 
-// --- stripHTMLToText / splitBilingualNotes / stripNotesNav ---
+// --- 更新日志来源（仓库 / tag 映射） ---
+//
+// 这两条是「点版本号看更新详情」失败的根因：仓库从 deepseek-ai/deepseek-opencode
+// 搬到 anomalyco/opencode，tag 前缀也从 `opencode-v` 变成了裸 `v`。写死成测试，
+// 免得下次仓库再搬时又只有用户点开弹窗才发现。
 
-func TestStripHTMLToText(t *testing.T) {
-	in := "<h2>新增功能</h2><ul><li>修好了 A</li><li>改好了 B</li></ul><p>最后一行 &amp; 收尾</p>"
-	out := stripHTMLToText(in)
+func TestOpencodeReleaseRepo(t *testing.T) {
+	if opencodeReleaseRepo.owner != "anomalyco" || opencodeReleaseRepo.name != "opencode" {
+		t.Fatalf("release 仓库 = %s/%s，期望 anomalyco/opencode",
+			opencodeReleaseRepo.owner, opencodeReleaseRepo.name)
+	}
+}
 
-	for _, want := range []string{"新增功能", "• 修好了 A", "• 改好了 B", "最后一行 & 收尾"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("缺少 %q：%q", want, out)
+func TestOpencodeReleaseTag(t *testing.T) {
+	cases := map[string]string{
+		"2.4.2": "v2.4.2",
+		"2.0.3": "v2.0.3",
+	}
+	for in, want := range cases {
+		if got := opencodeReleaseTag(in); got != want {
+			t.Errorf("opencodeReleaseTag(%q) = %q，期望 %q", in, got, want)
 		}
 	}
-	if strings.Contains(out, "<") {
-		t.Fatalf("标签没去干净：%q", out)
-	}
-	// 连续空行折叠成一个空行
-	if strings.Contains(out, "\n\n\n") {
-		t.Fatalf("空行没归一化：%q", out)
-	}
-}
-
-func TestSplitBilingualNotesBoth(t *testing.T) {
-	body := `<h2 id="cn-新增">新增</h2><p>中文正文</p><h2 id="en-new">New</h2><p>English body</p>`
-	cn, en := splitBilingualNotes(body)
-
-	if !strings.Contains(cn, "中文正文") || strings.Contains(cn, "English body") {
-		t.Fatalf("中文块切分错误：%q", cn)
-	}
-	if !strings.Contains(en, "English body") || strings.Contains(en, "中文正文") {
-		t.Fatalf("英文块切分错误：%q", en)
-	}
-}
-
-func TestSplitBilingualNotesOnlyChinese(t *testing.T) {
-	body := `<h2 id="cn-新增">新增</h2><p>只有中文</p>`
-	cn, en := splitBilingualNotes(body)
-	if !strings.Contains(cn, "只有中文") {
-		t.Fatalf("中文块 = %q", cn)
-	}
-	if en != "" {
-		t.Fatalf("英文块应留空（前端回退中文），得到 %q", en)
-	}
-}
-
-func TestSplitBilingualNotesNoAnchor(t *testing.T) {
-	body := "<p>没有语言锚点的旧正文</p>"
-	cn, en := splitBilingualNotes(body)
-	if !strings.Contains(cn, "没有语言锚点的旧正文") {
-		t.Fatalf("无锚点时应整段当中文：%q", cn)
-	}
-	if en != "" {
-		t.Fatalf("英文块应为空：%q", en)
-	}
-}
-
-func TestSplitBilingualNotesEmpty(t *testing.T) {
-	cn, en := splitBilingualNotes("   ")
-	if cn != "" || en != "" {
-		t.Fatalf("空正文应返回两个空串，得到 (%q,%q)", cn, en)
-	}
-}
-
-func TestStripNotesNav(t *testing.T) {
-	in := "[中文](#chinese) | [English](#english)\n正文第一行\n正文第二行"
-	out := stripNotesNav(in)
-
-	if strings.HasPrefix(out, "[中文]") {
-		t.Fatalf("语言导航行没去掉：%q", out)
-	}
-	if !strings.HasPrefix(out, "正文第一行") {
-		t.Fatalf("正文首行丢了：%q", out)
-	}
-	// 没有导航行时原样返回
-	if got := stripNotesNav("正文"); got != "正文" {
-		t.Fatalf("无导航行时被改动：%q", got)
+	// tag 前缀必须与索引侧 TrimPrefix 用的同一个函数一致（fetchAll 用 ix.tag("") 取前缀）。
+	if prefix := opencodeReleaseTag(""); prefix != "v" {
+		t.Fatalf("tag 前缀 = %q，期望 %q", prefix, "v")
 	}
 }

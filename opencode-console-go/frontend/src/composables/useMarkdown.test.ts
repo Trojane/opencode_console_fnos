@@ -14,8 +14,8 @@ describe('renderMarkdown', () => {
     expect(js).not.toContain('href="javascript:')
     expect(js).toContain('click')
 
-    const https = renderMarkdown('[repo](https://github.com/deepseek-ai/deepseek-opencode)')
-    expect(https).toContain('href="https://github.com/deepseek-ai/deepseek-opencode"')
+    const https = renderMarkdown('[repo](https://github.com/anomalyco/opencode)')
+    expect(https).toContain('href="https://github.com/anomalyco/opencode"')
     expect(https).toContain('rel="noopener noreferrer"')
   })
 

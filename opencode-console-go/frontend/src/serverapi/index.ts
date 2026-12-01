@@ -348,18 +348,18 @@ export interface ServerVersions {
   install?: OpencodeInstallState
 }
 
-// 某个版本的更新日志（opencode 服务 → 上游 GitHub Release；插件市场 → 自己的 GitHub Release）。
-// 纯文本（后端已把 release 正文里的 HTML 压平），前端按纯文本展示，不解析 HTML。
+// 某个版本的更新日志（上游 anomalyco/opencode 的 GitHub Release 正文）。
+//
+// note 是**原始 Markdown**（上游正文就是 Markdown：`### Highlights`、`- **粗体**: 说明`），
+// 由 MarkdownText.vue 渲染。上游已不再有中英双语分栏，所以只有一个字段。
 export interface ReleaseNotesPayload {
   ok: boolean
   version: string
-  // false 表示**这次没取到**（断网 / 限流），此时 note / noteEn 必为空 —— 界面说
-  // 「暂时取不到，可重试」，而不是「该版本没有更新日志」（那是 available=true + 空正文）。
+  // false 表示**这次没取到**（断网 / 限流），此时 note 必为空 —— 界面说「暂时取不到，可重试」，
+  // 而不是「该版本没有更新日志」（那是 available=true + 空正文）。
   available: boolean
-  // note 是中文正文；noteEn 是英文正文。取不到英文段落时 noteEn 为空，界面回退到 note
-  // （不在这里复制一份，避免同一份文本在两个字段里各存一遍）。
+  // 该版本 release 正文的原始 Markdown（空串 = 该版本没有更新日志）。
   note: string
-  noteEn: string
 }
 
 // 更新检测 SSE 推送与 REST 接口的载荷（server 是 opencode 版本快照，见 server.go）

@@ -1662,7 +1662,7 @@ func (m *AdminMux) handleOpencodeVersionSwitch(w http.ResponseWriter, r *http.Re
 	writeJSON(w, map[string]interface{}{"ok": true, "switched": body.Version})
 }
 
-// handleOpencodeVersionNotes 返回某个 opencode 版本的更新日志（上游 deepseek-ai/deepseek-opencode
+// handleOpencodeVersionNotes 返回某个 opencode 版本的更新日志（上游 anomalyco/opencode
 // 的 GitHub Release 正文，见 server.go 的 LookupVersionNotes）。
 //
 // 为什么是「点开才查」的独立接口、而不是塞进版本列表快照：日志只在用户点版本号时才要看，
@@ -1670,7 +1670,10 @@ func (m *AdminMux) handleOpencodeVersionSwitch(w http.ResponseWriter, r *http.Re
 // 是高频刷新的。整仓 release 拉一次后会按版本号缓存在 notesIndex 里，后续点击直接命中。
 //
 // available=false 表示「这次没取到」（断网 / 限流），与「取到了但该版本没有日志」
-// （available=true + 两个 body 都是空串）区分开，前端据此说不同的话。
+// （available=true + note 为空串）区分开，前端据此说不同的话。
+//
+// 只返回**这一个版本**的正文（原始 Markdown），不做跨版本汇总：用户点的是某一版，
+// 想看的就是那一版改了什么。
 func (m *AdminMux) handleOpencodeVersionNotes(w http.ResponseWriter, r *http.Request) {
 	version := r.URL.Query().Get("version")
 	// 版本号会被拼进 GitHub URL 的 tag，一律先过 validVersionArg（与安装/切换共用）。
@@ -1684,7 +1687,6 @@ func (m *AdminMux) handleOpencodeVersionNotes(w http.ResponseWriter, r *http.Req
 		"version":   version,
 		"available": available,
 		"note":      notes.Note,
-		"noteEn":    notes.NoteEn,
 	})
 }
 

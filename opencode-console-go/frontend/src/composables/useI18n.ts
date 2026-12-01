@@ -500,7 +500,7 @@ const zh = {
   release_notes_title: '更新日志',
   release_notes_loading: '正在获取更新日志…',
   release_notes_unavailable: '暂时取不到该版本的更新日志（网络不可达或 GitHub 接口限流）。关闭本弹窗后可以再点一次重试。',
-  release_notes_empty: '该版本没有更新日志（更新日志只覆盖最近 10 个版本）。',
+  release_notes_empty: '该版本没有更新日志（上游没有为这个版本发布说明）。',
   update_error_unknown: '未知错误',
 
   // 通用：某个组件没有版本号（未安装）
@@ -1246,7 +1246,7 @@ const en: Record<keyof typeof zh, string> = {
   release_notes_title: 'Release notes',
   release_notes_loading: 'Loading release notes…',
   release_notes_unavailable: 'Could not fetch the release notes for this version (network unreachable or GitHub API rate limited). Close this dialog and click again to retry.',
-  release_notes_empty: 'No release notes for this version (notes only cover the 10 most recent releases).',
+  release_notes_empty: 'No release notes for this version (upstream published none for it).',
   update_error_unknown: 'Unknown error',
 
   // Shared: a component that has no version installed
