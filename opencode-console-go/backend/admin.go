@@ -948,6 +948,8 @@ func (m *AdminMux) defaultHomeSemantic() string {
 // 进度由前端轮询 /api/opencode/backup/status 得到，取消走 /api/opencode/backup/cancel。
 func (m *AdminMux) handleOpencodeBackup(w http.ResponseWriter, r *http.Request) {
 	if err := m.update.BackupOpencodeData(); err != nil {
+		// 拒绝原因已由 BackupOpencodeData 写进日志（含实际查找过的目录与当前选中版本）；
+		// 这里只负责把 code 送回前端换成对应语言的提示。
 		writeErrOperation(w, err)
 		return
 	}

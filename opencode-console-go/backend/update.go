@@ -1628,21 +1628,34 @@ func (m *UpdateManager) opencodeBackupRoots(home string) []opencodeBackupRoot {
 func (m *UpdateManager) BackupOpencodeData() error {
 	home := m.opencode.effectiveHome()
 	if home == "" {
+		logError("[backup] opencode data backup rejected: cannot determine the current home directory")
 		return uiErr("err_backup_no_home", "无法获取当前主目录")
 	}
 	roots := m.opencodeBackupRoots(home)
 	existing := roots[:0]
+	// checked 记下所有候选路径（含不存在的）：拒绝时写进日志与界面提示，用户和排查的人
+	// 才能一眼看出「到底找过哪里」。
+	checked := make([]string, 0, len(roots))
 	for _, root := range roots {
+		checked = append(checked, root.Src)
 		if fi, err := os.Stat(root.Src); err == nil && fi.IsDir() {
 			existing = append(existing, root)
 		}
 	}
 	roots = existing
 	if len(roots) == 0 {
-		return uiErr("err_backup_no_data_dir", "未找到 opencode 数据目录（.opencode 或 .local/share/opencode）")
+		ver := m.opencode.selectedOpencodeVersion()
+		logError("[backup] opencode data backup rejected: no data directory under %s (checked: %s; selected opencode version: %q)",
+			home, strings.Join(checked, ", "), ver)
+		// 两种原因分开报：没装 opencode 与装了但还没产生数据，用户的下一步动作不同。
+		if ver == "" {
+			return uiErr("err_backup_no_opencode", "还没有安装 opencode：请先在「概览」页的版本列表里下载并切换一个版本，再回来备份")
+		}
+		return uiErr("err_backup_no_data_dir", "opencode 还没有产生数据：先启动一次 opencode 让它建立数据目录，再回来备份（已查找 %s）", "paths", strings.Join(checked, "、"))
 	}
 	// 一次只允许一个备份：并发打包会让共享的进度状态互相覆盖，也没人需要两份同样的包。
 	if !m.backupMu.TryLock() {
+		logWarn("[backup] opencode data backup rejected: another backup is already running")
 		return busyf("err_backup_running", "已有备份任务正在进行")
 	}
 	// 备份要读多个数据根，而“恢复 opencode 数据 / 重置插件 / 安装更新”会删目录或替换产物。
@@ -1650,6 +1663,7 @@ func (m *UpdateManager) BackupOpencodeData() error {
 	// 两者都拿 applying，互斥才是**双向**的（恢复侧另有友好提示，见 RestoreOpencodeData）。
 	if !m.applying.TryLock() {
 		m.backupMu.Unlock()
+		logWarn("[backup] opencode data backup rejected: another update/restore operation is running")
 		return busyf("err_backup_busy", "正在执行其它更新/恢复操作，请等它结束后再备份")
 	}
 	dest := filepath.Join(m.backupDir(), fmt.Sprintf("opencode-data-%s-%s.tar.gz",

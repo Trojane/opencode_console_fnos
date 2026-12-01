@@ -138,10 +138,15 @@ async function confirmBackup() {
             </p>
           </div>
 
+          <!-- 启动失败：直接给原因。不再重复「确认备份」那段话，否则看起来像什么都没发生。 -->
+          <div v-else-if="backupLastError" class="py-2">
+            <p class="text-sm font-medium text-danger-ink mb-2">{{ t('directory_backup_failed') }}</p>
+            <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed whitespace-pre-line break-words">{{ backupLastError }}</p>
+          </div>
+
           <!-- 未开始：确认 -->
           <div v-else>
             <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed whitespace-pre-line">{{ t('confirm_backup_msg') }}</p>
-            <p v-if="backupLastError" class="mt-3 rounded-lg bg-danger/10 dark:bg-[#EF4444]/10 border border-danger/30 dark:border-[#EF4444]/30 px-3 py-2 text-xs text-danger-ink break-words">{{ backupLastError }}</p>
           </div>
 
           <div class="g-dialog-actions">
@@ -165,7 +170,7 @@ async function confirmBackup() {
               class="g-btn-secondary"
               :disabled="backupStarting"
               @click="confirmBackup()"
-            >{{ t('backup_start') }}</button>
+            >{{ backupLastError ? t('backup_retry') : t('backup_start') }}</button>
           </div>
         </div>
       </div>

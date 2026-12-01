@@ -81,6 +81,14 @@ async function poll() {
 // 把同一份 done 快照送回来，没有它就同一个结果弹两次 toast。
 function adopt(st: OpencodeBackupStatus, opts?: { announce?: boolean }) {
   const wasRunning = running.value
+  // 从未跑过的快照（done=false 且不在跑）不是「结果」。若把它当成一次失败渲染，
+  // 弹窗就会只显示一句「备份失败」，把真正的启动失败原因（lastError）盖掉。
+  if (!st.running && !st.done) {
+    status.value = null
+    stopPoll()
+    cancelling.value = false
+    return
+  }
   status.value = st
   if (st.running) {
     startPoll()
@@ -141,6 +149,8 @@ async function start(): Promise<boolean> {
     // 若确实有备份在跑就顺手接上，而不是把它当成失败。
     await sync()
     if (running.value) return true
+    // 上一轮的结论不能留着：否则弹窗会渲染那份旧结果，而不是这次的失败原因。
+    status.value = null
     lastError.value = uiErrText(e, t('directory_backup_failed'))
     return false
   } finally {
