@@ -760,7 +760,7 @@ function showToast(msg: string) {
   <div class="terminal-page select-text flex flex-col h-[calc(100dvh_-_var(--bottom-nav-h))] md:h-[100dvh]">
     <!-- 内缩只给「标题栏 + 终端卡片」这一层：移动端辅助键条保持通栏（它自带 px-2 与顶部分隔线，
          再套一层页面内边距会把它挤窄、分隔线也缩进，窄屏上键位会被挤压）。
-         横向内缩与宽度上限**照抄其他子页面**（Overview / Settings / Plugins / Directories /
+         横向内缩与宽度上限**照抄其他子页面**（Overview / Settings / Directories /
          Logs 的外壳都是 `px-4 sm:px-8 max-w-6xl mx-auto`）—— 标题栏与终端卡片因此与它们
          左右边缘对齐、宽屏下同样居中限宽；纵向留白仍是「顶部 12px（sm 16px）+ gap-3」，
          各页标题栏因此贴在同一高度上。 -->

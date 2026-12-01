@@ -6,7 +6,6 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ProviderManagerDialog from '@/components/providers/ProviderManagerDialog.vue'
 import { api, type PairResult, type ProvidersPayload, type WorkspaceInfo } from '@/serverapi'
 import { useSettingsStore } from '@/stores/settings'
-import { useConsolePluginsStore } from '@/stores/consolePlugins'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { copyText } from '@/utils/clipboard'
@@ -15,14 +14,12 @@ import { icons } from '@/utils/icons'
 // 「OpenCode 设置」页：只放 opencode 服务本身的东西（运行状态、绑定地址、工作目录、
 // 设备配对）。控制台自己的主题/语言/鉴权/镜像源仍在「设置」页，两类配置不混在一起。
 //
-// 「模型供应商」卡片由控制台插件 opencode-fnos-provider 点亮（features.providers）：
-// 没装插件就没有这张卡，装了才出现 —— 与「目录」页签同一套机制（见 stores/consolePlugins）。
+// 「模型供应商」卡片是控制台自带功能（不再依赖插件），页面加载即显示。
 
 const { t } = useI18n()
 const toast = useToastStore()
 const router = useRouter()
 const settings = useSettingsStore()
-const consolePlugins = useConsolePluginsStore()
 
 const ws = ref<WorkspaceInfo | null>(null)
 const remoteBusy = ref(false)
@@ -46,10 +43,9 @@ let ticker: number | undefined
 let pairPoll: number | undefined
 let pairPollStart = 0
 
-// ===== 模型供应商（插件 features.providers）=====
+// ===== 模型供应商 =====
 // 卡片只放「有多少供应商 / 要不要重启」这种一眼信息，增删改在弹窗里做：
 // 供应商配置是一整份 JSON，编辑面比这张卡片大得多。
-const providersEnabled = computed(() => consolePlugins.hasFeature('providers'))
 const providersPayload = ref<ProvidersPayload | null>(null)
 const providersOpen = ref(false)
 const providerCount = computed(() => providersPayload.value?.providers.length ?? 0)
@@ -58,9 +54,8 @@ const providerModelCount = computed(() =>
 )
 const providersRestart = computed(() => providersPayload.value?.restartRequired === true)
 
-// 拉取失败（老后端没有这个接口 / 没装插件）时保持空快照：卡片显示「尚未配置」而不是报错。
+// 拉取失败（老后端没有这个接口）时保持空快照：卡片显示「尚未配置」而不是报错。
 async function loadProviders() {
-  if (!providersEnabled.value) return
   try {
     providersPayload.value = await api.providers()
   } catch {
@@ -72,13 +67,10 @@ function onProvidersChanged(p: ProvidersPayload) {
   providersPayload.value = p
 }
 
-// 页面被 KeepAlive 缓存：装完插件（features 变化）或从别的页签切回来时补拉一次，
-// 否则卡片会停在「尚未配置」或旧的供应商数量上。
-watch(providersEnabled, (on) => {
-  if (on && !providersPayload.value) void loadProviders()
-})
+// 页面被 KeepAlive 缓存：从别的页签切回来时补拉一次，否则卡片会停在
+// 「尚未配置」或旧的供应商数量上。
 onActivated(() => {
-  if (providersEnabled.value) void loadProviders()
+  void loadProviders()
 })
 
 const running = computed(() => settings.status?.running === true)
@@ -134,8 +126,7 @@ function startTicker(seconds: number) {
 }
 
 async function refresh() {
-  // 先确保插件列表已就绪：features.providers 决定要不要请求/显示供应商卡片。
-  await Promise.all([settings.load(), consolePlugins.load()])
+  await settings.load()
   await loadProviders()
   try {
     ws.value = await api.workspace()
@@ -479,9 +470,9 @@ onBeforeUnmount(() => {
       </section>
 
 
-      <!-- ④ 模型供应商：由控制台插件 opencode-fnos-provider 点亮（features.providers）。
+      <!-- ④ 模型供应商：控制台自带功能。
            卡片只给「有几个 / 要不要重启」，增删改都在弹窗里（一份 JSON 的编辑面比卡片大）。 -->
-      <section v-if="providersEnabled" class="g-card g-card-hover p-5 flex flex-col">
+      <section class="g-card g-card-hover p-5 flex flex-col">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('prov_card_title') }}</h2>
@@ -570,7 +561,6 @@ onBeforeUnmount(() => {
 
     <!-- 供应商管理弹窗（列表 ↔ 编辑器）：用弹窗而不是新页签，见组件顶部说明 -->
     <ProviderManagerDialog
-      v-if="providersEnabled"
       :visible="providersOpen"
       @close="providersOpen = false"
       @changed="onProvidersChanged"

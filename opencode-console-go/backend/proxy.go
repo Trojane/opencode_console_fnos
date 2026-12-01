@@ -1423,11 +1423,7 @@ func (p *reverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 若沿用旧的「先看 opencode 是否就绪、再鉴权」顺序，访客在控制台启动期间只能看到
 	// 等待页而无法登录。现在未登录先给登录页，登录后再看等待页/放行。
 	//
-	// 这里刻意没有「回环地址 + /opencode-market/ 前缀就免鉴权」的分支：面板自己的市场探测
-	// 走的是 http://127.0.0.1:<opencodePort>/opencode-market/status 直连（见 market.go 的
-	// marketBusyFn），不经过反代；免鉴权分支在仓库内没有使用者，却让本机任意进程
-	// （或同机嵌套反代）无口令拿到市场全部控制面接口（install/uninstall/restart/
-	// recovery）。普通浏览器流量（含经 nginx 嵌套反代到达的）必须通过面板登录鉴权。
+	// 控制台不再有插件市场，回环地址下免鉴权的旧特权分支也随之一并删除。
 	if !p.trusted && !viaGateway && !p.auth.isAuthed(r) {
 		// next 记的是挂载内路径（如 "/api/x"），登录成功后由 handleAuthRoutes
 		// 用 mount.join 补回前缀，浏览器因此留在子路径下。
@@ -1485,12 +1481,8 @@ func (p *reverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.forward(w, r, checker)
 }
 
-// marketRestartRoute 是 opencode 市场的一键重启接口（POST）。反代只在这条路径成功后
-// 通知 OpencodeManager 作废缓存（见 forward 末尾），与栅栏伪装无关。
-const marketRestartRoute = "/opencode-market/restart"
-
-// forwardingTraceHeaders 是「中间有代理」的痕迹头：opencodemarket 的
-// directLoopbackRequest 认 Forwarded / x-forwarded-for / x-real-ip，技能中心的
+// forwardingTraceHeaders 是「中间写代理」的痕迹头。外部代理（nginx / CF 等）会加上
+// Forwarded / x-forwarded-for / x-real-ip 一类；把这类痕迹原样转给 opencode 会被当作
 // isProxiedRequest 认 cf-connecting-ip / x-forwarded-for。反代转发给 opencode 前整份删掉。
 var forwardingTraceHeaders = []string{
 	"Forwarded",
@@ -1731,7 +1723,7 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 	outReq.Host = checker.hostPort()
 	// 反代是 opencode 的唯一入口（opencode 只监听 127.0.0.1），且请求到这里之前已经过控制台
 	// 登录鉴权或飞牛网关身份；因此不向 opencode 及其插件暴露「中间有代理」的痕迹。
-	// 插件的回环栅栏（opencodemarket 的 restart/status、技能中心的
+	// 这里的回环闸门（restart/status 一类接口、/api/opencode-skill-explorer/* 等）必须保留：
 	// /api/opencode-skill-explorer/*）都靠「回环对端 + 无转发标记头 + Host 是回环
 	// authority」判断是不是本机直连 —— 只要反代追加 x-forwarded-*，就会得到
 	// 403 `forbidden: loopback-only`，而逐个插件补路径白名单只会持续欠账
@@ -1776,16 +1768,6 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 	if !traceWrite && resp.StatusCode >= 400 && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		logWarn("[proxy] %s %s -> %d (content-length=%d, sent-length=%d, transfer-encoding=%v)",
 			r.Method, r.URL.Path, resp.StatusCode, r.ContentLength, outReq.ContentLength, r.TransferEncoding)
-	}
-
-	// opencode 市场（opencode-market）一键自重启检测：前端点击“立即重启”会对
-	// POST /opencode-market/restart 发起请求，opencode-market 排定自重启后返回 200
-	//（实际约 0.5s 后对自己 SIGTERM，由 detached helper 拉起新进程）。此时
-	// 通知 OpencodeManager 作废缓存并后台重新发现新 opencode PID，刷新 PID 文件与
-	// 概览 CPU/内存监控（否则旧 PID 的僵尸态会让监控读到 0）。
-	// 只认 restart 这条路：status 是只读轮询（非 GET 一律 405），不该在这里出现。
-	if r.URL.Path == marketRestartRoute && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK {
-		p.opencode.notifySelfRestart()
 	}
 
 	// 注意：这里刻意不追加 access-control-allow-origin。全仓没有跨源调用方

@@ -18,7 +18,7 @@
 | 设备配对 | 调 opencode 的 pairing 接口生成二维码与 `auth/connect` 链接；远程访问开启时只出公网地址，隧道未就绪则显示「正在设置远程访问」 |
 | 公网访问 | service 模式 + OpenTunnel，自动获得 `https://<route>.opentunnel.xyz`；关闭即断开 |
 | 目录 | 授权飞牛共享目录、在文件管理器中打开、设为 opencode 工作目录、修改备份目录（改目录时自动迁移已有备份包） |
-| 插件 | 管理 opencode 插件市场与增强插件；启停走官方 profile bundle 语义，兼容性判定用自实现的 semver |
+| 模型供应商 | 在控制台内增删改 opencode 的模型渠道（供应商 / 中转站 / 自建网关）与价格，保存后重启 opencode 生效 |
 | 可观测 | CPU / 内存 / 运行时间（SSE 推送）、分级分类的实时日志、访客列表、`/_diag` 网络自检页 |
 | 运维 | 内置 Web 终端、登录鉴权、账号（DeepSeek 官方 OAuth）、npm 镜像源、HTTP 代理、opencode 数据备份与恢复 |
 
@@ -116,17 +116,15 @@ opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/ope
 - 隧道地址从 opencode 的 `/api/info` 里挑 `.opentunnel.` 的 URL；后台 `pollTunnel` 前 1 分钟
   每秒轮询、之后每 5 秒，最多 5 分钟。
 
-### 插件管理（`market.go` / `profile.go` / `semver.go`）
+### 模型供应商（`providers.go` / `profile.go`）
 
-- 安装 / 更新 / 卸载一律走 opencode 自己的命令
-  `opencode plugin --profile web add|remove <pkg>@<ver> --registry=<镜像>`，命令成功后才重启
-  opencode（否则会留下 profile 写锁，之后所有插件操作白等 120 秒）。
-- 启停复刻官方 `@opencode/cli-plugin-manager` 的 bundle 语义：停用 = 从
-  `opencode.profile.bundles` 有序列表移除（依赖保留），启用 = 追加到末尾；不改
-  `cordis.patch.yml`。profile 清单由 opencode-hmr 监听，保存即生效、无需重启。
-- `semver.go` 是为了判定 `engines.opencode` / `peerDependencies` 而自实现的 SemVer 2.0
-  子集（`^` `~` `~>` `*` `x`、连字符范围、`||`），语义对齐 node-semver 7 的
-  `includePrerelease: true`。自己写而不是引库，是为了离线可构建、依赖最少。
+- 直接改 opencode 的 `opencode.json`：opencode 2.2+ 写 `providers` + `@opencode/ai/providers/*`，
+  2.0 / 2.1 退回 `aisdk:@ai-sdk/*`；推理档位写 `variants[{id, settings.reasoningEffort}]`
+  （`body` 形态在 2.0.0 上会被整块忽略）。
+- 写前备份为 `opencode.json.provider-bak`；读接口只回掩码，明文密钥不出后端。
+- `profile.go` 只保留「保留键顺序的 JSON 对象读写」：手写 JSON 时键序与用户原文一致，
+  避免整份配置文件被重排。
+- 改完需要重启 opencode 才生效（控制台会提示）。
 
 ### 鉴权模型（`auth.go`）
 

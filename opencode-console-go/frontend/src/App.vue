@@ -7,14 +7,12 @@ import { useKeyboardInset } from '@/composables/useKeyboardInset'
 import Toast from '@/components/Toast.vue'
 import router from './router'
 import { icons } from '@/utils/icons'
-import { useConsolePluginsStore } from '@/stores/consolePlugins'
 
 const route = useRoute()
 const { t, locale, setLocale } = useI18n()
 const { themeMode, cycleTheme } = useTheme() // 初始化/跟随系统主题 + 侧边栏主题切换
 // 控制台插件：决定侧边栏显示哪些页签（例如供应商插件出现「模型供应商」入口）。
 // 「目录」页签自 2.3.14 起是控制台自带能力，不再由插件门控（见下方 nav）。
-const consolePlugins = useConsolePluginsStore()
 
 // 软键盘遮挡量（--kb-inset）：底部导航栏与终端页据此抬到键盘之上，
 // 否则固定底栏会停在键盘背后（见 composable 内的说明）。
@@ -128,8 +126,6 @@ const languageTitle = computed(() => t(locale.value === 'zh' ? 'lang_zh' : 'lang
 
 // 阻止浏览器后退/滑动返回切换子页面
 onMounted(() => {
-  // 插件列表：决定侧边栏页签，拿不到就按「全部显示」降级（见 store 里的 hasFeature）
-  void consolePlugins.load()
   // 打开时一律先到概览页；带 ?view= 的直达链接由 current/applyDefaultView 保留。
   router.isReady().then(applyDefaultView, () => {})
 

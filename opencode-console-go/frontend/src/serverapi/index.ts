@@ -52,41 +52,8 @@ export interface RuntimeInfo {
   defaultHomeDir: string // 主目录的实际系统路径（opencode 的 HOME）
 }
 
-// 控制台插件：装进控制台自己的小扩展包（见 backend/console_plugins.go）。
-// features 决定界面点亮哪些功能，例如 directories → 侧边栏出现「目录」。
-export interface ConsolePlugin {
-  id: string
-  name: string
-  version: string
-  description?: string
-  author?: string
-  features?: string[]
-  builtin: boolean
-  installed: boolean
-}
 
-export interface ConsolePluginsPayload {
-  ok: boolean
-  plugins: ConsolePlugin[]
-  features: Record<string, boolean>
-  installDir: string
-  builtinDir: string
-}
-
-// 共享目录里可安装的插件包（GET /api/console-plugins/packages）。
-// 扩展宿主没有原生文件选择器，插件页改为列出共享目录里的 .zip / 已解压目录供点选。
-export interface ConsolePluginPackage {
-  name: string
-  path: string
-  kind: 'zip' | 'dir'
-}
-
-export interface ConsolePluginPackagesPayload {
-  dirs: string[]
-  packages: ConsolePluginPackage[]
-}
-
-// ===== 模型供应商（控制台插件 opencode-fnos-provider）=====
+// ===== 模型供应商（控制台自带功能）=====
 //
 // 后端把 opencode.json 的两种供应商形态（老 provider / 新 providers）抹平成同一份结构，
 // 界面只认这一份。价格分两个口径：
@@ -270,18 +237,6 @@ export interface Visitor {
   expiresAt: string
 }
 
-export interface PluginInfo {
-  name: string
-  version: string
-  resolved?: string
-  // 该插件是否声明了 opencode.bundle.patch（官方插件页里的「可启停项」）。为 false 的是普通
-  // 依赖：不在 opencode.profile.bundles 里，控制台因此不渲染启停开关（后端也会拒绝）。
-  bundle?: boolean
-  // 该插件是否未在官方 opencode.profile.bundles 中启用（前端据此显示启停状态）
-  disabled?: boolean
-  // 该插件被启用后是否需要重启 opencode 服务才能生效（客户端插件/带原生依赖）
-  needsRestart?: boolean
-}
 
 // 设置页 → 运行环境 → 自定义环境变量（值由后端加密落盘，接口收发明文）
 export interface OpencodeEnvVar {
@@ -322,7 +277,7 @@ export interface SettingsPayload {
   status: OpencodeStatus
 }
 
-// 更新检测结果（opencode 服务 / 插件市场 / 增强插件 各一份）
+// 更新检测结果（目前只有 opencode 服务一份）
 export interface UpdateStatus {
   kind: UpdateKind
   localVersion: string
@@ -330,93 +285,21 @@ export interface UpdateStatus {
   hasUpdate: boolean
   checkedAt: string
   error?: string
-  // 最新 release 的更新内容（正文，不含标题；可能为空串。插件来自 npm，恒为空）
+  // 最新 release 的更新内容（正文，不含标题；可能为空串）
   releaseNotes?: string
   // 流程阶段：''(空闲) / installing(安装中) / removing(卸载中)
   phase?: string
   // 最近一次操作是否被用户主动取消
   cancelled?: boolean
-  // 当前阶段的说明/实时尾行（仅受管插件：`opencode plugin …` 的输出尾行与「正在重启 opencode」等）。
+  // 当前阶段的说明/实时尾行（如安装、恢复过程中命令输出的最后一行）。
   message?: string
   // error/message 的界面文案引用（code + 参数）：前端优先按它走 i18n，见 uiText()。
   errorRef?: UIRef
   messageRef?: UIRef
-  // 仅受管插件（市场 / 增强插件）：`opencode plugin --profile web list` 的检测诊断
-  // （解释「为什么检测不到」）。字段名沿用 marketDir。
-  marketDir?: string
-  // 仅受管插件：这次**没查到**本机装的是哪一版（opencode 服务未就绪 / 没选中版本 / 命令报错）。
-  // 为真时 localVersion 为空**不代表「未安装」**—— 界面上显示「—」而不是「未安装」。
-  // 首帧（还没检测过）也是 true：没检测过 = 不知道。
-  unavailable?: boolean
-  // 仅受管插件：第几次插件操作（后端每次安装/更新/卸载自增，两个插件共用计数器）。
-  // 前端「结果只提示一次」用它做去重键 —— 只按 phase+error 去重时，「装成功」之后
-  // 「卸载成功」的结果会被吞掉。
-  seq?: number
 }
 
-export type UpdateKind = 'opencode' | 'market' | 'advanced'
+export type UpdateKind = 'opencode'
 
-// 后台定时检测缓存的单插件更新结论（GET /api/plugins/updates）。只有有更新的才在表里。
-export interface PluginUpdateEntry {
-  latestVersion: string
-  hasUpdate: boolean
-}
-
-// 插件更新检查（GET /api/plugins/update-check）。
-export interface PluginUpdateCheck {
-  ok: boolean
-  name: string
-  current: string
-  latest?: string
-  hasUpdate: boolean
-}
-
-// 插件详情文档（GET /api/plugins/detail）。
-export interface PluginDetailPayload {
-  ok: boolean
-  // found：有正文；none：既没有 meta.detail 也没有 README
-  status: 'found' | 'none'
-  // locale：meta.detail 指定的文档；readme：兜底读到的 README
-  origin?: 'locale' | 'readme'
-  path?: string
-  markdown?: string
-}
-
-// 插件页「安装插件」的后台任务状态（GET /api/plugins/install/status）。
-//
-// 安装是异步的：pnpm 下载/构建可能要几十秒到几分钟，同步请求会被平台网关掐断
-// （见后端 plugin_install.go）。POST 只负责入队，进度与结果都从这份状态读。
-export interface PluginInstallStatus {
-  running: boolean
-  // installing（进行中）/ done（成功）/ failed（失败）
-  phase?: 'installing' | 'done' | 'failed'
-  spec?: string
-  // 装进来的包名与版本（Git 仓库/本地目录也能从 profile 清单里认出来；
-  // 认不出时为空，界面仍提示「安装完成」）
-  name?: string
-  version?: string
-  // 需要重启 opencode 服务新装的插件才会生效（bundle / 客户端插件 / 原生依赖）
-  restart?: boolean
-  message?: string
-  messageRef?: UIRef
-  error?: string
-  errorRef?: UIRef
-}
-
-// 由控制台管理的 profile 插件（同一套弹窗与动作流程，见 ManagedPluginDialog.vue）。
-export type ManagedPluginKind = 'market' | 'advanced'
-
-// 市场诊断信息（GET /api/market/info）
-export interface MarketInfo {
-  ok: boolean
-  // installed 为 false 时前端显示「未安装」并提供安装入口。
-  installed: boolean
-  version: string
-  latest: string
-  updatable: boolean
-  reason: string
-  error?: string
-}
 
 // --- opencode 服务多版本（见后端 server.go） ---
 
@@ -482,8 +365,6 @@ export interface ReleaseNotesPayload {
 // 更新检测 SSE 推送与 REST 接口的载荷（server 是 opencode 版本快照，见 server.go）
 export interface UpdatePayload {
   opencode: UpdateStatus
-  market: UpdateStatus
-  advanced: UpdateStatus
   server?: ServerVersions
 }
 
@@ -491,8 +372,6 @@ export interface UpdatePayload {
 export interface UpdateStatusPayload {
   ok: boolean
   opencode: UpdateStatus
-  market: UpdateStatus
-  advanced: UpdateStatus
   server: ServerVersions
 }
 
@@ -725,11 +604,6 @@ export const api = {
       }
     ),
   opencodeStatus: () => request<OpencodeStatus>('/api/opencode/status'),
-  // 是否有插件操作正在进行（市场面板的安装/更新 或 控制台的 opencode plugin 命令）。
-  // 供「停止/重启 opencode」确认弹窗显示额外风险提示：这两个按钮刻意不硬挡，
-  // 但停 opencode 会中断那次操作，并可能留下陈旧的 profile 写锁。
-  opencodeBusy: () =>
-    request<{ ok: boolean; busy: boolean; source?: 'market' | 'console'; detail?: string }>('/api/opencode/busy'),
   // 读取日志文件内容
   logs: () => request<{ ok: boolean; path: string; content: string; exists: boolean }>('/api/logs'),
   // 用户授权相关（已存在，确认导出）
@@ -769,57 +643,13 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ id })
     }),
-  // 插件管理：列表 / 卸载 / 重置（opencode plugin --profile web）
-  listPlugins: () => request<{ ok: boolean; plugins: PluginInfo[]; raw?: string }>('/api/plugins'),
-  // 安装插件：spec 支持包名 / 包名@版本 / 仓库地址 / 本地绝对路径 / 完整的
-  // `opencode plugin add …` 命令（解析与校验在后端）。只入队，结果经 pluginInstallStatus 轮询。
-  installPlugin: (spec: string) =>
-    request<{ ok: boolean; started?: boolean; spec?: string; name?: string }>('/api/plugins/install', {
-      method: 'POST',
-      body: JSON.stringify({ spec })
-    }),
-  pluginInstallStatus: () => request<{ ok: boolean } & PluginInstallStatus>('/api/plugins/install/status'),
-  // 插件详情：按官方顺序读（locale 的 meta.detail 优先，README 兜底）；status=none 表示无内容。
-  pluginDetail: (name: string, lang: string) =>
-    request<PluginDetailPayload>(`/api/plugins/detail?name=${encodeURIComponent(name)}&lang=${encodeURIComponent(lang)}`),
-  // 检查某个插件在所选镜像源上有没有更新（官方语义：非预发布、未废弃、与当前 opencode 兼容）
-  pluginUpdateCheck: (name: string) =>
-    request<PluginUpdateCheck>(`/api/plugins/update-check?name=${encodeURIComponent(name)}`),
-  // 后台定时检测出的「插件页其它插件」更新（内存缓存，只读、不联网）
-  pluginUpdates: () => request<{ ok: boolean; updates: Record<string, PluginUpdateEntry> }>('/api/plugins/updates'),
-  removePlugin: (name: string) =>
-    request<{ ok: boolean; removed: string; msg: string }>('/api/plugins/remove', {
-      method: 'POST',
-      body: JSON.stringify({ name })
-    }),
-  // 按官方 opencode 的包级开关启停：增删 opencode.profile.bundles（依赖保留）
-  togglePlugin: (name: string, enabled: boolean) =>
-    request<{ ok: boolean; name: string; enabled: boolean; changed?: boolean; restart?: boolean; refresh?: boolean; error?: string }>('/api/plugins/toggle', {
-      method: 'POST',
-      body: JSON.stringify({ name, enabled })
-    }),
-  resetPlugins: () =>
-    request<{
-      ok: boolean
-      started?: boolean
-      error?: string
-      // 失败时的界面文案引用（code + 参数），见 backend/uimsg.go
-      code?: string
-      params?: Record<string, string>
-      profileDeleted?: boolean
-      profilesDir?: string
-    }>('/api/plugins/reset', {
-      method: 'POST'
-    }),
-  // 更新检测状态 / 手动检查 / SSE 推送（opencode 服务、插件市场、增强插件）
+  // 更新检测状态 / 手动检查 / SSE 推送（opencode 服务）
   updateStatus: () =>
     request<UpdateStatusPayload>('/api/update/status'),
   updateCheck: () =>
     request<UpdateStatusPayload>('/api/update/check', {
       method: 'POST'
     }),
-  // 市场诊断：当前生效的那份 opencodemarket 在哪、由谁提供、能否由控制台更新
-  marketInfo: () => request<MarketInfo>('/api/market/info'),
   // opencode 服务多版本：列表（refresh=1 强制联网刷新） / 下载安装 / 取消 / 删除 / 切换
   opencodeVersions: (refresh = false) =>
     request<{ ok: boolean; server: ServerVersions; refreshed: boolean }>(
@@ -850,16 +680,6 @@ export const api = {
   // （available=true + 两个正文都是空串）是两回事，界面要说不同的话。
   opencodeVersionNotes: (version: string) =>
     request<ReleaseNotesPayload>(`/api/opencode/versions/notes?version=${encodeURIComponent(version)}`),
-  // 受管插件（插件市场 opencodemarket / 增强插件 opencode-fnos-advanced）：
-  // 安装 / 更新 / 卸载 / 收起结果提示。两个插件的后端动作完全同构。
-  pluginInstall: (kind: ManagedPluginKind) =>
-    request<{ ok: boolean; started: boolean; action: string }>(`/api/${kind}/install`, { method: 'POST' }),
-  pluginUpdate: (kind: ManagedPluginKind) =>
-    request<{ ok: boolean; started: boolean; action: string }>(`/api/${kind}/update`, { method: 'POST' }),
-  pluginRemove: (kind: ManagedPluginKind) =>
-    request<{ ok: boolean; started: boolean; action: string }>(`/api/${kind}/remove`, { method: 'POST' }),
-  pluginDone: (kind: ManagedPluginKind) =>
-    request<{ ok: boolean }>(`/api/${kind}/done`, { method: 'POST' }),
   // 终端页：快捷指令列表 / 整体保存
   listQuickCmds: () => request<{ ok: boolean; path: string; commands: QuickCmd[] }>('/api/quickcmds'),
   saveQuickCmds: (commands: QuickCmd[]) =>
@@ -904,35 +724,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id })
     }),
-  // 控制台插件：列表 / 安装内置 / 从上传的 zip 安装 / 从 NAS 路径安装 / 卸载
-  consolePlugins: () => request<ConsolePluginsPayload>('/api/console-plugins'),
-  installConsolePlugin: (id: string) =>
-    request<{ ok: boolean; id: string; restart?: string }>('/api/console-plugins/install', {
-      method: 'POST',
-      body: JSON.stringify({ id })
-    }),
-  installConsolePluginPath: (path: string) =>
-    request<{ ok: boolean; id: string; restart?: string }>('/api/console-plugins/install-path', {
-      method: 'POST',
-      body: JSON.stringify({ path })
-    }),
-  // 共享目录里可安装的插件包（.zip / 已解压目录）：不弹系统选择器，直接列表选
-  consolePluginPackages: () =>
-    request<ConsolePluginPackagesPayload>('/api/console-plugins/packages'),
-  uninstallConsolePlugin: (id: string) =>
-    request<{ ok: boolean }>('/api/console-plugins/uninstall', {
-      method: 'POST',
-      body: JSON.stringify({ id })
-    }),
-  // 上传 zip：必须让浏览器自己带 multipart boundary，不能用 request() 的 JSON 头
-  uploadConsolePlugin: async (file: File): Promise<{ ok: boolean; id: string; restart?: string }> => {
-    const fd = new FormData()
-    fd.append('file', file)
-    const res = await fetch(runtimeBase() + '/api/console-plugins/upload', { method: 'POST', body: fd })
-    const data = await res.json().catch(() => null)
-    if (!res.ok) throw apiErrorFrom(data, res.status)
-    return data as { ok: boolean; id: string; restart?: string }
-  },
   // 把「网络自检」的结果按行写进控制台日志（日志页可见、可导出）。
   // 出问题的浏览器里跑一次检查，结果就落在同一个日志文件里，便于远程排查。
   clientLog: (lines: string[]) =>

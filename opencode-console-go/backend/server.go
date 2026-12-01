@@ -1544,14 +1544,6 @@ func (m *ServerManager) Switch(version string) error {
 	}
 	defer m.applying.Unlock()
 
-	// 切版本要停 opencode：正在跑的插件安装/卸载会被这次停机连带终止，并可能留下陈旧的
-	// profile 写锁（见 AGENTS 的「忙守卫」一节），因此动手前先过守卫。
-	if m.upd != nil {
-		if err := m.upd.replaceBusyGuard("切换 opencode 版本"); err != nil {
-			return err
-		}
-	}
-
 	cfg := GetConfig()
 	prev := strings.TrimSpace(cfg.OpencodeVersion)
 	cfg.OpencodeVersion = version
@@ -1564,13 +1556,6 @@ func (m *ServerManager) Switch(version string) error {
 		logWarn("[opencode] failed to update terminal opencode shim: %v", err)
 	}
 	logInfo("[opencode] switching version %s -> %s", prev, version)
-
-	// 换版本后「其它插件可更新」的旧结论要作废：候选是按**当时选中的 opencode 版本**做兼容性
-	// 筛选的（plugin_update.go 的 newestCompatiblePluginVersion），旧结论可能指向一个在新
-	// 版本上已不兼容的版本。下一次小时级检测（或单卡手动检查）会重新算。
-	if m.upd != nil {
-		m.upd.clearPagePluginUpdates()
-	}
 
 	// 停旧、起新：停机与启动都走统一钩子（opencodeStopFn / startOpencodeCapturedFn），与
 	// 「市场变更后重启 opencode」一致 —— 启动后必须经 captureOpencodeSession 换取本代会话凭据，
@@ -1601,9 +1586,6 @@ func (m *ServerManager) Switch(version string) error {
 			// 补一次 node-pty 校正：控制台启动时若处于「未安装」，主流程那次校正被跳过了
 			// （opencode 压根没起来），这里一起补上；需要重建依赖时会再重启一次 opencode。
 			m.upd.ensureNodePtyAfterBoot()
-			// 换版本前若因「没装 opencode」而查不到市场版本（界面「—」），换完之后必须重查一次，
-			// 否则「—」会一直挂着（见 RefreshMarketAfterOpencodeStart）。
-			m.upd.RefreshMarketAfterOpencodeStart()
 		}()
 	}
 	return nil

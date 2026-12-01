@@ -615,7 +615,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode, backup bool) er
 }
 
 // providerStripJSONC 把 opencode 配置（可能是 JSONC）整理成纯 JSON：
-// 复用 market.go 的 stripJSONC 去注释，再去掉尾随逗号。
+// 复用 opencode_ops.go 的 stripJSONC 去注释，再去掉尾随逗号。
 // 第二个返回值恒为 true：无论原文件是纯 JSON 还是 JSONC，整理都无害。
 func providerStripJSONC(raw []byte) ([]byte, bool) {
 	return removeTrailingCommas(stripJSONC(raw)), true

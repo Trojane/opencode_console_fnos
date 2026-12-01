@@ -14,7 +14,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -579,12 +578,10 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 		return
 	}
-	// 切换镜像源后，手上那些版本快照都来自**旧源**：异步跑一次完整检测（checkOnce），
-	// 用新源重拉 opencode 版本列表与两个受管插件的最新版，让概览页尽快反映新源。
-	//   - 拉取失败时 refreshVersions / refreshPluginStatus 都保留上一份缓存并写错误，
-	//     不会把「新源不可达」误报成「没有版本」；
-	//   - 它确实会顺带起一次只读的 `opencode plugin list`（本函数最后一次检测），用户可以
-	//     接受这一次开销：换源之后界面继续显示旧源的「最新版」更容易误导人。
+	// 切换镜像源后，手上的版本快照都来自**旧源**：异步跑一次完整检测（checkOnce），
+	// 用新源重拉 opencode 版本列表，让概览页尽快反映新源。
+	// 拉取失败时 refreshVersions 保留上一份缓存并写错误，不会把「新源不可达」误报成
+	// 「没有版本」；换源之后界面继续显示旧源的「最新版」更容易误导人，所以值得这一趟开销。
 	if req.Config.NpmRegistry != prevNpmRegistry && m.update != nil && m.update.server != nil {
 		go m.update.checkOnce()
 	}
@@ -890,8 +887,6 @@ func (m *AdminMux) handleOpencodeStart(w http.ResponseWriter, r *http.Request) {
 	// 换取 opencode 会话 cookie（反代转发时携带该 cookie），并标记本代凭据已落定，
 	// 否则反代会一直停在等待页（见 OpencodeManager.SessionSettled）。
 	go captureOpencodeSession(m.opencode)
-	// opencode 起来了才查得到插件：让市场版本从「—」变成实际值（见 RefreshMarketAfterOpencodeStart）。
-	m.update.RefreshMarketAfterOpencodeStart()
 	writeJSON(w, m.opencode.Status())
 }
 
@@ -915,8 +910,6 @@ func (m *AdminMux) restartOpencode() error {
 	// 重启后等待并捕获新的访问 token（每次启动 opencode 都会生成新的 token），用 token
 	// 换取 opencode 会话 cookie，并标记本代凭据已落定（反代据此放行等待页）。
 	go captureOpencodeSession(m.opencode)
-	// opencode 起来了才查得到插件：让市场版本从「—」变成实际值（见 RefreshMarketAfterOpencodeStart）。
-	m.update.RefreshMarketAfterOpencodeStart()
 	return nil
 }
 
@@ -935,296 +928,6 @@ func (m *AdminMux) handleOpencodeRestart(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, m.opencode.Status())
-}
-
-// --- Plugin management (work 区插件卡片) ---
-
-// handleListPlugins 返回 opencode 当前配置里的插件列表。
-//
-// 数据来源是 opencode 的全局配置（~/.config/opencode/opencode.json[c] 的 plugins 数组），
-// **不是** `opencode plugin list`：那条子命令会尝试连接/拉起 opencode 的后台 service，
-// 在控制台已托管 serve 的机器上会撞端口，把一次只读查询变成一条红色错误。
-//
-// opencode 没有 opencode 的 `profile.bundles` 概念，因此这里的 Bundle / Disabled 一律为
-// false —— 界面据此不渲染启停开关（渲染了也点不动），而不是给一个必定失败的按钮。
-func (m *AdminMux) handleListPlugins(w http.ResponseWriter, r *http.Request) {
-	versions, raw, err := readOpencodePlugins(m.opencode.effectiveHome())
-	if err != nil {
-		writeErrU(w, http.StatusInternalServerError, "err_plugin_list_failed", "读取插件配置失败: %s", "detail", err.Error())
-		return
-	}
-	names := make([]string, 0, len(versions))
-	for name := range versions {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	plugins := make([]PluginInfo, 0, len(names))
-	for _, name := range names {
-		plugins = append(plugins, PluginInfo{Name: name, Version: versions[name]})
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "plugins": plugins, "raw": raw})
-}
-
-type togglePluginReq struct {
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
-}
-
-// validPluginName 校验请求体里的插件名。名字会参与两处危险动作：
-//   - `packageDeclaresBundle(profileWebDir, name)` 把它拼进
-//     `filepath.Join(profileWebDir, "node_modules", name, "package.json")` ——
-//     `../../..` 之类的名字可以穿越到任意目录读 package.json；
-//   - `opencode plugin --profile web remove <name>` 把它当 argv —— 以 `-` 开头的名字
-//     会被 opencode 当成选项（argv 注入）。
-//
-// 规则与 profile.go 的 packageNameRe 一致（npm 包名），不合法的一律 400：宁可拒掉
-// 一个奇怪但合法的名字，也不能让控制台变成任意文件读取/选项注入的入口。
-func validPluginName(name string) bool {
-	return packageNameRe.MatchString(name)
-}
-
-// pluginProfileWriteBusy 报告此刻是否有别的操作正在写 profile 清单。启停是「读-改-写」
-// 整个 package.json，而 `opencode plugin add/remove`（控制台插件页与插件市场都走它）也在写
-// 同一个文件：两个写入者各写一次原子 rename，必有一端静默丢失（依赖或被启停状态）。
-// 因此写之前先问一句，忙就回 409 让用户稍后重试。
-//
-// 判据三个，都是本机事实：
-//   - 控制台自己发起的 `opencode plugin …` 正在跑（PluginCmdRunning，覆盖整条命令的时长）；
-//   - opencode 的 profile 写锁仍被活着的进程持有（profileLockHeld；陈旧锁不算）——
-//     pnpm 写清单时确实持有它，但只在写的那一瞬，所以它只是补充；
-//   - 插件市场自己在装/更新（marketBusyFn，市场面板发起时控制台没有命令计数）。
-//
-// 市场不回答（没装/未就绪）按不忙处理，与忙守卫的既有语义一致。
-func (m *AdminMux) pluginProfileWriteBusy() bool {
-	if m.opencode == nil {
-		return false
-	}
-	if m.opencode.PluginCmdRunning() || m.opencode.profileLockHeld() {
-		return true
-	}
-	if m.update != nil {
-		if busy, _ := marketBusyFn(m.update); busy {
-			return true
-		}
-	}
-	return false
-}
-
-// pluginDeclaresBundle 是 packageDeclaresBundle 的「读不到就当 false」版本，供请求路径判分支用：
-// 真正的读取错误会由随后的 setPluginBundleEnabled 原样报出来。
-func pluginDeclaresBundle(profileWebDir, name string) bool {
-	declares, err := packageDeclaresBundle(profileWebDir, name)
-	return err == nil && declares
-}
-
-// handleTogglePlugin 按官方 opencode 的包级开关启停单个插件：
-// 停用 = 从 `opencode.profile.bundles` 移除（依赖保留），启用 = 追加到列表末尾。
-// 与官方 setBundleEnabled 一致，不写 cordis.patch.yml，也不同步插件市场的 state.json。
-//
-// 启用前还要过官方那条**兼容性栅栏**（selectBundle 的 incompatible-version）：插件对
-// 当前 opencode 版本的 `engines.opencode` / opencode peer 依赖不满足时拒绝启用，除非 profile 的
-// compatibility.json 里对该 `name@version` + 当前版本有显式放行记录。
-//
-// 另外判断该插件启用后是否需要重启 opencode 服务才能生效，返回给前端决定提示文案。
-func (m *AdminMux) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
-	var body togglePluginReq
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
-		writeErrU(w, http.StatusBadRequest, "err_need_plugin_name", "缺少插件名")
-		return
-	}
-	// 名字会参与拼路径读取 package.json，必须先校验（见 validPluginName）。
-	if !validPluginName(body.Name) {
-		writeErrU(w, http.StatusBadRequest, "err_plugin_name_invalid", "插件名不合法（仅允许 npm 包名）")
-		return
-	}
-	// 写盘竞态：别和正在安装/卸载插件的进程抢同一份 profile 清单。
-	if m.pluginProfileWriteBusy() {
-		writeErrOperation(w, busyf("err_plugin_profile_busy",
-			"插件安装/卸载正在进行（profile 清单正在被写入），请等它结束后再启停"))
-		return
-	}
-	profileWebDir := filepath.Join(m.opencode.effectiveHome(), ".opencode", "profiles", "web")
-	// 兼容性只在「启用」时判：停用永远安全，而且启用会让 opencode 在下次编排时真的加载它。
-	// 先确认它确实是 bundle（普通依赖由 setPluginBundleEnabled 回 err_plugin_not_bundle，
-	// 与官方 selectBundle 的顺序一致），再判版本栅栏。
-	if body.Enabled && pluginDeclaresBundle(profileWebDir, body.Name) {
-		if runtime := m.opencode.selectedOpencodeVersion(); runtime != "" {
-			issues, manifestName, version, parsed := checkPluginCompatibility(profileWebDir, body.Name, runtime)
-			if len(issues) > 0 {
-				// 放行记录的键用 manifest 里的 name（官方就是这么写的），目录名只作兜底。
-				if pluginVersionExempt(profileWebDir, firstNonEmpty(manifestName, body.Name), version, runtime) {
-					logInfo("[plugin] %s@%s is incompatible with opencode %s but explicitly exempted; enabling",
-						body.Name, version, runtime)
-				} else {
-					requirement := requirementText(issues)
-					if !parsed {
-						// 解析不了的写法按官方语义算「无效范围 → 不满足」，同时把缺口记出来。
-						logWarn("[plugin] compatibility range of %s is not understood by the console (%s)",
-							body.Name, requirement)
-					} else {
-						logWarn("[plugin] %s@%s refused for opencode %s: %s",
-							body.Name, version, runtime, requirement)
-					}
-					writeErrU(w, http.StatusBadRequest, "err_plugin_incompatible",
-						"插件 %s 与当前 opencode %s 不兼容（%s），启用后 opencode 可能崩溃或直接跳过它；请升级插件，或在 opencode 的插件管理里显式放行该版本",
-						"pkg", body.Name, "runtime", runtime, "requirement", requirement)
-					return
-				}
-			}
-		}
-	}
-	changed, err := setPluginBundleEnabled(profileWebDir, body.Name, body.Enabled)
-	if errors.Is(err, errNotBundle) {
-		logWarn("[plugin] toggle %s -> enabled=%v refused: not a bundle (%v)", body.Name, body.Enabled, err)
-		writeErrU(w, http.StatusBadRequest, "err_plugin_not_bundle", "该插件未声明 opencode.bundle，无法按官方插件层启停")
-		return
-	}
-	if err != nil {
-		logError("[plugin] toggle %s -> enabled=%v failed: %v", body.Name, body.Enabled, err)
-		writeErrU(w, http.StatusInternalServerError, "err_plugin_profile_failed", "更新 profile 失败: %s", "detail", err.Error())
-		return
-	}
-	restart := body.Enabled && needsRestart(profileWebDir, body.Name)
-	logInfo("[plugin] bundle %s -> enabled=%v changed=%v restart=%v", body.Name, body.Enabled, changed, restart)
-	writeJSON(w, map[string]interface{}{
-		"ok":      true,
-		"name":    body.Name,
-		"enabled": body.Enabled,
-		"changed": changed,
-		"restart": restart,
-		"refresh": true,
-	})
-}
-
-type removePluginReq struct {
-	Name string `json:"name"`
-}
-
-// handleRemovePlugin 卸载指定插件（`opencode plugin --profile web remove <name>`）。
-func (m *AdminMux) handleRemovePlugin(w http.ResponseWriter, r *http.Request) {
-	var body removePluginReq
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
-		writeErrU(w, http.StatusBadRequest, "err_need_plugin_name", "缺少插件名")
-		return
-	}
-	// 名字会原样成为 `opencode plugin … remove <name>` 的 argv：以 "-" 开头会被当成选项，
-	// 含路径分隔符的名字也不是包名。校验不通过直接 400，连命令都不执行。
-	if !validPluginName(body.Name) {
-		writeErrU(w, http.StatusBadRequest, "err_plugin_name_invalid", "插件名不合法（仅允许 npm 包名）")
-		return
-	}
-	out, err := m.opencode.runPluginCmd("remove", body.Name)
-	if err != nil {
-		writeErrU(w, http.StatusInternalServerError, "err_plugin_remove_failed", "卸载失败: %s", "detail", err.Error())
-		return
-	}
-	// 定时检查的结论对已卸载的插件已经过期，顺手清掉（下次检查也会发现它不在了）。
-	if m.update != nil {
-		m.update.clearPagePluginUpdate(body.Name)
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "removed": body.Name, "msg": out})
-}
-
-// handleResetPlugins 删除 $HOME/.opencode/profiles 目录（opencode 的 profiles 数据，
-// 连同插件与配置一并清空），并在后台重启 opencode（opencode）服务并触发一次
-// node-pty 自动 patch。注意：不再逐个卸载插件，直接清除 profiles 目录即可。
-//
-// 关键：重启 + 依赖重建会长期阻塞（pnpm install 不可控），因此改为立即返回、
-// 把重活交给后台 goroutine，避免请求线程被拖垮而触发前端网关的 502 Bad Gateway。
-func (m *AdminMux) handleResetPlugins(w http.ResponseWriter, r *http.Request) {
-	// 忙守卫（AGENTS 第 5 节硬约束）：插件的安装/卸载在 opencode 进程内持有 profile 写锁
-	// （profiles/web/package.json.lock），而这里会删掉整个 profiles 目录并重启 opencode
-	// （连带终止它的进程组）—— 正好把锁持有者一起带走：那次安装白做，还会留下陈旧锁
-	// 让之后所有插件操作白等 120 秒。被拒时不产生任何删除与停机。
-	if err := m.busyGuard("重置插件"); err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	// 再与「备份 / 恢复 / 更新」互斥：opencode 数据备份是分钟级的异步任务（见 update.go 的
-	// BackupOpencodeData），它读的正是这里要删的 ~/.opencode。撞上就会打出一份「成功但缺 profiles」
-	// 的包，或者让那次备份在 walk 中途失败。同一把 applying 锁，双向互斥；拿不到就整次
-	// 拒绝，不产生任何删除与停机。
-	release, err := m.update.beginExclusiveOpencodeDataOp()
-	if err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	// 锁只覆盖「删 profiles」这段破坏性动作：后面那次重启 + node-pty patch 要跑几分钟，
-	// 长期占着 applying 会让别的更新/备份一直拿不到锁。
-	defer release()
-
-	// 删除 $HOME/.opencode/profiles 目录
-	// 使用当前生效的主目录（若已在资源页切换过，则以切换后的为准）。
-	home := m.opencode.effectiveHome()
-	if home == "" {
-		home = m.renv.Home
-	}
-	if home == "" {
-		home = os.Getenv("HOME")
-	}
-	if home == "" {
-		if h, herr := os.UserHomeDir(); herr == nil && h != "" {
-			home = h
-		}
-	}
-	profilesDir := ""
-	if home != "" {
-		profilesDir = filepath.Join(home, ".opencode", "profiles")
-	}
-	profileDeleted := false
-	if profilesDir != "" {
-		if derr := os.RemoveAll(profilesDir); derr != nil {
-			logError("[reset] failed to remove profiles dir %s: %v", profilesDir, derr)
-		} else {
-			profileDeleted = true
-		}
-	} else {
-		logError("[reset] HOME unresolved, profiles dir not found - reset aborted")
-	}
-
-	// 仅当 ~/.opencode/profiles 删除成功后才继续；失败则立即返回，不重启也不 patch。
-	if !profileDeleted {
-		writeJSON(w, map[string]interface{}{
-			"ok":             false,
-			"error":          "profiles 目录删除失败",
-			"code":           "err_reset_profiles_failed",
-			"profileDeleted": false,
-			"profilesDir":    profilesDir,
-		})
-		return
-	}
-
-	// 删除成功：定时检查的缓存已经没有意义（所有插件都没了），清空后再走重启。
-	if m.update != nil {
-		m.update.clearPagePluginUpdates()
-	}
-
-	// 删除成功：把「重启 opencode + node-pty 自动 patch」放到后台执行，立即回包。
-	// 这样三者仍严格按“删除成功 → 重启 opencode → patch”的顺序发生，且不阻塞请求。
-	go func() {
-		if rerr := m.restartOpencode(); rerr != nil {
-			logError("[reset] opencode restart failed: %v", rerr)
-			return
-		}
-		if perr := m.patchNodePty(); perr != nil {
-			logWarn("[node-pty] auto-patch after reset failed: %v", perr)
-		}
-	}()
-
-	writeJSON(w, map[string]interface{}{
-		"ok":             true,
-		"started":        true,
-		"profileDeleted": true,
-		"profilesDir":    profilesDir,
-	})
-}
-
-// patchNodePty 触发一次 node-pty 的版本固定与清理（重新执行 ensureNodePty）。
-// 供插件重置后独立调用；后端的冷启动路径仍由 run 中的 ensureNodePty 承担，顺序不变。
-// 重置场景下调用方已在前面重启过 opencode，此处忽略返回的重启标记，不再重复重启。
-func (m *AdminMux) patchNodePty() error {
-	_, err := ensureNodePty(m.renv, m.opencode.effectiveHome())
-	return err
 }
 
 // defaultHomeSemantic 返回主目录的“相对/语义”路径。它是本应用的 shares 目录，
@@ -1535,8 +1238,6 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleOpencodeStart(w, r)
 		case p == "/api/opencode/stop" && r.Method == http.MethodPost:
 			m.handleOpencodeStop(w, r)
-		case p == "/api/opencode/busy" && r.Method == http.MethodGet:
-			m.handleOpencodeBusy(w, r)
 		case p == "/api/opencode/status" && r.Method == http.MethodGet:
 			writeJSON(w, m.opencode.Status())
 			// 在 buildHandler 的 switch 中添加
@@ -1576,18 +1277,6 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleDownloadLog(w, r)
 		case p == "/api/logs/client" && r.Method == http.MethodPost:
 			m.handleClientLog(w, r)
-		case p == "/api/console-plugins" && r.Method == http.MethodGet:
-			m.handleConsolePlugins(w, r)
-		case p == "/api/console-plugins/install" && r.Method == http.MethodPost:
-			m.handleConsolePluginInstall(w, r)
-		case p == "/api/console-plugins/upload" && r.Method == http.MethodPost:
-			m.handleConsolePluginUpload(w, r)
-		case p == "/api/console-plugins/install-path" && r.Method == http.MethodPost:
-			m.handleConsolePluginInstallPath(w, r)
-		case p == "/api/console-plugins/packages" && r.Method == http.MethodGet:
-			m.handleConsolePluginPackages(w, r)
-		case p == "/api/console-plugins/uninstall" && r.Method == http.MethodPost:
-			m.handleConsolePluginUninstall(w, r)
 		// 模型供应商（控制台插件 opencode-fnos-provider 的后端，见 providers.go）：
 		// 直接读写 opencode 的 opencode.json，改完需要重启 opencode 才生效。
 		case p == "/api/providers" && r.Method == http.MethodGet:
@@ -1598,30 +1287,10 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleProviderDelete(w, r)
 		case p == "/api/providers/models" && r.Method == http.MethodPost:
 			m.handleProviderModels(w, r)
-		case p == "/api/plugins" && r.Method == http.MethodGet:
-			m.handleListPlugins(w, r)
-		case p == "/api/plugins/detail" && r.Method == http.MethodGet:
-			m.handlePluginDetail(w, r)
-		case p == "/api/plugins/update-check" && r.Method == http.MethodGet:
-			m.handlePluginUpdateCheck(w, r)
-		case p == "/api/plugins/updates" && r.Method == http.MethodGet:
-			m.handlePluginUpdates(w, r)
-		case p == "/api/plugins/install" && r.Method == http.MethodPost:
-			m.handleInstallPlugin(w, r)
-		case p == "/api/plugins/install/status" && r.Method == http.MethodGet:
-			m.handlePluginInstallStatus(w, r)
-		case p == "/api/plugins/remove" && r.Method == http.MethodPost:
-			m.handleRemovePlugin(w, r)
-		case p == "/api/plugins/toggle" && r.Method == http.MethodPost:
-			m.handleTogglePlugin(w, r)
-		case p == "/api/plugins/reset" && r.Method == http.MethodPost:
-			m.handleResetPlugins(w, r)
 		case p == "/api/update/status" && r.Method == http.MethodGet:
 			m.handleUpdateStatus(w, r)
 		case p == "/api/update/check" && r.Method == http.MethodPost:
 			m.handleUpdateCheck(w, r)
-		case p == "/api/market/info" && r.Method == http.MethodGet:
-			m.handleMarketInfo(w, r)
 		case p == "/api/update/stream" && r.Method == http.MethodGet:
 			m.handleUpdateStream(w, r)
 		// opencode 服务多版本：列表 / 下载安装 / 取消 / 删除 / 切换（见 server.go）
@@ -1639,24 +1308,6 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleOpencodeVersionDelete(w, r)
 		case p == "/api/opencode/versions/switch" && r.Method == http.MethodPost:
 			m.handleOpencodeVersionSwitch(w, r)
-		// 插件市场（opencodemarket）：安装 / 更新 / 卸载 / 收起结果（见 market.go）
-		case p == "/api/market/install" && r.Method == http.MethodPost:
-			m.handleMarketInstall(w, r)
-		case p == "/api/market/update" && r.Method == http.MethodPost:
-			m.handleMarketUpdate(w, r)
-		case p == "/api/market/remove" && r.Method == http.MethodPost:
-			m.handleMarketRemove(w, r)
-		case p == "/api/market/done" && r.Method == http.MethodPost:
-			m.handleMarketDone(w, r)
-		// 增强插件（opencode-fnos-advanced，飞牛目录选择器）：与市场同一套动作
-		case p == "/api/advanced/install" && r.Method == http.MethodPost:
-			m.handleAdvancedInstall(w, r)
-		case p == "/api/advanced/update" && r.Method == http.MethodPost:
-			m.handleAdvancedUpdate(w, r)
-		case p == "/api/advanced/remove" && r.Method == http.MethodPost:
-			m.handleAdvancedRemove(w, r)
-		case p == "/api/advanced/done" && r.Method == http.MethodPost:
-			m.handleAdvancedDone(w, r)
 		// DeepSeek 官方账号（控制台侧完成授权，见 account.go）
 		case p == "/api/account" && r.Method == http.MethodGet:
 			m.handleAccountStatus(w, r)
@@ -1746,55 +1397,12 @@ func (m *AdminMux) handleConvertPath(w http.ResponseWriter, r *http.Request) {
 
 // --- 版本检测 API ---
 
-// opencodeBusySnapshot 汇总「是否有插件操作正在进行」，供停止/重启 opencode 的确认弹窗提示。
-//
-// 这两个按钮**刻意不硬挡**（点它是用户的即时意图），但要把代价说清楚：停 opencode 会
-// 中断正在进行的插件安装/卸载，并且可能留下陈旧的 profile 写锁（之后插件列表与安装
-// 都会白等 120 秒）。所以由前端在弹窗打开时按需查一次 —— 不放进高频轮询的
-// /api/opencode/status，避免每次轮询都去探测市场。
-//
-// 拆成独立函数是为了可测：处理器只做 JSON 包装。
-func (m *AdminMux) opencodeBusySnapshot() map[string]interface{} {
-	// 控制台自己发起的插件命令：本地计数，不需要网络，优先报它（更准确）。
-	if m.opencode != nil && m.opencode.PluginCmdRunning() {
-		return map[string]interface{}{
-			"ok": true, "busy": true, "source": "console", "detail": "opencode plugin …",
-		}
-	}
-	// 市场面板内的安装/更新：它 spawn 的子进程，只能问市场自己。
-	if busy, detail := marketBusyFn(m.update); busy {
-		return map[string]interface{}{
-			"ok": true, "busy": true, "source": "market", "detail": detail,
-		}
-	}
-	return map[string]interface{}{"ok": true, "busy": false}
-}
-
-// handleOpencodeBusy 返回 opencodeBusySnapshot（GET /api/opencode/busy）。
-func (m *AdminMux) handleOpencodeBusy(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, m.opencodeBusySnapshot())
-}
-
-// busyGuard 复用更新管理器的「停 opencode / 删 ~/.opencode 之前必须过忙守卫」检查
-// （UpdateManager.replaceBusyGuard，来源是市场 /opencode-market/status 的 busy 与控制台
-// 的插件命令计数）。凡是会停 opencode 或删 ~/.opencode 的控制台入口都要先过它，否则会把正在
-// 持锁的 `opencode plugin …` 连根拔掉并留下陈旧锁（见 AGENTS 第 5 节 gotcha 2）。
-// update 未装配时（部分单测）视为不忙。
-func (m *AdminMux) busyGuard(action string) error {
-	if m.update == nil {
-		return nil
-	}
-	return m.update.replaceBusyGuard(action)
-}
-
 // handleUpdateStatus 返回当前 opencode、插件市场与增强插件的版本检测结果。
 func (m *AdminMux) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	snap := m.update.snapshot()
 	writeJSON(w, map[string]interface{}{
 		"ok":       true,
 		"opencode": snap[updateKindOpencode],
-		"market":   snap[updateKindMarket],
-		"advanced": snap[updateKindAdvanced],
 		// server 是 opencode 服务多版本的快照（列表 + 选中 + 安装进度），见 server.go。
 		"server": m.update.server.snapshot(),
 	})
@@ -1802,8 +1410,7 @@ func (m *AdminMux) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 
 // handleUpdateCheck 执行一次手动检查更新（“检查更新”按钮）并返回最新结果。
 // 同步执行：前端在拿到响应后即可依据结果提示“暂无更新”或显示红点。
-// 三条链路一起检测：opencode、插件市场与增强插件都走 npm 镜像源（见 server.go 的
-// refreshVersions 与 market.go 的 refreshManagedPluginStatuses）。
+// 检测对象只有 opencode：它走 npm 镜像源的版本列表（见 server.go 的 refreshVersions）。
 //
 // 手动检查一律强制刷新 opencode 版本列表：用户点「检查更新」时看到的是缓存里那份
 // 可能已过期的列表（TTL 5 分钟），而 opencode 的发布节奏很快。
@@ -1816,18 +1423,9 @@ func (m *AdminMux) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{
 		"ok":       true,
 		"opencode": snap[updateKindOpencode],
-		"market":   snap[updateKindMarket],
-		"advanced": snap[updateKindAdvanced],
 		"server":   m.update.server.snapshot(),
 	})
 }
-
-// handleMarketInfo 返回市场安装位置的只读诊断信息（scope/dir/version/latest/
-// updatable/reason）。不触发网络与磁盘写，供 UI 解释“为什么不能更新”。
-func (m *AdminMux) handleMarketInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, m.update.marketInfo())
-}
-
 // handleUpdateStream 通过 SSE 推送更新检测结果变更（opencode / 市场 / 增强插件三份）。
 func (m *AdminMux) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	setSSEHeaders(w)
@@ -1835,8 +1433,6 @@ func (m *AdminMux) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	send := func() {
 		sseSend(w, "update", sseJSON(map[string]interface{}{
 			"opencode": m.update.getStatus(updateKindOpencode),
-			"market":   m.update.getStatus(updateKindMarket),
-			"advanced": m.update.getStatus(updateKindAdvanced),
 			// opencode 版本列表与安装进度（server.go）：下载/安装 opencode 版本时前端靠这一帧
 			// 实时刷新对应行的进度，不额外开一条 SSE 通道。
 			"server": m.update.server.snapshot(),
@@ -1974,76 +1570,6 @@ func (m *AdminMux) handleOpencodeVersionNotes(w http.ResponseWriter, r *http.Req
 		"note":      notes.Note,
 		"noteEn":    notes.NoteEn,
 	})
-}
-
-// --- 插件市场（opencodemarket）API（见 market.go） ---
-
-// handleMarketInstall 安装插件市场的最新版（异步，进度经 SSE 推送）。
-func (m *AdminMux) handleMarketInstall(w http.ResponseWriter, r *http.Request) {
-	if err := m.update.InstallMarket(); err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "started": true, "action": "install"})
-}
-
-// handleMarketUpdate 把插件市场更新到最新版（异步）。
-func (m *AdminMux) handleMarketUpdate(w http.ResponseWriter, r *http.Request) {
-	if err := m.update.UpdateMarket(); err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "started": true, "action": "update"})
-}
-
-// handleMarketRemove 卸载插件市场（异步）。
-func (m *AdminMux) handleMarketRemove(w http.ResponseWriter, r *http.Request) {
-	if err := m.update.RemoveMarket(); err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "started": true, "action": "remove"})
-}
-
-// handleMarketDone 清掉一次市场操作的终态（前端收起「已完成」提示时调用）。
-func (m *AdminMux) handleMarketDone(w http.ResponseWriter, r *http.Request) {
-	m.update.DoneMarket()
-	writeJSON(w, map[string]interface{}{"ok": true})
-}
-
-// --- 增强插件（opencode-fnos-advanced）API（见 market.go） ---
-
-// handleAdvancedInstall 安装增强插件的最新版（异步，进度经 SSE 推送）。
-func (m *AdminMux) handleAdvancedInstall(w http.ResponseWriter, r *http.Request) {
-	if err := m.update.InstallAdvanced(); err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "started": true, "action": "install"})
-}
-
-// handleAdvancedUpdate 把增强插件更新到最新版（异步）。
-func (m *AdminMux) handleAdvancedUpdate(w http.ResponseWriter, r *http.Request) {
-	if err := m.update.UpdateAdvanced(); err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "started": true, "action": "update"})
-}
-
-// handleAdvancedRemove 卸载增强插件（异步）。
-func (m *AdminMux) handleAdvancedRemove(w http.ResponseWriter, r *http.Request) {
-	if err := m.update.RemoveAdvanced(); err != nil {
-		writeErrOperation(w, err)
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "started": true, "action": "remove"})
-}
-
-// handleAdvancedDone 清掉一次增强插件操作的终态。
-func (m *AdminMux) handleAdvancedDone(w http.ResponseWriter, r *http.Request) {
-	m.update.DoneAdvanced()
-	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
 // --- opencode 数据备份与恢复 API ---

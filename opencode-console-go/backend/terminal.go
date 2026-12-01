@@ -405,8 +405,8 @@ func terminalEnv(renv *RuntimeEnv, home string) []string {
 
 // effectiveHome 返回终端会话应使用的主目录：与 opencode 服务一致，恒为启动时解析出的 HOME
 // （主目录不可切换，见 OpencodeManager.effectiveHome）。两者必须用同一份 HOME —— 否则在
-// 终端里执行 `opencode plugin --profile web …` 操作的是另一份 ~/.opencode，与 opencode 服务实际加载的
-// profile 不是同一个（现象：控制台/市场里改了插件，终端里看不到）。
+// 终端里执行 opencode 命令时操作的是另一份 ~/.opencode，与 opencode 服务实际加载的
+// profile 不是同一个（现象：控制台里改了配置，终端里看不到）。
 func (m *SessionManager) effectiveHome() string {
 	if m.renv != nil {
 		return m.renv.Home

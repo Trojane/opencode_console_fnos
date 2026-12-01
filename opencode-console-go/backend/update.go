@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -45,42 +44,28 @@ const (
 	updateCheckInterval = time.Hour
 )
 
-// updateKind 表示更新目标：opencode 服务、插件市场（opencodemarket）或增强插件
-// （opencode-fnos-advanced）。
+// updateKind 表示更新目标。插件市场与增强插件已移除，只剩 opencode 服务本身。
 type updateKind string
 
 const (
 	updateKindOpencode updateKind = "opencode"
-	// updateKindMarket 表示「就地把 server 目录里那份 opencodemarket 换成 npm 最新版」。
-	// 它不是 GitHub release 资产（版本来自 npm registry），细节见 market.go。
-	updateKindMarket updateKind = "market"
-	// updateKindAdvanced 表示增强插件 opencode-fnos-advanced：与市场同一套形态（普通
-	// profile 插件，检测/安装/更新/卸载全走 `opencode plugin …`，见 market.go）。
-	updateKindAdvanced updateKind = "advanced"
 )
 
-// updateLogTag 返回某个更新目标的日志标签：opencode（opencode 服务）、market（插件市场）
-// 与 advanced（增强插件）的更新日志分开输出，便于按目标筛日志、看清「这次更新的是谁」。
+// updateLogTag 返回某个更新目标的日志标签，用来在日志里区分是哪个目标在更新。
 func updateLogTag(k updateKind) string {
 	switch k {
 	case updateKindOpencode:
 		return "[opencode]"
-	case updateKindMarket:
-		return "[market]"
-	case updateKindAdvanced:
-		return "[advanced]"
 	default:
 		return "[update]"
 	}
 }
 
-// UpdateStatus 是一次更新检测的状态（opencode 服务 / 插件市场 / 增强插件各一份）。
+// UpdateStatus 是一次更新检查的状态（目前只有 opencode 服务本身）。
 //
-// 三条链路的**状态字段同构，数据来源完全不同**：
+// 状态字段同步更新，数据来源只有 opencode 的版本目录与 npm 源。
 //   - opencode：本地已安装版本目录 + npm 镜像源的 dist-tags（只有版本号与「有更新」，
 //     下载/切换走 server.go 自己的进度状态，不再经这里）；
-//   - 市场与增强插件：`opencode plugin --profile web list` 的检测结果 + npm 镜像源
-//     （安装/卸载/更新走 market.go，进度用 Phase/Message 表达）。
 type UpdateStatus struct {
 	Kind          updateKind `json:"kind"`
 	LocalVersion  string     `json:"localVersion"`  // 本地版本号
@@ -96,22 +81,8 @@ type UpdateStatus struct {
 	Phase string `json:"phase,omitempty"`
 	// Cancelled 表示最近一次操作被用户主动取消（仅失败推送时置位）。
 	Cancelled bool `json:"cancelled,omitempty"`
-	// Message 是当前阶段的说明/实时尾行（受管插件用：`opencode plugin …` 的进度与输出尾行）。
+	// Message 是当前阶段的说明/实时尾行（如安装、恢复过程中命令输出的最后一行）。
 	Message string `json:"message,omitempty"`
-	// 市场安装位置诊断（kind=market / advanced）：`opencode plugin --profile web list` 的
-	// 原始输出，用于解释「没检测到插件」这类情况。字段名沿用 marketDir（历史命名），
-	// 两个受管插件共用。
-	MarketDir string `json:"marketDir,omitempty"`
-	// Unavailable（kind=market / advanced）表示**这次没能查到**本机装的是哪一版：opencode
-	// 服务未就绪（启动中 / 已停止 / 没选中任何版本）或 `opencode plugin --profile web list`
-	// 报错。这时 LocalVersion 为空**不代表「未安装」**—— 前端据此显示「—」而不是
-	// 「未安装」，否则用户在 opencode 还没起来时会以为插件没装。
-	// 首帧（进程刚起、还没检测过）也是这个状态：没检测过 = 不知道。
-	Unavailable bool `json:"unavailable,omitempty"`
-	// Seq 是「第几次操作」的序号（插件市场 / 增强插件共用同一个计数器，见
-	// runPluginOp）：前端用它给「操作结果只提示一次」去重 —— 只按 phase/error 去重时，
-	// 第二次同样的结果（装成功后再卸成功，phase 都是 done/error 都为空）会被静默吞掉。
-	Seq int64 `json:"seq,omitempty"`
 	// ErrorRef / MessageRef 是 Error / Message 的「界面文案引用」（code + 参数）：
 	// 前端按 code 走 i18n，取不到才回退到原文。只给**面向用户**的文案设它们，
 	// 诊断类文本（npm/exec 原始输出）不设。见 uimsg.go 与 setErrFields/setMsgFields。
@@ -123,46 +94,21 @@ type UpdateStatus struct {
 type UpdateManager struct {
 	mu   sync.Mutex
 	subs map[chan struct{}]struct{}
-	// statuses 分别保存 opencode、插件市场与增强插件的最近检测结果。
+	// statuses 保存 opencode 更新目标的快照。
 	statuses map[updateKind]*UpdateStatus
 	// applying 用于防止并发执行会停/启 opencode 或改 ~/.opencode 的操作（同一时刻只允许一个）。
 	applying sync.Mutex
-	// pluginOpSeq 是受管插件操作的序号（每次安装/更新/卸载 +1，市场与增强插件共用），
-	// 随状态推给前端用于「结果只提示一次」的去重键。用原子量：它只在 runPluginOp 里
-	// 自增，不需要参与 statuses 的锁。
-	pluginOpSeq atomic.Int64
 	// backupMu 保证「同一时刻只有一个 opencode 数据备份」在跑（备份本身与更新互斥走
 	// applying，见 BackupOpencodeData）。单独一把锁只为把「已有备份在进行」和
 	// 「正在更新」区分成不同提示。
 	backupMu sync.Mutex
 	renv     *RuntimeEnv
-	opencode *OpencodeManager // 用于执行 `opencode plugin …` / `opencode -V` 等命令（复用其运行环境）
+	opencode *OpencodeManager // 负责启停 opencode 进程、执行 `opencode -V` 等命令
 	// server 管理 opencode 服务的多版本（列表/安装/删除/切换），见 server.go。
 	server *ServerManager
 
-	// marketLocalMu 保护 pluginLocalCache：受管插件（市场 / 增强插件）「本机装的是
-	// 哪一版」的本地检测结果，按 kind 分开缓存。那次检测要起一个
-	// `opencode plugin --profile web list` 子进程（1~3 秒），因此像版本列表一样缓存起来，
-	// 只在显式刷新时重跑（见 market.go 的 detectPluginLocal）。
-	marketLocalMu    sync.Mutex
-	pluginLocalCache map[updateKind]*marketLocalSnapshot
-
-	// checkLogMu 保护 lastCheckSig：按目标分别记录「上次检测结论」，
-	// 只在某个目标的结论发生变化时才记一行，避免每小时自动检测重复输出同样的内容。
-	checkLogMu   sync.Mutex
-	lastCheckSig map[updateKind]string
-
-	// pageUpdatesMu 保护 pageUpdates / pageUpdateLog：插件页里「市场与增强插件之外」的
-	// 插件最近一次定时检查出的新版本（只有确实有更新的才进表），以及已经打过日志的
-	// name -> latest（避免每小时重复打同一行）。见 plugin_update.go 的 checkPagePlugins。
-	pageUpdatesMu sync.Mutex
-	pageUpdates   map[string]PluginUpdateInfo
-	pageUpdateLog map[string]string
-
-	// opencodeNotes 是「按版本号查更新日志」的索引（见 notesIndex）：opencode 版本列表里点某个
-	// 版本号时按需拉取，结果缓存在这里。存的是构造函数而不是客户端实例。
-	// 受管插件（插件市场 / 增强插件）**不用索引**：它们只取「要装的那一版」的正文
-	// （见 market.go 的 refreshPluginStatus）——一个 tag 一次请求，不需要整仓日志。
+	// opencodeNotes 是「按版本号查更新日志」的索引（notesIndex）：opencode 版本列表里的
+	// 某个版本被选中时，按需去取它的更新说明。
 	opencodeNotes *notesIndex
 }
 
@@ -183,25 +129,6 @@ func newUpdateManager(renv *RuntimeEnv, opencode *OpencodeManager) *UpdateManage
 	// 「哪个版本装着」是磁盘上的事实，`opencode -V` 只用于安装完成后的校验。
 	m.server = newServerManager(renv, opencode, m)
 	m.statuses[updateKindOpencode] = &UpdateStatus{Kind: updateKindOpencode}
-	// 市场（opencodemarket）与增强插件（opencode-fnos-advanced）的本地检测都要起一个
-	// `opencode plugin --profile web list` 子进程（约 1~3 秒），因此**异步**做：控制台
-	// 启动路径不能被它拖住。检测结果经 SSE 推给前端；最新版等 checkOnce/手动检查时
-	// 才查镜像源。
-	// 初始 Unavailable=true：这一刻还没检测过，界面显示「—」（而不是「未安装」）；
-	// 第一次检测出结论后由 applyPluginLocalResult 改掉。
-	m.statuses[updateKindMarket] = &UpdateStatus{Kind: updateKindMarket, Unavailable: true}
-	m.pageUpdates = make(map[string]PluginUpdateInfo)
-	m.pageUpdateLog = make(map[string]string)
-	m.statuses[updateKindAdvanced] = &UpdateStatus{Kind: updateKindAdvanced, Unavailable: true}
-	go func() {
-		// 稍等一会再检测：让启动流水线（含 opencode 自身的启动）先走完，避免与它抢 profile。
-		// 这一次**只是尽早拿到结果**：它很可能撞上「opencode 还没起来」而失败，那时状态是
-		// 「查不了」（界面「—」）；启动流水线收尾时 main.go 会再查一次（见
-		// RefreshMarketAfterOpencodeStart）。
-		// force=true：缓存此时是空的（或上一轮的旧值），启动这一次要拿到当下的真实安装情况。
-		time.Sleep(5 * time.Second)
-		m.refreshManagedPluginsLocal(true)
-	}()
 	m.server.refreshOpencodeStatus()
 	// 默认备份目录改名（backup → opencode备份）：把旧目录里的备份包搬到新目录。
 	m.migrateLegacyBackupDir()
@@ -411,28 +338,17 @@ func (r releaseRepo) url() string {
 	return "https://github.com/" + r.owner + "/" + r.name
 }
 
-// opencodeReleaseRepo / marketReleaseRepo / advancedReleaseRepo 是 opencode 服务、插件市场与
-// 增强插件各自的**上游**发布仓库。三者与 npm 包一一对应（包元数据里的
-// repository.url 就是它们），因此版本号的来源（npm 镜像源）与更新日志的来源
-// （GitHub Release）不会漂移，不必再去解析包元数据：
-//   - @opencode/cli     → deepseek-ai/deepseek-opencode，tag 形如 `opencode-v0.2.1-alpha.2`；
-//   - opencodemarket           → opencode-market/opencode-market，tag 形如 `v1.66.14`；
-//   - opencode-fnos-advanced   → shuangji66/opencode（本仓库），tag 形如
-//     `opencode-fnos-advanced-v0.2.3`。
+// opencodeReleaseRepo 是 opencode 服务端的**发布**仓库。它与 npm 上的一一对应关系由
+// 元数据（repository.url）决定，因此把「版本号数据源（npm 镜像源）」与「发布日志源
+// （GitHub Release）」分开，避免漂移：
 //
-// tag 前缀的差异集中在 opencodeReleaseTag / marketReleaseTag / advancedReleaseTag，
-// 别在别处再拼一份。
-var (
-	opencodeReleaseRepo = releaseRepo{owner: "deepseek-ai", name: "deepseek-opencode"}
-	marketReleaseRepo   = releaseRepo{owner: "opencode-market", name: "opencode-market"}
-	advancedReleaseRepo = releaseRepo{owner: updateRepoOwner, name: updateRepoName}
-)
+//   - @opencode/cli → deepseek-ai/deepseek-opencode，tag 形如 `opencode-v0.2.1-alpha.2`
+//
+// tag 前缀由 opencodeReleaseTag 拼。
+var opencodeReleaseRepo = releaseRepo{owner: "deepseek-ai", name: "deepseek-opencode"}
 
-// opencodeReleaseTag / marketReleaseTag / advancedReleaseTag 把 npm 版本号还原成对应仓库的
-// release tag。
+// opencodeReleaseTag 把 npm 版本号还原成对应仓库的 release tag。
 func opencodeReleaseTag(version string) string { return "opencode-v" + version }
-func marketReleaseTag(version string) string   { return "v" + version }
-func advancedReleaseTag(version string) string { return "opencode-fnos-advanced-v" + version }
 
 // opencodeNotesReleases 是 opencode 版本列表的更新日志**一次拉取的 release 数量上限**：只覆盖
 // 最近 10 个版本。版本列表本身也只列最近这些版本，所以正常情况下每个能点的版本号都查得到；
@@ -808,8 +724,7 @@ func (m *UpdateManager) httpClientForUpdate() *http.Client {
 
 // --- 检测主流程 ---
 
-// checkOnce 执行一次完整的版本检测：opencode 走 npm 镜像源的版本列表，插件市场与增强插件
-// 走 `opencode plugin list` + 镜像源的版本列表（三条独立链路）。
+// checkOnce 执行一次完整的版本检测：opencode 走 npm 镜像源的版本列表。
 // opencode 控制台自身的版本不在这里检测：它只能通过更新 fpk 安装包升级。
 func (m *UpdateManager) checkOnce() {
 	// opencode 服务版本：本地版本 = 选中的版本目录，最新版 = 版本列表里**版本号最高**的一版
@@ -817,80 +732,24 @@ func (m *UpdateManager) checkOnce() {
 	// force=true：这一趟本来就是联网检测，顺带刷新版本列表缓存（见 refreshVersions 注释）。
 	m.server.refreshVersions(true)
 
-	// 2.0 起「插件市场 / 增强插件」两行已从概览移除，这里不再向镜像源查询它们：
-	// 查了也没地方显示，只会在 registry 缺包时把 404 弹成一条报错提示。
 	m.logCheckConclusions()
 }
 
-// checkScheduled 是**每小时**那一轮的后台检测：在 checkOnce 的基础上，把插件页里
-// 市场/增强插件之外的插件也一并检查（结果只进内存缓存，页面轮询 GET /api/plugins/updates）。
+// checkScheduled 是**每小时**那一轮的后台检测。控制台已不再管理插件，这一轮与
+// checkOnce 做的是同一件事；保留独立入口是因为定时器那条路径将来还可能加别的检测。
 //
-// 只在定时器里调用：控制台启动那一次刻意不查这些插件（冷启动时对镜像源发一串请求、
-// 与 opencode 启动抢资源），手动「检查更新」也不查（保持接口快速返回；单卡有检查按钮）。
+// 只在定时器里调用：手动「检查更新」走 checkOnce，保持接口快速返回。
 func (m *UpdateManager) checkScheduled() {
 	m.server.refreshVersions(true)
-	// 受管插件与其它插件共用同一次 `opencode plugin list`：这条命令要 1~3 秒。
-	list := m.readPluginList()
-	m.checkPagePluginsWith(list)
 	m.logCheckConclusions()
 }
 
 func (m *UpdateManager) logCheckConclusions() {
-
-	// opencode、市场、增强插件各自一行，且只有**自己**的结论变化时才打印（三者的
-	// 「上次结论」分别记录）：三类更新是彼此独立的升级动作，合并成一行既难读、也没法
-	// 按目标筛日志；而每小时自动检测若每次都输出同样的结论，只会把日志刷满。
 	ds := m.getStatus(updateKindOpencode)
-	ms := m.getStatus(updateKindMarket)
-	as := m.getStatus(updateKindAdvanced)
-	changed := func(k updateKind, latest string) bool {
-		if m.lastCheckSig[k] == latest {
-			return false
-		}
-		m.lastCheckSig[k] = latest
-		return true
-	}
-	m.checkLogMu.Lock()
-	if m.lastCheckSig == nil {
-		m.lastCheckSig = map[updateKind]string{}
-	}
-	showOpencode := changed(updateKindOpencode, ds.LatestVersion)
-	showMarket := changed(updateKindMarket, ms.LatestVersion)
-	showAdvanced := changed(updateKindAdvanced, as.LatestVersion)
-	m.checkLogMu.Unlock()
-
-	if showOpencode && ds.HasUpdate {
+	if ds.HasUpdate {
 		logInfo("%s update available: %s -> %s",
 			updateLogTag(updateKindOpencode), ds.LocalVersion, ds.LatestVersion)
 	}
-	if showMarket && ms.HasUpdate {
-		logInfo("%s update available: %s -> %s",
-			updateLogTag(updateKindMarket), ms.LocalVersion, ms.LatestVersion)
-	}
-	if showAdvanced && as.HasUpdate {
-		logInfo("%s update available: %s -> %s",
-			updateLogTag(updateKindAdvanced), as.LocalVersion, as.LatestVersion)
-	}
-}
-
-// RefreshMarketAfterOpencodeStart 在 opencode 刚（重新）启动起来之后重查一次「本机装的受管插件
-// 是哪一版」（插件市场与增强插件；函数名沿用历史命名）。
-//
-// 为什么需要它：插件版本只能靠 `opencode plugin --profile web list` 查，而这条命令在 opencode 起来
-// 之前必然失败；失败的结论是「查不了」（UpdateStatus.Unavailable → 界面「—」）。因此每一个
-// 「opencode 就绪」的时刻都要跟一次重查，否则「—」会一直挂到下一次小时级检测或用户手动检查：
-//   - 控制台启动流水线收尾（opencode 起来 + 依赖装好，见 main.go）；
-//   - 概览页的「启动 / 重启 opencode」（见 admin.go）；
-//   - 切换 opencode 版本（见 server.go 的 Switch）。
-//
-// 异步执行：探测要起 1~3 秒的只读子进程，调用方（HTTP handler / 启动流水线）不该等它。
-func (m *UpdateManager) RefreshMarketAfterOpencodeStart() {
-	go func() {
-		// 稍等一小段：opencode 刚启动时还在装配 profile / 插件树，立刻查容易撞上「还没写好」
-		// 的假失败（与插件变更后重启 opencode 那条路径等 marketReadySettle 同一个理由）。
-		time.Sleep(marketReadySettle)
-		m.refreshManagedPluginsLocal(true)
-	}()
 }
 
 // startAutoCheck 启动每小时一次的自动检测后台任务。
@@ -898,8 +757,7 @@ func (m *UpdateManager) startAutoCheck() {
 	go func() {
 		// 启动后先等一小段时间再首次检测，避免与后端冷启动争抢资源。
 		time.Sleep(15 * time.Second)
-		// 启动这一次只查 opencode 与两个受管插件；插件页的其它插件留给每小时那一轮
-		// （见 checkScheduled），避免冷启动时对镜像源发一串请求。
+		// 启动这一次只查 opencode，避免冷启动时对镜像源发一串请求。
 		m.checkOnce()
 		ticker := time.NewTicker(updateCheckInterval)
 		defer ticker.Stop()
@@ -2029,13 +1887,6 @@ func (m *UpdateManager) doRestoreOpencodeData(backupPath string) error {
 	}
 	logInfo("[restore] restoring opencode data from backup %s", backupPath)
 
-	// 这条路径会删掉整个 ~/.opencode 并重建，先确认没有插件操作在跑：正在装的插件会被
-	// 连同 profile 一起删掉，用户会看到一次莫名其妙的失败。被拒绝时不产生任何破坏。
-	// （市场不回答时视为不忙，所以「opencode 坏了要恢复数据」不会被挡。）
-	if err := m.replaceBusyGuard("恢复 opencode 数据"); err != nil {
-		return err
-	}
-
 	// 1. 停止 opencode 服务
 	logInfo("[restore] stopping opencode service")
 	if err := m.opencode.Stop(); err != nil {
@@ -2186,7 +2037,7 @@ func copyFileAndRemove(src, dst string) error {
 }
 
 // startDailyCleanup 启动每天一次的备份清理任务。
-// 扫描 backupDir 中老版本更新留下的 opencode-/server-/market- 备份包，超过 30 天的
+// 扫描 backupDir 中老版本更新留下的 opencode-/server- 备份包，超过 30 天的
 // 自动删除；opencode-data-<版本>-<时间戳>.tar.gz 不在自动清理范围内。
 func (m *UpdateManager) startDailyCleanup() {
 	go func() {
@@ -2201,7 +2052,7 @@ func (m *UpdateManager) startDailyCleanup() {
 	}()
 }
 
-// runBackupCleanup 扫描 backupDir，删除超过 30 天的 opencode/server/market 备份文件。
+// runBackupCleanup 扫描 backupDir，删除超过 30 天的 opencode/server 备份文件。
 //
 // 控制台不再产生这些更新包备份（自我更新与发布资产下载已整体移除），这里只为
 // 「老版本安装留下的包」兜底，避免它们永久占着磁盘。
@@ -2215,11 +2066,10 @@ func (m *UpdateManager) runBackupCleanup() {
 	removed := 0
 	for _, e := range entries {
 		name := e.Name()
-		// 自动清理 opencode / server / 市场三种**老版本残留**的备份包；用户主动的
+		// 自动清理 opencode / server 的**旧版本备份**：这两类包由控制台自己产出，
 		// opencode 数据备份（opencode-data-*）不在自动清理范围内 —— 那是用户自己要留的数据，
 		// 由用户在目录页里手动删。
-		if !isBackupFile(name, "opencode-") && !isBackupFile(name, "server-") &&
-			!isBackupFile(name, marketBackupPrefix) {
+		if !isBackupFile(name, "opencode-") && !isBackupFile(name, "server-") {
 			continue
 		}
 		if !strings.HasSuffix(name, ".tar.gz") {

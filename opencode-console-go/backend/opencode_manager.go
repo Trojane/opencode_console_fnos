@@ -92,44 +92,12 @@ type OpencodeManager struct {
 	// 此时用它记录在 /proc 中重新发现的实时 opencode pid（0 表示未知/未发现）。
 	pidCheckedAt time.Time // 上次扫描 /proc 发现 opencode pid 的时间（避免频繁扫描）
 	// opencodePidFile 是数据目录下的 opencode.pid（RuntimeEnv.OpencodePidFile，空表示不维护）。
-	// 它记录 opencode 进程的实时 PID（含 opencode-market 自重启后的新 PID），opencode
+	// 它记录 opencode 进程的实时 PID（含 detached helper 重新拉起后的新 PID），opencode
 	// 启动/重新发现时写入、opencode 停止或自重启窗口移除；与记录 opencode 控制台自身
 	// PID 的 opencode.pid 完全分离，互不影响。
 	opencodePidFile    string
 	opencodePidFilePid int // 最近一次写入 opencode PID 文件的 PID，用于避免重复写入（0 表示未写过）
 	pidMu              sync.Mutex
-
-	// pluginCmdMu 保护 pluginCmdN：正在执行的 `opencode plugin …` 命令计数。
-	// 这些命令会在 opencode 进程内持有 profile 写锁（plugin-manager 的
-	// package.json.lock），所以「更新 opencode / 切换 opencode 版本 / 恢复 opencode 数据 /
-	// 市场变更后重启」之前必须先确认没有正在跑的命令，否则杀掉它们就会留下陈旧锁。
-	// 用独立互斥锁：Stop 会长时间持有 m.mu，不能共用。
-	// 所有插件命令都必须经 RunPluginCommand 登记（含插件市场的 add/remove/list）。
-	pluginCmdMu sync.Mutex
-	pluginCmdN  int
-}
-
-// beginPluginCmd / endPluginCmd 维护「正在执行插件命令」的计数。
-func (m *OpencodeManager) beginPluginCmd() {
-	m.pluginCmdMu.Lock()
-	m.pluginCmdN++
-	m.pluginCmdMu.Unlock()
-}
-
-func (m *OpencodeManager) endPluginCmd() {
-	m.pluginCmdMu.Lock()
-	if m.pluginCmdN > 0 {
-		m.pluginCmdN--
-	}
-	m.pluginCmdMu.Unlock()
-}
-
-// PluginCmdRunning 报告是否正在执行 `opencode plugin …`（控制台侧发起的插件操作）。
-// 市场面板内的安装走它自己 spawn 的子进程，由 marketBusyFn 覆盖，两者互补。
-func (m *OpencodeManager) PluginCmdRunning() bool {
-	m.pluginCmdMu.Lock()
-	defer m.pluginCmdMu.Unlock()
-	return m.pluginCmdN > 0
 }
 
 // clkTCK 为 Linux 的时钟频率（每秒时钟滴答数，通常为 100）。
@@ -580,7 +548,7 @@ func (m *OpencodeManager) logError(format string, a ...interface{}) {
 // 主目录**不可切换**。历史上资源页可以把某个「已授权目录」设为 opencode 的 HOME，但那类
 // 目录的权限由平台共享模型（飞牛用户共享的 mode 000 + ACL + `system.trim_acl`）决定：
 // opencode 写出的每个文件能否被读，取决于飞牛层当时写下的那条逐文件记录，记录一旦写坏，
-// 连文件属主（opencode 自己）都会 EACCES —— 表现为 `opencode plugin …` 一启动就崩、插件装不上，
+// 连文件属主（opencode 自己）都会 EACCES —— 表现为 opencode 一启动就崩，
 // 而任何「清理陈旧锁」之类的自愈都无从下手。因此该功能连同 HomeDir 配置项整体移除。
 func (m *OpencodeManager) effectiveHome() string {
 	if m.renv == nil {
@@ -743,7 +711,7 @@ func (m *OpencodeManager) alreadyRunningLocked() bool {
 }
 
 // isOpencodeEntry 判断某参数的文件名（basename）是否为 opencode CLI 入口。匹配范围与
-// opencode-market 的 opencodeArgv() 保持一致（bin.js / bin.ts / opencode），并兼容历史形态
+// opencodeArgv() 保持一致（bin.js / bin.ts / opencode），并兼容历史形态
 // opencode.js / opencode.ts：opencode 被 detached helper 重新拉起后的 argv 形如
 // `node <...>/bin.js web --no-open --port <port>`，入口文件名不在匹配集合内
 // 就无法重新发现新 PID，导致概览 CPU/内存监控失效。
@@ -822,7 +790,7 @@ func (m *OpencodeManager) findOpencodePid() int {
 // a zombie. 判断“进程是否存活”不能只看 /proc/<pid> 目录是否存在：opencode 是 opencode
 // 的直接子进程，退出后若从未 Wait() 回收会长期保持僵尸态（/proc 目录仍在），
 // 而僵尸进程的 cmdline 为空、CPU 时间与 RSS 均为 0。若把僵尸当作存活，
-// effectivePID 会一直返回旧 PID，导致 opencode-market 自重启后概览 CPU/内存监控
+// effectivePID 会一直返回旧 PID，导致进程被重新拉起后概览 CPU/内存监控
 // 读到 0。这里通过 /proc/<pid>/stat 的状态字段（'Z' 僵尸 / 'X' 死）识别并判死。
 func processAlive(pid int) bool {
 	if pid <= 0 {
@@ -877,7 +845,7 @@ func (m *OpencodeManager) effectivePID() int {
 	// （历史上曾把同一行刷出 3500+ 条）。
 	if found > 0 && found != prevLive {
 		m.logInfo("opencode pid changed: tracked=%d -> live=%d", tracked, found)
-		// 旧受管进程（opencode-market 自重启前的）已退出：异步回收，避免残留僵尸。
+		// 旧受管进程（被重新拉起前的那个）已退出：异步回收，避免残留僵尸。
 		// 即使反代 hook 未触发（如自发重启），这里也能兜底回收。ProcessState
 		// 守卫保证每个 cmd 只发起一次 Wait。
 		if trackedCmd != nil && trackedCmd.ProcessState == nil {
@@ -886,7 +854,7 @@ func (m *OpencodeManager) effectivePID() int {
 		}
 	}
 	if found > 0 {
-		// 刷新 opencode 服务 PID 文件：opencode 自重启（opencode-market）后新 PID 不在 m.cmd 中，
+		// 刷新 opencode 服务 PID 文件：opencode 自重启后新 PID 不在 m.cmd 中，
 		// 只有这里重新发现时才有机会把 opencode PID 文件更新为实时 PID。
 		m.writeOpencodePidFile(found)
 	}
@@ -975,91 +943,6 @@ func (m *OpencodeManager) reapCmd(cmd *exec.Cmd) {
 		// 回收成功是常规收尾，不记日志。
 	case <-time.After(3 * time.Second):
 		m.logWarn("reap of opencode child pid %d deferred (process still shutting down)", cmd.Process.Pid)
-	}
-}
-
-// notifySelfRestart 由反向代理在检测到 opencode 市场（opencode-market）的一键自重启请求
-// （POST /opencode-market/restart 返回 200）时调用。此时 opencode 会自行拉起重启（detached
-// helper），新进程不再是本控制台的直接子进程：立即作废缓存的 PID 与 CPU/内存
-// 采样，把 PID 文件回退到控制台自身（保证文件中 PID 存活），并启动后台 watcher
-// 重新发现新 opencode PID、刷新 PID 文件与概览监控。
-func (m *OpencodeManager) notifySelfRestart() {
-	m.mu.Lock()
-	tracked := 0
-	if m.cmd != nil && m.cmd.Process != nil {
-		tracked = m.cmd.Process.Pid
-	}
-	m.mu.Unlock()
-
-	// 作废 livePid 缓存与 CPU/内存采样缓存，迫使下一次 Status/Stats 重新发现，
-	// 避免概览页在重启窗口内继续展示旧 PID 的 0 CPU / 0 内存。
-	m.livePidMu.Lock()
-	m.livePid = 0
-	m.pidCheckedAt = time.Now()
-	m.livePidMu.Unlock()
-	m.statsMu.Lock()
-	m.cpuBasePid, m.cpuBaseNs, m.cpuBaseAt, m.cpuSamples = 0, 0, time.Time{}, 0
-	m.lastCpu, m.lastMemory = 0, 0
-	m.statsMu.Unlock()
-
-	// 自重启窗口内先移除 opencode PID 文件（旧进程即将退出，文件中不应残留旧 PID），
-	// 新 opencode PID 由 watchSelfRestart / effectivePID 发现后再写回。
-	m.removeOpencodePidFile()
-	m.logInfo("opencode self-restart requested (old pid=%d), watching for the replacement", tracked)
-	go m.watchSelfRestart(tracked)
-}
-
-// watchSelfRestart 等待 opencode 市场自重启完成并恢复监控：先等旧进程退出（含僵尸态
-// ——见 processAlive），再轮询 /proc 发现新 opencode PID，成功后刷新 livePid、opencode PID
-// 文件与 startedAt。任一阶段超时即放弃（如重启被 opencode-market 拒绝、新进程未能拉起）。
-func (m *OpencodeManager) watchSelfRestart(oldPID int) {
-	// 阶段一：等待旧进程退出。opencode-market 在返回 HTTP 响应后约 0.5s 才对自己
-	// SIGTERM，期间旧进程仍存活；若一直存活（重启被拒绝），无需继续等待。
-	waitDead := time.Now().Add(30 * time.Second)
-	for {
-		if !processAlive(oldPID) {
-			break
-		}
-		if time.Now().After(waitDead) {
-			m.logWarn("opencode self-restart: tracked pid %d still alive after 30s, restart likely rejected", oldPID)
-			return
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	// 旧进程已退出（僵尸态）：回收 m.cmd 中对应的受管子进程（Wait 立即返回），
-	// 清除僵尸。仅当 m.cmd 仍指向旧 PID 时回收，避免误回收期间被替换的新 cmd。
-	if oldPID > 0 {
-		m.mu.Lock()
-		mc := m.cmd
-		m.mu.Unlock()
-		if mc != nil && mc.Process != nil && mc.Process.Pid == oldPID {
-			m.reapCmd(mc)
-		}
-	}
-	// 阶段二：轮询 /proc 等待新 opencode 进程出现（端口释放 + 拉起通常 1~3 秒）。
-	deadline := time.Now().Add(90 * time.Second)
-	for {
-		if found := m.findOpencodePid(); found > 0 {
-			m.livePidMu.Lock()
-			m.livePid = found
-			m.pidCheckedAt = time.Now()
-			m.livePidMu.Unlock()
-			m.writeOpencodePidFile(found)
-			// startedAt 是 opencode 启动 opencode 的时间，自重启后已失真；从
-			// /proc 读新进程的真实启动时间，让状态接口返回准确的启动时刻。
-			if start, ok := procStartTime(found); ok {
-				m.mu.Lock()
-				m.startedAt = start
-				m.mu.Unlock()
-			}
-			m.logInfo("opencode self-restart detected: tracked=%d -> live=%d", oldPID, found)
-			return
-		}
-		if time.Now().After(deadline) {
-			m.logError("opencode self-restart: no replacement found within 90s (old pid=%d)", oldPID)
-			return
-		}
-		time.Sleep(500 * time.Millisecond)
 	}
 }
 
@@ -1331,8 +1214,8 @@ func (m *OpencodeManager) buildEnv() []string {
 		pathVal := m.renv.Path
 		// 控制台只使用平台通过环境变量（PATH）提供的 node24，不再前置其它 node 版本。
 		// 当前选中的 opencode 版本自带的 node_modules/.bin 前置到 PATH：opencode 本体与它派生
-		// 的 CLI 子进程（`opencode plugin …`）都按 PATH 解析可执行文件，插件安装时 pnpm
-		// 也要靠这条路径找到 opencode 的 CLI。没有选中版本（未安装）时不前置，PATH 保持
+		// 的 CLI 子进程都按 PATH 解析可执行文件，`opencode -V` 之类的自检也要靠这条路径
+		// 找到 opencode 的 CLI。没有选中版本（未安装）时不前置，PATH 保持
 		// 平台原样（这种状态下 Start() 会直接拒绝启动，见 Start）。
 		if v := m.selectedOpencodeVersion(); v != "" {
 			pathVal = versionBinDirFor(m.renv, v) + ":" + pathVal
@@ -1478,9 +1361,9 @@ func (m *OpencodeManager) Start() error {
 	if err != nil {
 		return err
 	}
-	// 启动前自愈：清掉持有者已不存在的 profile 写锁。上一次 opencode 被停掉/被杀死时，
-	// plugin-manager 可能来不及删除它的 `package.json.lock`，那份陈旧锁会让之后
-	// 所有插件操作白等 120 秒再失败（见 cleanStaleProfileLocks）。
+	// 启动前自愈：清掉持有者已不存在的 opencode 写锁。上一次 opencode 被停掉/被杀死时，
+	// 它可能来不及删除 `package.json.lock` 一类锁文件，那份陈旧锁会让之后需要该锁的
+	// 操作白等 120 秒再失败（见 cleanStaleProfileLocks）。
 	m.cleanStaleProfileLocks()
 	// 每次启动都重置 token（上一代的一次性 token 已随进程消失），但**保留会话
 	// cookie**：opencode 的 opencode-auth-* 是用持久签名密钥签发的，跨重启仍然有效（见
@@ -1584,7 +1467,7 @@ func (m *OpencodeManager) Start() error {
 // Stop terminates the opencode process. 只按 PID / 进程组精准终止（不再按进程名 pkill，
 // 原因见下方注释）：先按「opencode.pid」文件记录的 PID 杀，再用 /proc 发现的实时 opencode PID
 // 兜底，最后补一刀受管 PID。
-// 兼容 opencode-market 自重启：m.cmd 可能已指向退出的旧进程（僵尸或已回收），因此
+// 兼容进程被重新拉起：m.cmd 可能已指向退出的旧进程（僵尸或已回收），因此
 // 终结目标按“受管 PID 若失效则用 /proc 中的实时 opencode PID”计算，并在结束后回收受管
 // 子进程，避免残留僵尸。
 func (m *OpencodeManager) Stop() error {
@@ -1632,12 +1515,10 @@ func (m *OpencodeManager) Stop() error {
 	// `pkill -TERM -u <user> -x "MainThread|node-MainThread"`。
 	//
 	// 为什么去掉按进程名杀：node 进程的 comm 就是 "MainThread"/"node-MainThread"，
-	// 该 pkill 会杀掉该用户下**所有** Node 进程 —— 包括插件市场正在跑的
-	// `opencode plugin --profile web add`（opencode-plugin-manager 正持有 profile 写锁
-	// `profiles/web/package.json.lock`）以及它的 pnpm 子进程。杀掉锁持有者会留下
-	// 陈旧锁文件，而该锁的等待上限是 120 秒且实现上不清理陈旧锁，于是之后每一次
-	// 「插件列表 / 安装 / 更新」都会白等 120 秒再失败（线上现象：市场内无法更新、
-	// 控制台插件列表空白，且浏览器轮询不断堆积挂起的 opencode 进程）。
+	// 该 pkill 会杀掉该用户下**所有** Node 进程 —— 包括 opencode 自己派生的 CLI 子进程
+	// （它们持有 `profiles/web/package.json.lock` 一类的 profile 写锁）以及它们的子进程。
+	// 杀掉锁持有者会留下陈旧锁文件，而该锁的等待上限是 120 秒且实现上不清理陈旧锁，
+	// 于是之后每一次需要该锁的操作都会白等 120 秒再失败。
 	// 精准路径本来就已经写好（pid 文件 → 进程组兜底），这里改为始终走它。
 	if pidFilePid := m.readOpencodePidFile(); pidFilePid > 0 && processAlive(pidFilePid) {
 		m.logInfo("opencode stop: killing by pid-file pid %d", pidFilePid)
@@ -1753,60 +1634,7 @@ func (m *OpencodeManager) Status() map[string]interface{} {
 }
 
 func (m *OpencodeManager) setStarted(t time.Time) { m.startedAt = t }
-
-// PluginInfo 描述一个 opencode 插件依赖条目。
-type PluginInfo struct {
-	Name     string `json:"name"`
-	Version  string `json:"version"`
-	Resolved string `json:"resolved"`
-	// Bundle 表示该插件声明了 `opencode.bundle.patch`，也就是官方插件页里的「可启停项」。
-	// 没有声明的普通依赖既不在 `opencode.profile.bundles` 里，也不该给启停开关（后端会拒绝）。
-	Bundle bool `json:"bundle"`
-	// Disabled 表示该插件是否未在官方 `opencode.profile.bundles` 中启用（前端据此显示启停状态）。
-	Disabled bool `json:"disabled"`
-	// NeedsRestart 表示该插件被启用后是否需要重启 opencode 服务才能生效（客户端插件/带原生依赖）。
-	NeedsRestart bool `json:"needsRestart"`
-}
-
-// runPluginCmd 以 opencode 的运行环境执行 `opencode plugin <args...>`，
-// 返回合并后的 stdout/stderr 输出。走 RunPluginCommand（清陈旧锁 + 登记忙守卫）。
-//
-// opencode 的 plugin 子命令没有 `--profile` 参数（那是 opencode/cordis 的 profile 概念）；
-// 传了会被当成未知参数并退回打印帮助，看起来像「命令成功但什么也没做」。
-func (m *OpencodeManager) runPluginCmd(args ...string) (string, error) {
-	// 注意：Go 不允许向变参函数混合传字面量与 slice...，需先拼成一个切片再一次性展开。
-	all := append([]string{"plugin"}, args...)
-	// 带超时：即使遇到无法自愈的挂起（例如持有者还活着但在等网络），也不能让
-	// 控制台的 HTTP 请求无限挂住、并不断堆积 opencode 子进程。
-	return m.RunPluginCommand(pluginCmdTimeout, all)
-}
-
-// RunPluginCommand 执行**一整条** `opencode plugin …` 命令行（含开头的 "plugin" 与
-// "--profile web"），是控制台侧所有插件命令的唯一入口 —— 插件页的 list/remove 与
-// 插件市场的 add/remove 都必须走它。绕开它的代价（市场曾直接调 runOpencodeCmdTimeout）：
-//
-//   - 执行前不清「持有者已死」的 profile 写锁（见 cleanStaleProfileLocks），那条命令
-//     会白等 120 秒再失败（现象：插件列表空白、市场里装不上）；
-//   - `PluginCmdRunning()` 看不到这次操作，`replaceBusyGuard`（切换 opencode 版本 / 更新
-//     opencode / 恢复数据前的统一前置检查）与概览页「停止/重启」的风险提示都会误判成
-//     「没有插件操作在跑」，而这次 pnpm 正在重写 profiles/web —— 正是忙守卫要防的场景。
-//
-// timeout 由调用方决定，别在这里写死：插件页的只读命令用 pluginCmdTimeout，市场的
-// add 允许 10 分钟（marketCmdTimeout）。
-func (m *OpencodeManager) RunPluginCommand(timeout time.Duration, args []string) (string, error) {
-	m.cleanStaleProfileLocks()
-	// 登记「插件命令进行中」：更新 opencode 服务 / 更新市场 / 恢复数据都要先看这个计数，
-	// 否则会把这批命令连同它持有的 profile 写锁一起带走（见 PluginCmdRunning）。
-	m.beginPluginCmd()
-	defer m.endPluginCmd()
-	return m.runOpencodeCmdTimeout(timeout, args...)
-}
-
 // --- 陈旧的 opencode 写锁清理 ---
-
-// pluginCmdTimeout 是控制台侧插件命令（list / remove）的上限。opencode 的 profile 写锁
-// 等待上限是 120 秒，这里留出余量让「确实在等锁」的命令自己报错，只拦真正的挂死。
-const pluginCmdTimeout = 180 * time.Second
 
 // profileLockCandidates 返回会顺带清理的 opencode 写锁路径。
 // 刻意不递归 .opencode：sessions/**/session.lock 是长生命周期会话锁，语义不同。
@@ -1817,7 +1645,7 @@ func (m *OpencodeManager) profileLockCandidates() []string {
 	}
 	opencodeHome := filepath.Join(home, ".opencode")
 	return []string{
-		// opencode-plugin-manager：插件列表 / 安装 / 卸载都会先拿它（等待上限 120 秒）
+		// opencode 的 profile 写锁：读写 profiles/web 的操作都会先拿它（等待上限 120 秒）
 		filepath.Join(opencodeHome, "profiles", "web", "package.json.lock"),
 		// opencode-app-boot：模块 fallback 目录的写锁
 		filepath.Join(opencodeHome, "profiles", "node_modules.lock"),
@@ -1832,9 +1660,9 @@ const staleLockWatchInterval = 30 * time.Second
 
 // startStaleLockWatch 常驻巡检并清理陈旧的 opencode 写锁。
 //
-// 为什么需要常驻：锁是在 opencode 进程内创建的，而 opencode 只在「启动 opencode」与「执行
-// opencode plugin …」时顺带清理。如果锁是在控制台空闲时被留下的，用户下一次在**市场面板里**
-// 操作仍会白等 120 秒再失败。30 秒一次的巡检把这个窗口压到可忽略，代价只是每周期
+// 为什么需要常驻：锁是在 opencode 进程内创建的，而 opencode 只在「启动 opencode」时顺带
+// 清理。如果锁是在控制台空闲时被留下的，用户下一次需要该锁的操作仍会白等 120 秒再失败。
+// 30 秒一次的巡检把这个窗口压到可忽略，代价只是每周期
 // 四次 stat/read。
 func (m *OpencodeManager) startStaleLockWatch() {
 	go func() {
@@ -1850,9 +1678,8 @@ func (m *OpencodeManager) startStaleLockWatch() {
 // 为什么 opencode 要管这件事：opencode 的跨进程写锁（@opencode/cli-atomic-write 的
 // withFileLock）是 `<文件>.lock` + `wx` 独占创建，只在 finally 里删除。持有者被杀死
 // （用户取消安装、进程被重启带走等）就会永久残留；而实现的争用判定只看 EEXIST、
-// 不清理陈旧锁，等待上限又可以是 120 秒（plugin-manager 的 lockWaitMs 默认值），
-// 于是之后每一次插件操作都会白等 120 秒再失败 —— 线上表现为「市场内无法更新、
-// 控制台插件列表空白」，且浏览器轮询会不断堆积挂起的 opencode 进程。
+// 不清理陈旧锁，等待上限又可以是 120 秒，于是之后每一次需要该锁的操作都会白等
+// 120 秒再失败，浏览器轮询还会不断堆积挂起的 opencode 进程。
 //
 // 判活依据就是锁文件里写的持有者 PID（writeFile(lockPath, `${process.pid}\n`)），
 // 因此只有该 PID 确实不存在时才删；读不出 PID（写了一半就死 / 格式变化）时不动它。
@@ -1880,38 +1707,6 @@ func (m *OpencodeManager) cleanStaleProfileLocks() int {
 	}
 	return cleaned
 }
-
-// profileLockHeld 报告是否有**活着的进程**正持有 opencode 的 profile 写锁
-// （`package.json.lock` 等，见 profileLockCandidates）。
-//
-// 用途：控制台的插件启停直接读-改-写 profile 清单，而 `opencode plugin add/remove` 与插件
-// 市场的安装也在写同一个文件。写之前先问一句，能把「两个写入者各写一次原子 rename、
-// 必丢一端」的窗口挡掉。锁文件里的 PID 已经不存在时视为**没有**持有（陈旧锁由
-// cleanStaleProfileLocks 清理，不能因此把用户永久挡在门外）。
-func (m *OpencodeManager) profileLockHeld() bool {
-	for _, path := range m.profileLockCandidates() {
-		// 只看 profile 清单那两把锁：settings.yaml.lock / .credentials.yaml.lock 是
-		// opencode 在改设置或凭据时持有的，与「谁在写 package.json」无关，算进来只会误拦启停。
-		switch filepath.Base(path) {
-		case "package.json.lock", "node_modules.lock":
-		default:
-			continue
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if err != nil || pid <= 0 {
-			continue
-		}
-		if processAlive(pid) {
-			return true
-		}
-	}
-	return false
-}
-
 // selectedOpencodeVersion 返回当前选中的 opencode 版本（配置里的版本号，且该版本确实装着）；
 // 未安装/未选中任何版本时返回空串。
 func (m *OpencodeManager) selectedOpencodeVersion() string {
@@ -1920,12 +1715,12 @@ func (m *OpencodeManager) selectedOpencodeVersion() string {
 
 // errNoOpencodeVersion 表示「本机没有选中且装着的 opencode 版本」。错误文本保持英文（它会被日志
 // 打印，见 AGENTS 规则 7），界面要中文文案时用 errors.Is 判它，再换成自己的话术
-// （等待页由 main.go 的 not-installed 阶段给，市场检测由 market.go 给）。
+// （等待页由 main.go 的 not-installed 阶段给）。
 var errNoOpencodeVersion = errors.New("no opencode version selected: download and switch to one from the console version list")
 
 // opencodeBinPath 返回当前选中版本里 opencode 可执行文件的绝对路径；未安装任何版本时报错。
 //
-// 这是 opencode 侧唯一的可执行文件解析入口：启动 opencode、执行 `opencode plugin …`、`opencode -V` 都走它，
+// 这是 opencode 侧唯一的可执行文件解析入口：启动 opencode、执行 `opencode -V` 都走它，
 // 保证「控制台操作的是哪个版本」与「启动的是哪个版本」永远是同一个（见 server.go）。
 func (m *OpencodeManager) opencodeBinPath() (string, error) {
 	v := m.selectedOpencodeVersion()
@@ -1992,68 +1787,4 @@ func (m *OpencodeManager) runOpencodeCmdTimeout(timeout time.Duration, args ...s
 		return strings.TrimSpace(out.String()),
 			fmt.Errorf("opencode %s timed out (%s)", strings.Join(args, " "), timeout)
 	}
-}
-
-// parsePluginList 解析 `opencode plugin --profile web list` 的输出，返回
-// "dependencies:" 区块下的插件列表（插件名、版本），跳过 node-pty。
-// 实际输出形如：
-//
-//	Legend: production dependency, optional only, dev only
-//	opencode-profile-web /vol1/@appshare/... (PRIVATE)
-//	│
-//	│ dependencies:
-//	├── opencode-mobile-hanui@0.2.5
-//	├── opencode-vision-router@2.0.1
-//	└── node-pty@1.1.0
-//	3 packages
-func parsePluginList(output string) []PluginInfo {
-	var plugins []PluginInfo
-	lines := strings.Split(output, "\n")
-	inDeps := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.Contains(trimmed, "dependencies:") {
-			inDeps = true
-			continue
-		}
-		if !inDeps {
-			continue
-		}
-		if trimmed == "" {
-			continue
-		}
-		// 汇总行，如 "(3 packages)" 或 "3 packages"
-		if strings.HasSuffix(trimmed, "packages)") || strings.HasSuffix(trimmed, " packages") {
-			break
-		}
-		// 去除树形前缀（├── └── │ 等），取实际条目内容
-		entry := stripTreePrefix(trimmed)
-		if entry == "" {
-			continue
-		}
-		// 用最后一个 @ 分割 name 和 version（scoped 包名可能含 @）
-		at := strings.LastIndex(entry, "@")
-		if at <= 0 {
-			continue
-		}
-		name := entry[:at]
-		ver := entry[at+1:]
-		if name == "node-pty" {
-			continue
-		}
-		plugins = append(plugins, PluginInfo{Name: name, Version: ver})
-	}
-	return plugins
-}
-
-// stripTreePrefix 移除行首的树形符号（空格、├、└、│、─ 等），返回实际内容。
-func stripTreePrefix(s string) string {
-	for {
-		t := strings.TrimLeft(s, " ├└│─")
-		if t == s {
-			break
-		}
-		s = t
-	}
-	return strings.TrimSpace(s)
 }

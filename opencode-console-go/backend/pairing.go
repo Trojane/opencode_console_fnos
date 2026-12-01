@@ -296,7 +296,6 @@ func (m *AdminMux) handlePairQuick(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		go captureOpencodeSession(m.opencode)
-		m.update.RefreshMarketAfterOpencodeStart()
 		restarted = true
 	}
 

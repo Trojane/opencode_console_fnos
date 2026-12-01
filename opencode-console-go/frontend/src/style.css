@@ -513,7 +513,7 @@ html, body {
          dark:text-[#A6A6AD]（多行正文配 leading-relaxed）；
        - 次要信息（版本号/字节数等元信息、小标题、标签）：text-xs + text-ink-faint
          dark:text-[#8A8A92]。
-     错误/提示框仍用 text-xs + 语义色底与边框（见 MarketDialog / ServerVersionsDialog）。
+     错误/提示框仍用 text-xs + 语义色底与边框（见 ServerVersionsDialog）。
      踩过的坑：更新弹窗把 release 正文写在 text-xs 容器里（"紧凑"），同一屏里版本行却是
      text-sm，于是正文比元信息还小 —— 它现在和其它弹窗的正文同档（见 UpdateSection.vue）。
 
@@ -595,7 +595,7 @@ html, body {
    用 Tailwind 的 select-text 放开，共两处：
      - 日志内容（LogView 的日志 pre；日志路径与「自动滚动」状态**不放**，那里不需要拖选）
      - 终端区域（TerminalView 整页：xterm 的「选中即复制」依赖原生选择）
-   插件名/版本号也不走选择 —— 插件名是「点击即复制」（PluginsView 的 copyPluginName），
+   插件名/版本号也不走选择 —— 插件名是「点击即复制」，
    版本号刻意不可复制。
    输入框 / 文本域 / contenteditable 始终可选中：否则没法用鼠标在框内框选或替换文字。
    user-select 的「子元素取父元素 used value」语义决定了：给容器设 text 即整棵子树可选中，
