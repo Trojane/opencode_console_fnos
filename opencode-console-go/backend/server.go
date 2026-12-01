@@ -70,6 +70,13 @@ const (
 	opencodeMinVersion = "2.0.3"
 	// opencodeMirrorTimeout 是单次镜像源请求的超时（「5 秒没反应就判这次失败」）。
 	opencodeMirrorTimeout = 5 * time.Second
+	// opencodeRecentVersions 是版本列表里展示的「最新几个版本」的数量。
+	//
+	// npm 上 ≥ opencodeMinVersion 的版本已有 50 个，全列出来会拉成几十屏的长列表，而
+	// 用户实际只会装最新的一两版。因此列表只保留最新这么多个，再并上「正在使用」与
+	// 「本地已安装」的版本（见 limitVersions）——已安装的旧版必须留着，否则用户既看不到
+	// 也没法删，磁盘会一直占着。红点与「最新版本」仍按**全量**算（m.newest），不受此限。
+	opencodeRecentVersions = 15
 	// opencodeInstallCancelGrace 是取消安装时先 SIGTERM、再 SIGKILL 的宽限时间。
 	opencodeInstallCancelGrace = 3 * time.Second
 	// opencodeVersionVerifyTimeout 是安装完成后执行 `<版本>/node_modules/.bin/opencode -V` 的上限。
@@ -378,6 +385,9 @@ type ServerVersions struct {
 	// Installed 是本地已安装的版本（版本号降序）。删掉选中版本之外的任何一个都可以。
 	Installed []string `json:"installed"`
 	// Versions 是可选版本列表（镜像源 + 本地独有版本，版本号降序，已过滤 0.1.7-alpha.1 之前）。
+	//
+	// **已截断**：只含最新 opencodeRecentVersions 个，再并上「正在使用」与「本地已安装」
+	// 的版本（见 limitVersions）。Latest 与红点仍按全量版本算，不受截断影响。
 	Versions []OpencodeVersionEntry `json:"versions"`
 	// Latest 是列表里**版本号最高**的一版（= 界面上的「最新版本」与红点判定基准；
 	// 刻意不看 dist-tags，见 refreshOpencodeStatus）。
@@ -489,6 +499,45 @@ func (m *ServerManager) selectedVersion() string {
 	return v
 }
 
+// limitVersions 把版本列表截到「最新 opencodeRecentVersions 个 + 正在使用 + 本地已安装」。
+//
+// 为什么要在后端截：npm 上 ≥ opencodeMinVersion 的版本已经有 50 个，全量下发会让版本
+// 弹窗变成几十屏的长列表，用户根本翻不到想装的那一版。
+//
+// 保留集（三者的并集）：
+//   - 版本号最高的 opencodeRecentVersions 个（列表已按版本号降序）；
+//   - 正在使用的版本（即使它很旧，也必须能看到自己跑的是哪一版）；
+//   - 本地已安装的所有版本 —— 漏掉它们的话，用户既看不到、也没法删，磁盘会一直占着。
+//
+// 输入必须已按「Deprecated 沉底、版本号降序」排过（见 snapshot），这里不再重排：
+// 只做保留/丢弃的标记，顺序原样保持，因此已安装的旧版本仍留在列表底部。
+func limitVersions(list []OpencodeVersionEntry, keep int) []OpencodeVersionEntry {
+	if keep <= 0 || len(list) <= keep {
+		return list
+	}
+	// 先按「非 Deprecated、版本号降序」取前 keep 个。列表已经排好序，直接从头数够
+	// keep 个非 Deprecated 的条目即可（Deprecated 的旧版不占这 15 个名额）。
+	allowed := make(map[string]bool, keep+len(list))
+	n := 0
+	for _, e := range list {
+		if e.Deprecated {
+			continue
+		}
+		if n >= keep {
+			break
+		}
+		allowed[e.Version] = true
+		n++
+	}
+	out := make([]OpencodeVersionEntry, 0, len(allowed)+4)
+	for _, e := range list {
+		if allowed[e.Version] || e.Active || e.Installed {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // snapshot 组装一份版本快照（纯读盘 + 读内存，不联网）。
 func (m *ServerManager) snapshot() ServerVersions {
 	m.mu.Lock()
@@ -538,6 +587,9 @@ func (m *ServerManager) snapshot() ServerVersions {
 		}
 		return compareVersion(versions[i].Version, versions[j].Version) > 0
 	})
+	// 截断到「最新 15 个 + 正在使用 + 已安装」。排序之后做，这样保留集里那些已安装的
+	// 旧版本仍按原顺序留在底部；Latest 用的是全量算出的 m.newest，不受截断影响。
+	versions = limitVersions(versions, opencodeRecentVersions)
 
 	return ServerVersions{
 		Selected:  selected,

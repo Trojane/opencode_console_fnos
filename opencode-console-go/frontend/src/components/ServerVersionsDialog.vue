@@ -39,6 +39,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+// 后端只下发「最新 N 个 + 正在使用 + 已安装」的版本（见 server.go 的 limitVersions），
+// 这里的 N 只用于提示文案，改后端常量时同步改这里。
+const RECENT_VERSION_LIMIT = 15
+
 // 版本行 = 镜像源列表 + 本地独有版本（后端已合并、已过滤、已降序；
 // 停止维护的已装旧版排在最后并带 deprecated 标记）。
 const allRows = computed<OpencodeVersionEntry[]>(() => props.status?.versions ?? [])
@@ -195,6 +199,7 @@ const {
             <GithubIconLink :href="repoURL(repoSlugs.opencode)" :label="repoSlugs.opencode" />
           </div>
           <p class="text-xs text-ink-faint dark:text-[#8A8A92] mb-4 leading-relaxed">{{ t('opencode_ver_dialog_desc') }}</p>
+          <p class="text-xs text-ink-faint dark:text-[#8A8A92] -mt-2 mb-4 leading-relaxed">{{ t('opencode_ver_list_hint', { n: RECENT_VERSION_LIMIT }) }}</p>
 
           <!-- 左：隐藏 alpha（标签在前、圆形勾选在后；纯浏览器偏好，默认显示）；右：刷新入口。
                版本列表来源那句已去掉 —— 镜像源在设置页可见。 -->
