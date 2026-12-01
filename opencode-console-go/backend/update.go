@@ -120,8 +120,8 @@ func newUpdateManager(renv *RuntimeEnv, opencode *OpencodeManager) *UpdateManage
 	}
 	// 「按版本号查更新日志」的索引（只有 opencode 版本列表用）。超时 15 秒：更新日志是点开才
 	// 看的次要内容，不能像版本检测那样握着请求慢慢等。
-	// **只拉最近 opencodeNotesReleases 个 release**：版本列表本身也只有最近这些版本（更早的
-	// 被 opencodeMinVersion 挡掉），一次请求就能覆盖，不必把整个仓库的日志都拖回来。
+	// 一次拉 opencodeNotesReleases（100）个 release，覆盖版本列表里能点的全部版本；再多也没有
+	// —— npm 上 >= opencodeMinVersion 的版本一共 50 个左右。
 	m.opencodeNotes = newNotesIndex(opencodeReleaseRepo, opencodeReleaseTag, opencodeNotesReleases, m.httpClientForUpdate, 15*time.Second)
 	// opencode 的本地版本号 = 当前选中版本的目录名（server.go），不联网、不执行命令：
 	// 「哪个版本装着」是磁盘上的事实，`opencode -V` 只用于安装完成后的校验。
