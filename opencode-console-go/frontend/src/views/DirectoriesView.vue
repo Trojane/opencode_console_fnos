@@ -7,6 +7,7 @@ import { useToastStore } from '@/stores/toast'
 import { useOpencodeBackup } from '@/composables/useOpencodeBackup'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { api, type WorkspaceInfo } from '@/serverapi'
+import { visibleDirectories } from '@/utils/directoryFilter'
 import { trimAppReady } from '@/utils/trimApp'
 import { fnosAppNeedsWebDirectoryAuth } from '@/utils/fnosApp'
 import {
@@ -62,22 +63,14 @@ const backupDirConverted = ref('')
 // 正在选/改备份目录（防重复点击）
 const backupDirBusy = ref(false)
 
-// 路径归一化比较：平台回传的路径可能带尾斜杠，直接用 === 会漏判。
-function sameDir(a: string, b: string): boolean {
-  if (!a || !b) return false
-  const norm = (p: string) => p.replace(/\/+$/, '')
-  return norm(a) === norm(b)
-}
-
-// 授权目录列表里要展示的部分：去掉备份目录自己（含所选目录与实际落点两层）。
-// 备份目录只由它自己的卡片展示，且只能「修改」，不能在这里被移除。
-// 例外：如果该路径正好是当前工作目录，仍要显示——否则用户就没有入口清除工作目录。
+// 授权目录列表里要展示的部分：备份目录的「所选目录」被选择器一并授权，
+// 但它只该由备份卡片展示（规则见 utils/directoryFilter.ts）。
 const authorizedPaths = computed(() =>
-  paths.value.filter(
-    (p) =>
-      isWorkspace(p) ||
-      (!sameDir(p, backupDirBase.value) && !sameDir(p, backupDirPath.value)),
-  ),
+  visibleDirectories({
+    paths: paths.value,
+    backupBase: backupDirBase.value,
+    workspace: workspaceInfo.value?.path || '',
+  }),
 )
 // 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
