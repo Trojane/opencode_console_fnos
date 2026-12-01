@@ -1813,9 +1813,22 @@ func (m *UpdateManager) doRestoreOpencodeData(backupPath string) error {
 	return nil
 }
 
-// BackupDir 返回统一备份目录路径。
+// BackupDir 返回统一备份目录路径（实际落点，最后一级恒为 opencode备份）。
 func (m *UpdateManager) BackupDir() string {
 	return m.backupDir()
+}
+
+// BackupBaseDir 返回用户在设置里选的目录（未换算成 opencode备份 子目录的原始值）。
+//
+// 前端要用它把「备份目录」从已授权目录列表里排除：飞牛目录选择器选目录时必然把
+// 该目录授权给本应用（平台没有撤销授权的接口），若不过滤，用户点一次「修改」就会
+// 在列表里多出一张同一路径的工作目录卡。未配置时返回空串。
+func (m *UpdateManager) BackupBaseDir() string {
+	base := strings.TrimSpace(GetConfig().BackupDir)
+	if base == "" {
+		return ""
+	}
+	return filepath.Clean(base)
 }
 
 // isBackupArtifact 判断一个文件名是否是本控制台产生的备份产物：

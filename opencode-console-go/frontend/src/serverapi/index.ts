@@ -590,13 +590,16 @@ export const api = {
     }),
   opencodeDataRestoreStatus: () =>
     request<{ ok: boolean; status: OpencodeRestoreStatus }>('/api/opencode/data-restore/status'),
-  // 统一备份目录实际路径（供转换语义路径）
-  backupDir: () => request<{ ok: boolean; path: string; default?: string }>('/api/opencode/backup-dir'),
+  // 统一备份目录实际路径（供转换语义路径）。
+  // base 是用户选的目录（未并上 opencode备份 的那一层），前端用它把备份目录从
+  // 已授权目录列表里排除——选择器选目录时平台必然授权该目录。
+  backupDir: () =>
+    request<{ ok: boolean; path: string; base?: string; default?: string }>('/api/opencode/backup-dir'),
   // 修改统一备份目录（空字符串 = 恢复默认 <数据目录>/backup）。
   // 后端会把旧目录里的备份产物搬到新目录，migrated 是成功搬动的数量，
   // failed 是目标已存在同名文件等原因没能搬动的文件名（保留在原目录）。
   setBackupDir: (path: string) =>
-    request<{ ok: boolean; path: string; default?: string; migrated?: number; failed?: string[] }>(
+    request<{ ok: boolean; path: string; base?: string; default?: string; migrated?: number; failed?: string[] }>(
       '/api/opencode/backup-dir',
       {
         method: 'POST',

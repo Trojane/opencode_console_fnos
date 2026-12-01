@@ -1749,7 +1749,9 @@ func (m *AdminMux) handleOpencodeDataRestoreStatus(w http.ResponseWriter, r *htt
 // handleBackupDir 返回统一备份目录的实际路径（供前端转换语义路径）。
 //
 // 语义：配置里存的是用户选的目录，实际落点恒为 <所选目录>/opencode备份
-// （normalizeBackupDir，见 update.go）。GET 返回的是实际落点，前端直接展示。
+// （normalizeBackupDir，见 update.go）。GET 返回的是实际落点，前端直接展示；
+// 另带 base = 用户选的目录，前端用它把备份目录从已授权目录列表里排除
+// （选择器选目录时平台必然授权该目录，不过滤就会多出一张同路径的工作目录卡）。
 func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 	// POST 修改备份目录（空串 = 恢复默认）。修改时当场 mkdir + 写探测：备份包动辄
 	// 数百 MB，等用户点了「备份」才发现目录不可写是最差体验。改完把旧目录里的备份
@@ -1804,6 +1806,7 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]interface{}{
 			"ok":       true,
 			"path":     newDir,
+			"base":     m.update.BackupBaseDir(),
 			"default":  m.update.defaultBackupDir(),
 			"migrated": moved,
 			"failed":   failed,
@@ -1813,6 +1816,7 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{
 		"ok":      true,
 		"path":    m.update.BackupDir(),
+		"base":    m.update.BackupBaseDir(),
 		"default": m.update.defaultBackupDir(),
 	})
 }

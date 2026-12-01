@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDirectoriesStore } from '@/stores/directories'
 import { useSettingsStore } from '@/stores/settings'
@@ -54,9 +54,31 @@ const restoreVisible = ref(false) // 恢复备份选择弹窗
 
 // 备份目录（统一备份路径 + sdk 转换后的语义路径）
 const backupDirPath = ref('')
+// 用户选的目录（实际落点 = 它 + /opencode备份）。只用于把备份目录从已授权目录
+// 列表里排除：选择器选目录时平台必然把该目录授权给本应用，不过滤就会在列表里
+// 多出一张同路径的工作目录卡。
+const backupDirBase = ref('')
 const backupDirConverted = ref('')
 // 正在选/改备份目录（防重复点击）
 const backupDirBusy = ref(false)
+
+// 路径归一化比较：平台回传的路径可能带尾斜杠，直接用 === 会漏判。
+function sameDir(a: string, b: string): boolean {
+  if (!a || !b) return false
+  const norm = (p: string) => p.replace(/\/+$/, '')
+  return norm(a) === norm(b)
+}
+
+// 授权目录列表里要展示的部分：去掉备份目录自己（含所选目录与实际落点两层）。
+// 备份目录只由它自己的卡片展示，且只能「修改」，不能在这里被移除。
+// 例外：如果该路径正好是当前工作目录，仍要显示——否则用户就没有入口清除工作目录。
+const authorizedPaths = computed(() =>
+  paths.value.filter(
+    (p) =>
+      isWorkspace(p) ||
+      (!sameDir(p, backupDirBase.value) && !sameDir(p, backupDirPath.value)),
+  ),
+)
 // 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
 let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
@@ -162,11 +184,13 @@ async function loadBackupDir() {
   try {
     const res = await api.backupDir()
     backupDirPath.value = res.path || ''
+    backupDirBase.value = res.base || ''
     const language = navigator.language || 'zh-CN'
     const converted = await api.convertPath([backupDirPath.value], language)
     backupDirConverted.value = converted?.result?.[0]?.semanticPath || ''
   } catch {
     backupDirPath.value = ''
+    backupDirBase.value = ''
     backupDirConverted.value = ''
   }
 }
@@ -200,9 +224,10 @@ async function chooseBackupDir() {
   try {
     const picked = await openPicker('backup-dir')
     if (picked) {
-      // 选目录的同时平台也把它授权给了本应用，授权列表跟着刷新
-      void store.load()
+      // 选目录的同时平台也把它授权给了本应用：先保存备份目录（拿到 base），
+      // 再刷新授权列表——列表会把这个目录过滤掉，不会多出一张工作目录卡。
       await applyBackupDir(picked)
+      await store.load()
     }
   } finally {
     backupDirBusy.value = false
@@ -242,7 +267,9 @@ function handleFnosAuthReturn() {
   if (result.status === 'success') {
     // 这次授权是为了改备份目录：平台已把目录授权给本应用，这里把它设为备份目录。
     if (purpose === 'backup-dir' && result.path[0]) {
-      void applyBackupDir(result.path[0])
+      const picked = result.path[0]
+      // 保存后再刷新列表：base 已指向这个目录，列表会把它过滤掉。
+      void applyBackupDir(picked).then(() => store.load())
       return
     }
     toast.show(t('directory_auth_success'), 'success')
@@ -264,12 +291,14 @@ function handleAuthCallback(event: MessageEvent) {
     if (result.status === 'success' && result.method === 'pickUserFile') {
       const purpose = popupPurpose
       popupPurpose = 'authorize'
-      store.load()
-      // 这次弹窗是为了改备份目录：同上，选中即保存
+      // 这次弹窗是为了改备份目录：同上，选中即保存；保存后再刷新列表，
+      // 让 base 生效、把该目录从授权列表里过滤掉。
       if (purpose === 'backup-dir' && result.path?.[0]) {
-        void applyBackupDir(result.path[0])
+        const picked = result.path[0]
+        void applyBackupDir(picked).then(() => store.load())
         return
       }
+      store.load()
       toast.show(t('directory_auth_success'), 'success')
       return
     }
@@ -556,7 +585,7 @@ onBeforeUnmount(() => {
         {{ t('directory_loading') }}
       </div>
 
-      <div v-else-if="paths.length === 0"
+      <div v-else-if="authorizedPaths.length === 0 && !backupDirPath"
         class="g-card p-10 flex flex-col items-center justify-center text-center py-16 col-span-full">
         <div class="w-12 h-12 rounded-full bg-brand/10 flex items-center justify-center mb-4">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="w-6 h-6 text-brand" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
@@ -566,7 +595,7 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else>
-        <div v-for="p in paths" :key="p" class="g-card g-card-hover p-4 flex flex-col">
+        <div v-for="p in authorizedPaths" :key="p" class="g-card g-card-hover p-4 flex flex-col">
           <div class="flex flex-col gap-1 min-w-0">
             <span class="font-mono text-sm text-ink dark:text-white break-all">{{ p }}</span>
             <span v-if="convertedPaths[p]" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">
