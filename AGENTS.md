@@ -36,7 +36,7 @@
 └── docs/                    修改记录.md、开发踩坑记录.md
 ```
 
-### 后端模块职责（`opencode-console-go/backend/`）
+### 后端模块职责（`opencode-console-go/backend/`，32 个非测试 .go）
 
 | 文件 | 负责 |
 | --- | --- |
