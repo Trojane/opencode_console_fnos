@@ -217,8 +217,10 @@ async function chooseBackupDir() {
   try {
     const picked = await openPicker('backup-dir')
     if (picked) {
-      // 选目录的同时平台也把它授权给了本应用，授权列表跟着刷新
-      void store.load()
+      // 选目录的同时平台也把它授权给了本应用。先把授权列表刷完再写备份目录：
+      // 反过来的话，backupDirPath 已指向新目录、paths 里还没有它，会先闪一下
+      // 单独的「备份目录」卡，再合并成一张。
+      await store.load()
       await applyBackupDir(picked)
     }
   } finally {
@@ -258,8 +260,9 @@ function handleFnosAuthReturn() {
 
   if (result.status === 'success') {
     // 这次授权是为了改备份目录：平台已把目录授权给本应用，这里把它设为备份目录。
+    // 先等授权列表刷新完再写配置，否则会先闪一张单独的「备份目录」卡（见 chooseBackupDir）。
     if (purpose === 'backup-dir' && result.path[0]) {
-      void applyBackupDir(result.path[0])
+      void store.load().then(() => applyBackupDir(result.path[0]))
       return
     }
     toast.show(t('directory_auth_success'), 'success')
@@ -281,12 +284,14 @@ function handleAuthCallback(event: MessageEvent) {
     if (result.status === 'success' && result.method === 'pickUserFile') {
       const purpose = popupPurpose
       popupPurpose = 'authorize'
-      store.load()
-      // 这次弹窗是为了改备份目录：同上，选中即保存
+      // 这次弹窗是为了改备份目录：同上，选中即保存。等授权列表刷完再写配置，
+      // 避免同一路径先单独出一张卡、再合并成一张。
       if (purpose === 'backup-dir' && result.path?.[0]) {
-        void applyBackupDir(result.path[0])
+        const picked = result.path[0]
+        void store.load().then(() => applyBackupDir(picked))
         return
       }
+      store.load()
       toast.show(t('directory_auth_success'), 'success')
       return
     }
