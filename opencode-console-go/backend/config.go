@@ -95,6 +95,14 @@ type AppConfig struct {
 	// 空 = 默认 `<DataDir>/opencode备份`。非空时必须是绝对路径：用户常把备份
 	// 放到大容量卷（如 /vol2），装在系统盘的数据目录迟早会被备份包撑爆。
 	BackupDir string `json:"backupDir,omitempty"`
+	// BackupGranted 记录「备份目录选择器顺带授权」的父目录。
+	//
+	// 飞牛的选择器在返回所选目录的同时会把它授权给本应用（这是拿到读写权限的唯一途径），
+	// 于是它必然出现在 /api/fnos/user-access 的列表里。改备份目录时若不管这条授权，
+	// 授权列表就会一次次堆出旧备份目录的卡片（用户从没把它当工作目录添加过）。
+	// 这里记下「仅为备份而授权」的目录，下次改备份目录时把不再需要的撤销掉；
+	// 用户自己点「添加」加的工作目录不在其中，不会被撤销。
+	BackupGranted []string `json:"backupGranted,omitempty"`
 	// 主目录（opencode 的 HOME）**不可配置**：它恒为本应用的 shares 目录
 	// （/var/apps/<AppName>/shares/<AppName> 的实际路径），见 OpencodeManager.effectiveHome。
 	// 曾经存在的 homeDir 配置项与资源页的「设置为主目录」功能已整体移除 —— 目标目录的

@@ -1767,6 +1767,11 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		}
 		// 迁移源：保存前解析出的“当前实际落点”（未配置时就是默认目录）。
 		oldDir := m.update.BackupDir()
+		// 保存前的「所选目录」：升级上来的配置里没有 backupGranted 记录，靠它补记一条，
+		// 否则第一次改备份目录时会留下旧目录那张卡。
+		oldBase := m.update.BackupBaseDir()
+		// 授权清理要用到调用方 uid（审计/撤销授权都按用户维度）。
+		uid := getUIDFromRequest(r)
 		next := GetConfig()
 		path := strings.TrimSpace(req.Path)
 		if path == "" {
@@ -1802,11 +1807,18 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		if oldDir != newDir {
 			moved, failed = m.update.MigrateBackups(oldDir, newDir)
 		}
+		// 把上一次「仅为备份而授权」的父目录撤掉：否则每改一次备份目录，授权列表里
+		// 就多一张用户从没添加过的目录卡（见 AppConfig.BackupGranted）。
+		revoked := m.pruneBackupGrants(uid, oldBase, m.update.BackupBaseDir())
+		if len(revoked) > 0 {
+			logInfo("[backup] revoked access for stale backup dir(s): %v", revoked)
+		}
 		logInfo("[backup] backup directory set to %q (empty = default), migrated %d file(s)", next.BackupDir, moved)
 		writeJSON(w, map[string]interface{}{
 			"ok":       true,
 			"path":     newDir,
 			"base":     m.update.BackupBaseDir(),
+			"revoked":  revoked,
 			"default":  m.update.defaultBackupDir(),
 			"migrated": moved,
 			"failed":   failed,
@@ -1819,4 +1831,107 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		"base":    m.update.BackupBaseDir(),
 		"default": m.update.defaultBackupDir(),
 	})
+}
+
+// planBackupGrants 计算改完备份目录后「仅为备份而授权」的目录集合，以及该撤销授权的旧目录。
+//
+// granted 是历史上因选择备份目录而被平台顺带授权的父目录；base 是这次生效的父目录
+// （空串 = 默认目录，不需要授权）；workspace 是 opencode 的工作目录。
+//
+// 规则：
+//   - base 非空且不在列表里 → 记进去（下次换目录才知道该撤哪一条）；
+//   - base 本身、以及 workspace（用户可能把工作目录同时当备份目录）一律保留；
+//   - 其余记录下来的目录都交给 revoke，由调用方真正去撤销授权。
+//
+// 只动「记录在案」的目录：用户自己点「添加」加的工作目录不在其中，不会被撤销。
+func planBackupGrants(granted []string, base, workspace string) (next, revoke []string) {
+	haveBase := false
+	for _, p := range granted {
+		if p == "" {
+			continue
+		}
+		if base != "" && samePath(p, base) {
+			haveBase = true
+			next = append(next, p)
+			continue
+		}
+		if workspace != "" && samePath(p, workspace) {
+			next = append(next, p)
+			continue
+		}
+		revoke = append(revoke, p)
+	}
+	if base != "" && !haveBase {
+		next = append(next, base)
+	}
+	return next, revoke
+}
+
+// samePath 比较两个目录是否同一路径（清理尾斜杠与 . / .. 之后逐字比较）。
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// containsDir 判断列表里是否已有该目录（按 samePath 归一化比较）。
+func containsDir(list []string, dir string) bool {
+	for _, p := range list {
+		if samePath(p, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneBackupGrants 撤销「仅为备份而授权」的旧目录授权，并把结果写回配置。
+//
+// 为什么要撤：飞牛的选择器在选中目录时会顺带把该目录授权给本应用，改一次备份目录就在
+// 授权列表里留一张卡；用户第二次修改就会看到一张自己从没添加过的目录（在备份卡之外
+// 多出来的那张）。这里只处理 BackupGranted 里记过的目录，并跳过当前备份目录与工作目录。
+//
+// oldBase 是改动前的「所选目录」：1.0.23 之前的配置里没有 BackupGranted 记录，但那个
+// 目录当初一定是通过选择器选的（也就是「仅为备份而授权」），这里补记一条，让第一次
+// 升级后的修改也能把它撤掉。
+//
+// 撤销失败（或拿不到 uid）时把它留在列表里，下次改备份目录再试 —— 直接丢掉记录会让
+// 那张卡永远残留。
+func (m *AdminMux) pruneBackupGrants(uid int, oldBase, base string) []string {
+	cfg := GetConfig()
+	granted := cfg.BackupGranted
+	if oldBase != "" && !containsDir(granted, oldBase) {
+		granted = append(granted, oldBase)
+	}
+	next, revoke := planBackupGrants(granted, base, cfg.Workspace)
+	if len(revoke) == 0 && len(next) == len(cfg.BackupGranted) {
+		return nil
+	}
+
+	revoked := []string{}
+	for _, p := range revoke {
+		ok := false
+		if uid > 0 && m.fnos != nil {
+			var err error
+			var msg string
+			ok, msg, err = m.fnos.DelUserAccessibleFolder(uid, p)
+			if err != nil || !ok {
+				logWarn("[backup] revoke access for %s failed: err=%v msg=%s", p, err, msg)
+			}
+		}
+		if !ok {
+			next = append(next, p)
+			continue
+		}
+		revoked = append(revoked, p)
+	}
+	if len(revoked) == 0 && len(next) == len(cfg.BackupGranted) {
+		return nil
+	}
+
+	cfg.BackupGranted = next
+	if err := SaveConfig(m.renv, &cfg, true); err != nil {
+		logWarn("[backup] save backupGranted failed: %v", err)
+	}
+	return revoked
 }
