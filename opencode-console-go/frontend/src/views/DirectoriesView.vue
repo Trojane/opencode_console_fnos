@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDirectoriesStore } from '@/stores/directories'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toast'
 import { useOpencodeBackup } from '@/composables/useOpencodeBackup'
 import { uiErrText, useI18n } from '@/composables/useI18n'
-import { api, type WorkspaceInfo } from '@/serverapi'
-import { visibleDirectories } from '@/utils/directoryFilter'
+import { api, type DirectoryCard, type WorkspaceInfo } from '@/serverapi'
 import { trimAppReady } from '@/utils/trimApp'
 import { fnosAppNeedsWebDirectoryAuth } from '@/utils/fnosApp'
 import {
@@ -29,7 +28,7 @@ import { icons } from '@/utils/icons'
 
 const store = useDirectoriesStore()
 const settings = useSettingsStore()
-const { paths, loading, convertedPaths } = storeToRefs(store)
+const { cards, loading, convertedPaths } = storeToRefs(store)
 const toast = useToastStore()
 const { t } = useI18n()
 // 只观察备份是否在跑（页头小转圈）；进度/结果在 BackupDialog 内部。
@@ -55,30 +54,16 @@ const restoreVisible = ref(false) // 恢复备份选择弹窗
 
 // 备份目录（统一备份路径 + sdk 转换后的语义路径）
 const backupDirPath = ref('')
-// 用户选的目录（实际落点 = 它 + /opencode备份）。只用于把备份目录从已授权目录
-// 列表里排除：选择器选目录时平台必然把该目录授权给本应用，不过滤就会在列表里
-// 多出一张同路径的工作目录卡。
-const backupDirBase = ref('')
 const backupDirConverted = ref('')
 // 正在选/改备份目录（防重复点击）
 const backupDirBusy = ref(false)
-
-// 授权目录列表里要展示的部分：备份目录的「所选目录」被选择器一并授权，
-// 但它只该由备份卡片展示（规则见 utils/directoryFilter.ts）。
-const authorizedPaths = computed(() =>
-  visibleDirectories({
-    paths: paths.value,
-    backupBase: backupDirBase.value,
-    workspace: workspaceInfo.value?.path || '',
-  }),
-)
 // 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
 let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
 
 // 移除授权目录的确认弹窗状态（确认框由 ConfirmDialog 自己锁滚动/焦点）
 const removeDirDialogVisible = ref(false)
-const removeDirTarget = ref<string | null>(null)
+const removeDirTarget = ref<DirectoryCard | null>(null)
 
 // 工作目录：opencode 进程的 cwd（`opencode serve` 的实例目录），决定它的「新建项目 /
 // 新会话」默认落在哪个目录。它**不是** HOME —— 配置、凭据、缓存仍在本应用的 shares 下。
@@ -156,20 +141,17 @@ async function loadHomeInfo() {
   }
 }
 
-function onRemoveDirClick(path: string) {
-  removeDirTarget.value = path
+function onRemoveDirClick(card: DirectoryCard) {
+  removeDirTarget.value = card
   removeDirDialogVisible.value = true
 }
 
-// 取消授权后，如果它正是当前工作目录就顺手清掉配置：否则 config.json 里会留一个
-// 已失效的路径（后端启动时会回退并记 WARN，但配置里存个死路径只会让人困惑）。
-// 删除失败时 store.remove 不抛错、也不从列表里移除，所以用「列表里还在不在」判断。
+// 移除成功后再读一次工作目录：若删掉的是该路径最后一张卡，后端会顺手清空
+// workspace 配置，这里跟着刷新，避免卡片没了、状态还显示「当前工作目录」。
 async function confirmRemoveDir() {
-  const target = removeDirTarget.value
-  if (!target) return
-  const wasWorkspace = isWorkspace(target)
-  await store.remove(target)
-  if (wasWorkspace && !paths.value.includes(target)) await clearWorkspace()
+  const card = removeDirTarget.value
+  if (!card) return
+  if (await store.remove(card)) await loadWorkspace()
 }
 
 // 拉取备份目录实际路径并转换语义路径
@@ -177,13 +159,11 @@ async function loadBackupDir() {
   try {
     const res = await api.backupDir()
     backupDirPath.value = res.path || ''
-    backupDirBase.value = res.base || ''
     const language = navigator.language || 'zh-CN'
     const converted = await api.convertPath([backupDirPath.value], language)
     backupDirConverted.value = converted?.result?.[0]?.semanticPath || ''
   } catch {
     backupDirPath.value = ''
-    backupDirBase.value = ''
     backupDirConverted.value = ''
   }
 }
@@ -217,24 +197,24 @@ async function chooseBackupDir() {
   try {
     const picked = await openPicker('backup-dir')
     if (picked) {
-      // 选目录的同时平台也把它授权给了本应用：先保存备份目录（拿到 base），
-      // 再刷新授权列表——列表会把这个目录过滤掉，不会多出一张工作目录卡。
+      // 选择器会顺带把目录授权给本应用，但卡片只由「添加」产生，这里只改备份目录。
       await applyBackupDir(picked)
-      await store.load()
     }
   } finally {
     backupDirBusy.value = false
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   // 后端可能正在跑一次备份（例如本页在上一次备份途中被刷新）：同步一次状态，
   // 页头转圈能接上；没有备份在跑时这次同步没有副作用。
   syncBackup()
   // 飞牛网页授权（App 内「独立 Web」通路）会整页跳回本页并带上结果参数：
   // 先消费结果（toast + 清地址栏），再照常拉列表。
-  handleFnosAuthReturn()
-  store.load()
+  // 网页授权回跳时结果里带着「这次授权是为了什么」：添加目录就补卡，不能再走
+  // 一次普通的 load（否则会把刚加的卡覆盖成旧列表）。
+  const handled = await handleFnosAuthReturn()
+  if (!handled) await store.load()
   loadHomeInfo()
   loadBackupDir()
   loadWorkspace()
@@ -244,9 +224,10 @@ onMounted(() => {
 // 解析平台授权页带回的 status / state / path。
 // 失败（state 对不上）时只提示、不当作授权成功 —— 同窗口回跳时 sessionStorage 里的
 // state 一定还在，对不上说明不是本次点击发起的授权。
-function handleFnosAuthReturn() {
+// 返回 true 表示这次回跳已经处理完（调用方不要再 load 覆盖）。
+async function handleFnosAuthReturn(): Promise<boolean> {
   const result = readFnosAuthReturn()
-  if (!result) return
+  if (!result) return false
 
   const expected = takeFnosAuthState()
   const purpose = takeFnosAuthPurpose()
@@ -254,28 +235,29 @@ function handleFnosAuthReturn() {
 
   if (expected && result.state !== expected) {
     toast.show(t('directory_auth_failed'), 'error')
-    return
+    return false
   }
 
   if (result.status === 'success') {
     // 这次授权是为了改备份目录：平台已把目录授权给本应用，这里把它设为备份目录。
     if (purpose === 'backup-dir' && result.path[0]) {
-      const picked = result.path[0]
-      // 保存后再刷新列表：base 已指向这个目录，列表会把它过滤掉。
-      void applyBackupDir(picked).then(() => store.load())
-      return
+      await applyBackupDir(result.path[0])
+      return true
     }
+    // 网页授权通路没有调用方：选中即视为「添加目录」，补一张卡片。
+    if (result.path[0] && !(await store.add(result.path[0]))) return true
     toast.show(t('directory_auth_success'), 'success')
-    return
+    return true
   }
   if (result.status === 'cancel' || result.error === 'access_denied') {
     toast.show(t('directory_auth_cancel'), 'info')
-    return
+    return false
   }
   toast.show(t('directory_auth_failed'), 'error')
+  return false
 }
 
-function handleAuthCallback(event: MessageEvent) {
+async function handleAuthCallback(event: MessageEvent) {
   if (event.origin !== window.location.origin) return
   if (event.data?.type !== 'opencode:auth-result') return
   const result = event.data.result
@@ -284,14 +266,14 @@ function handleAuthCallback(event: MessageEvent) {
     if (result.status === 'success' && result.method === 'pickUserFile') {
       const purpose = popupPurpose
       popupPurpose = 'authorize'
-      // 这次弹窗是为了改备份目录：同上，选中即保存；保存后再刷新列表，
-      // 让 base 生效、把该目录从授权列表里过滤掉。
+      // 这次弹窗是为了改备份目录：只改 base，不产生卡片。
       if (purpose === 'backup-dir' && result.path?.[0]) {
-        const picked = result.path[0]
-        void applyBackupDir(picked).then(() => store.load())
+        await applyBackupDir(result.path[0])
         return
       }
-      store.load()
+      // 网页授权没有调用方：选中即视为「添加目录」，补一张卡片。
+      if (result.path?.[0]) await store.add(result.path[0])
+      else await store.load()
       toast.show(t('directory_auth_success'), 'success')
       return
     }
@@ -301,7 +283,7 @@ function handleAuthCallback(event: MessageEvent) {
       return
     }
   }
-  store.load()
+  void store.load()
   toast.show(t('directory_auth_updated'), 'success')
 }
 
@@ -353,8 +335,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
 
 // 页头「添加」：选中目录后刷新授权列表。
 async function onAddDirClick() {
-  if (await openPicker('authorize')) {
-    await store.load()
+  const picked = await openPicker('authorize')
+  if (picked && (await store.add(picked))) {
     toast.show(t('directory_auth_success'), 'success')
   }
 }
@@ -578,7 +560,7 @@ onBeforeUnmount(() => {
         {{ t('directory_loading') }}
       </div>
 
-      <div v-else-if="authorizedPaths.length === 0 && !backupDirPath"
+      <div v-else-if="cards.length === 0 && !backupDirPath"
         class="g-card p-10 flex flex-col items-center justify-center text-center py-16 col-span-full">
         <div class="w-12 h-12 rounded-full bg-brand/10 flex items-center justify-center mb-4">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="w-6 h-6 text-brand" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
@@ -588,14 +570,14 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else>
-        <div v-for="p in authorizedPaths" :key="p" class="g-card g-card-hover p-4 flex flex-col">
+        <div v-for="card in cards" :key="card.id" class="g-card g-card-hover p-4 flex flex-col">
           <div class="flex flex-col gap-1 min-w-0">
-            <span class="font-mono text-sm text-ink dark:text-white break-all">{{ p }}</span>
-            <span v-if="convertedPaths[p]" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">
-              {{ convertedPaths[p] }}
+            <span class="font-mono text-sm text-ink dark:text-white break-all">{{ card.path }}</span>
+            <span v-if="convertedPaths[card.path]" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">
+              {{ convertedPaths[card.path] }}
             </span>
             <!-- 当前工作目录标记：与主目录/备份目录的标签同一套视觉 -->
-            <span v-if="isWorkspace(p)" class="mt-1">
+            <span v-if="isWorkspace(card.path)" class="mt-1">
               <span
                 class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-brand/10 text-brand dark:bg-brand/20 dark:text-brand"
                 :title="t('directory_workspace_hint')"
@@ -603,13 +585,13 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-2 mt-auto pt-3 border-t border-line dark:border-[#2A2A32]">
-            <button class="g-btn-secondary h-8 px-3 text-xs" @click="openFileManager(p)">{{ t('directory_open') }}</button>
+            <button class="g-btn-secondary h-8 px-3 text-xs" @click="openFileManager(card.path)">{{ t('directory_open') }}</button>
             <button
-              v-if="!isWorkspace(p)"
+              v-if="!isWorkspace(card.path)"
               class="g-btn-secondary h-8 px-3 text-xs"
               :disabled="!!workspaceBusy"
               :title="t('directory_workspace_hint')"
-              @click="setAsWorkspace(p)"
+              @click="setAsWorkspace(card.path)"
             >{{ t('directory_workspace_set') }}</button>
             <button
               v-else
@@ -618,7 +600,7 @@ onBeforeUnmount(() => {
               :title="t('directory_workspace_clear_hint')"
               @click="clearWorkspace"
             >{{ t('directory_workspace_clear') }}</button>
-            <button class="g-btn-danger h-8 px-3 text-xs" @click="onRemoveDirClick(p)">{{ t('directory_remove') }}</button>
+            <button class="g-btn-danger h-8 px-3 text-xs" @click="onRemoveDirClick(card)">{{ t('directory_remove') }}</button>
           </div>
         </div>
       </template>
@@ -627,7 +609,7 @@ onBeforeUnmount(() => {
     <ConfirmDialog
       v-model:visible="removeDirDialogVisible"
       :title="t('confirm_directory_remove_title')"
-      :message="t('confirm_directory_remove_msg', { path: removeDirTarget || '' })"
+      :message="t('confirm_directory_remove_msg', { path: removeDirTarget?.path || '' })"
       :confirm-text="t('confirm_ok')"
       :cancel-text="t('confirm_cancel')"
       danger

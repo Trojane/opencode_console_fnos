@@ -1097,14 +1097,16 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]interface{}{"ok": false, "error": "无法获取当前用户 UID", "code": "err_uid_missing"})
 			return
 		}
-		paths, msg, err := m.fnos.GetUserAccessibleFolders(uid)
+		cards, err := m.ensureDirectoryCards(uid)
 		if err != nil {
 			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
 			return
 		}
-		writeJSON(w, map[string]interface{}{"ok": true, "paths": paths, "msg": msg})
+		writeJSON(w, map[string]interface{}{"ok": true, "cards": cards, "paths": cardPaths(cards)})
 
-	case p == "user-access" && r.Method == http.MethodDelete:
+	case p == "user-access" && r.Method == http.MethodPost:
+		// 「添加目录」：只往卡片表里 append 一张卡，不动其他卡。选择器已经把该目录
+		// 授权给本应用，这里不再校验平台列表（授权可能有延迟，校验反而会误报失败）。
 		uid := getUIDFromRequest(r)
 		if uid <= 0 {
 			writeErrU(w, http.StatusBadRequest, "err_uid_missing", "无法获取当前用户 UID")
@@ -1113,16 +1115,74 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Path string `json:"path"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Path == "" {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Path) == "" {
 			writeErrU(w, http.StatusBadRequest, "err_need_path", "缺少 path")
 			return
 		}
-		ok, msg, err := m.fnos.DelUserAccessibleFolder(uid, body.Path)
-		if err != nil {
+		path := strings.TrimSpace(body.Path)
+		if !filepath.IsAbs(path) {
+			writeErrU(w, http.StatusBadRequest, "err_dir_need_abs", "目录要填绝对路径")
+			return
+		}
+		// 首次添加前先完成一次迁移，否则 CardsInitialized 还是 false，下次 GET
+		// 会用平台授权覆盖掉刚加的这张卡。
+		if _, err := m.ensureDirectoryCards(uid); err != nil {
 			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
 			return
 		}
-		writeJSON(w, map[string]interface{}{"ok": ok, "msg": msg})
+		cfg := GetConfig()
+		card := newDirectoryCard(filepath.Clean(path))
+		cfg.Cards = append(cfg.Cards, card)
+		if err := SaveConfig(m.renv, &cfg, true); err != nil {
+			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
+			return
+		}
+		logInfo("[dirs] added card %s (%s)", card.ID, card.Path)
+		writeJSON(w, map[string]interface{}{"ok": true, "card": card, "cards": cfg.Cards})
+
+	case p == "user-access" && r.Method == http.MethodDelete:
+		// 「移除卡片」：只删这一张。同一路径可能还有别的卡，所以按 id 定位；
+		// 仅当该路径已无任何卡片、且不是备份 base / 工作目录时，才撤销平台授权。
+		uid := getUIDFromRequest(r)
+		if uid <= 0 {
+			writeErrU(w, http.StatusBadRequest, "err_uid_missing", "无法获取当前用户 UID")
+			return
+		}
+		var body struct {
+			ID   string `json:"id"`
+			Path string `json:"path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (body.ID == "" && body.Path == "") {
+			writeErrU(w, http.StatusBadRequest, "err_need_path", "缺少 path")
+			return
+		}
+		cfg := GetConfig()
+		idx := findCardIndex(cfg.Cards, body.ID, body.Path)
+		if idx < 0 {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "卡片不存在，可能已被移除", "code": "err_dir_card_not_found"})
+			return
+		}
+		card := cfg.Cards[idx]
+		cfg.Cards = append(cfg.Cards[:idx], cfg.Cards[idx+1:]...)
+		// 最后一次移除工作目录的卡：工作目录已经没有入口了，一并清空配置。
+		// 清空后 pruneOrphanGrants 才能把这条授权也撤掉（否则会永远保留）。
+		workspaceCleared := false
+		if !cardsHavePath(cfg.Cards, card.Path) && samePath(card.Path, cfg.Workspace) {
+			cfg.Workspace = ""
+			workspaceCleared = true
+		}
+		if err := SaveConfig(m.renv, &cfg, true); err != nil {
+			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
+			return
+		}
+		revoked := m.pruneOrphanGrants(uid)
+		logInfo("[dirs] removed card %s (%s), revoked %v", card.ID, card.Path, revoked)
+		writeJSON(w, map[string]interface{}{
+			"ok":               true,
+			"cards":            cfg.Cards,
+			"workspaceCleared": workspaceCleared,
+			"revoked":          revoked,
+		})
 
 	case p == "platform-config" && r.Method == http.MethodGet:
 		data, err := m.fnos.GetPlatformConfig()
@@ -1135,6 +1195,133 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// --- 目录卡片（1.0.25 起）---
+//
+// 「目录」页展示的是控制台自己的卡片表，不再直接等于平台的授权列表：平台授权只表示
+// 「这个目录本应用能读写」，而选择器每选一次目录就必然产生一条授权。若把授权直接当
+// 卡片，改一次备份目录就会凭空多出一张用户从没添加过的卡。卡片表让三个动作各自只做
+// 一件事：「添加」append 一张卡，「修改备份目录」只改 base，「移除」只删那一张。
+
+// ensureDirectoryCards 保证卡片表已初始化。首次调用时把平台上已有的授权迁移成卡片，
+// 避免升级后用户的目录卡凭空消失。
+func (m *AdminMux) ensureDirectoryCards(uid int) ([]DirectoryCard, error) {
+	cfg := GetConfig()
+	if cfg.CardsInitialized {
+		return cfg.Cards, nil
+	}
+	if uid <= 0 || m.fnos == nil {
+		// 拿不到用户时不能迁移：此时若置 CardsInitialized，迁移机会就永久丢了。
+		return cfg.Cards, fmt.Errorf("无法获取当前用户 UID")
+	}
+	paths, _, err := m.fnos.GetUserAccessibleFolders(uid)
+	if err != nil {
+		return cfg.Cards, err
+	}
+	base := ""
+	if m.update != nil {
+		base = m.update.BackupBaseDir()
+	}
+	cards := make([]DirectoryCard, 0, len(paths))
+	for _, p := range paths {
+		if p == "" || samePath(p, base) {
+			continue
+		}
+		// 1.0.21–1.0.24 记下的「仅为备份而授权」的旧目录不迁成卡片（除非它同时是
+		// 工作目录，那说明用户确实把它当目录在用）。
+		if containsDir(cfg.BackupGranted, p) && !samePath(p, cfg.Workspace) {
+			continue
+		}
+		if cardsHavePath(cards, p) {
+			continue
+		}
+		cards = append(cards, newDirectoryCard(p))
+	}
+	cfg.Cards = cards
+	cfg.CardsInitialized = true
+	if err := SaveConfig(m.renv, &cfg, true); err != nil {
+		return cfg.Cards, err
+	}
+	logInfo("[dirs] migrated %d platform grant(s) to cards", len(cards))
+	return cfg.Cards, nil
+}
+
+// pruneOrphanGrants 撤销平台授权里「既没有对应卡片、也不是备份 base / 工作目录」的目录。
+//
+// 调用点：移除卡片后、修改备份目录后。撤销失败只记日志，授权会留在平台上，下次操作
+// 再试 —— 静默丢掉比多一条授权更糟。
+func (m *AdminMux) pruneOrphanGrants(uid int) []string {
+	if uid <= 0 || m.fnos == nil {
+		return nil
+	}
+	cfg := GetConfig()
+	if !cfg.CardsInitialized {
+		// 还没迁移过：Cards 为空不代表用户没有目录，此时撤销会清空老用户的授权。
+		return nil
+	}
+	paths, _, err := m.fnos.GetUserAccessibleFolders(uid)
+	if err != nil {
+		logWarn("[dirs] list user access failed, skip prune: %v", err)
+		return nil
+	}
+	base := ""
+	if m.update != nil {
+		base = m.update.BackupBaseDir()
+	}
+	revoked := []string{}
+	for _, p := range paths {
+		if p == "" || cardsHavePath(cfg.Cards, p) {
+			continue
+		}
+		if samePath(p, base) || samePath(p, cfg.Workspace) {
+			continue
+		}
+		ok, msg, err := m.fnos.DelUserAccessibleFolder(uid, p)
+		if err != nil || !ok {
+			logWarn("[dirs] revoke access for %s failed: err=%v msg=%s", p, err, msg)
+			continue
+		}
+		revoked = append(revoked, p)
+	}
+	return revoked
+}
+
+// cardPaths 返回卡片对应的路径列表（保留重复：同一路径允许有多张卡）。
+func cardPaths(cards []DirectoryCard) []string {
+	paths := make([]string, 0, len(cards))
+	for _, c := range cards {
+		paths = append(paths, c.Path)
+	}
+	return paths
+}
+
+// cardsHavePath 判断卡片表里是否还有该路径的卡（按 samePath 归一化比较）。
+func cardsHavePath(cards []DirectoryCard, path string) bool {
+	for _, c := range cards {
+		if samePath(c.Path, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// findCardIndex 定位要移除的卡片：id 优先；老前端没传 id 时退回按 path 找第一张。
+func findCardIndex(cards []DirectoryCard, id, path string) int {
+	if id != "" {
+		for i, c := range cards {
+			if c.ID == id {
+				return i
+			}
+		}
+		return -1
+	}
+	for i, c := range cards {
+		if samePath(c.Path, path) {
+			return i
+		}
+	}
+	return -1
 }
 
 func getUIDFromRequest(r *http.Request) int {
@@ -1767,9 +1954,6 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		}
 		// 迁移源：保存前解析出的“当前实际落点”（未配置时就是默认目录）。
 		oldDir := m.update.BackupDir()
-		// 保存前的「所选目录」：升级上来的配置里没有 backupGranted 记录，靠它补记一条，
-		// 否则第一次改备份目录时会留下旧目录那张卡。
-		oldBase := m.update.BackupBaseDir()
 		// 授权清理要用到调用方 uid（审计/撤销授权都按用户维度）。
 		uid := getUIDFromRequest(r)
 		next := GetConfig()
@@ -1807,11 +1991,11 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		if oldDir != newDir {
 			moved, failed = m.update.MigrateBackups(oldDir, newDir)
 		}
-		// 把上一次「仅为备份而授权」的父目录撤掉：否则每改一次备份目录，授权列表里
-		// 就多一张用户从没添加过的目录卡（见 AppConfig.BackupGranted）。
-		revoked := m.pruneBackupGrants(uid, oldBase, m.update.BackupBaseDir())
+		// 把「既没有卡片、也不是 base / 工作目录」的授权撤掉：改备份目录后旧 base 就
+		// 成了孤儿，移除卡片后该路径也可能不再需要读写权限。
+		revoked := m.pruneOrphanGrants(uid)
 		if len(revoked) > 0 {
-			logInfo("[backup] revoked access for stale backup dir(s): %v", revoked)
+			logInfo("[backup] revoked access for stale dir(s): %v", revoked)
 		}
 		logInfo("[backup] backup directory set to %q (empty = default), migrated %d file(s)", next.BackupDir, moved)
 		writeJSON(w, map[string]interface{}{
@@ -1833,40 +2017,6 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// planBackupGrants 计算改完备份目录后「仅为备份而授权」的目录集合，以及该撤销授权的旧目录。
-//
-// granted 是历史上因选择备份目录而被平台顺带授权的父目录；base 是这次生效的父目录
-// （空串 = 默认目录，不需要授权）；workspace 是 opencode 的工作目录。
-//
-// 规则：
-//   - base 非空且不在列表里 → 记进去（下次换目录才知道该撤哪一条）；
-//   - base 本身、以及 workspace（用户可能把工作目录同时当备份目录）一律保留；
-//   - 其余记录下来的目录都交给 revoke，由调用方真正去撤销授权。
-//
-// 只动「记录在案」的目录：用户自己点「添加」加的工作目录不在其中，不会被撤销。
-func planBackupGrants(granted []string, base, workspace string) (next, revoke []string) {
-	haveBase := false
-	for _, p := range granted {
-		if p == "" {
-			continue
-		}
-		if base != "" && samePath(p, base) {
-			haveBase = true
-			next = append(next, p)
-			continue
-		}
-		if workspace != "" && samePath(p, workspace) {
-			next = append(next, p)
-			continue
-		}
-		revoke = append(revoke, p)
-	}
-	if base != "" && !haveBase {
-		next = append(next, base)
-	}
-	return next, revoke
-}
-
 // samePath 比较两个目录是否同一路径（清理尾斜杠与 . / .. 之后逐字比较）。
 func samePath(a, b string) bool {
 	if a == "" || b == "" {
@@ -1883,55 +2033,4 @@ func containsDir(list []string, dir string) bool {
 		}
 	}
 	return false
-}
-
-// pruneBackupGrants 撤销「仅为备份而授权」的旧目录授权，并把结果写回配置。
-//
-// 为什么要撤：飞牛的选择器在选中目录时会顺带把该目录授权给本应用，改一次备份目录就在
-// 授权列表里留一张卡；用户第二次修改就会看到一张自己从没添加过的目录（在备份卡之外
-// 多出来的那张）。这里只处理 BackupGranted 里记过的目录，并跳过当前备份目录与工作目录。
-//
-// oldBase 是改动前的「所选目录」：1.0.23 之前的配置里没有 BackupGranted 记录，但那个
-// 目录当初一定是通过选择器选的（也就是「仅为备份而授权」），这里补记一条，让第一次
-// 升级后的修改也能把它撤掉。
-//
-// 撤销失败（或拿不到 uid）时把它留在列表里，下次改备份目录再试 —— 直接丢掉记录会让
-// 那张卡永远残留。
-func (m *AdminMux) pruneBackupGrants(uid int, oldBase, base string) []string {
-	cfg := GetConfig()
-	granted := cfg.BackupGranted
-	if oldBase != "" && !containsDir(granted, oldBase) {
-		granted = append(granted, oldBase)
-	}
-	next, revoke := planBackupGrants(granted, base, cfg.Workspace)
-	if len(revoke) == 0 && len(next) == len(cfg.BackupGranted) {
-		return nil
-	}
-
-	revoked := []string{}
-	for _, p := range revoke {
-		ok := false
-		if uid > 0 && m.fnos != nil {
-			var err error
-			var msg string
-			ok, msg, err = m.fnos.DelUserAccessibleFolder(uid, p)
-			if err != nil || !ok {
-				logWarn("[backup] revoke access for %s failed: err=%v msg=%s", p, err, msg)
-			}
-		}
-		if !ok {
-			next = append(next, p)
-			continue
-		}
-		revoked = append(revoked, p)
-	}
-	if len(revoked) == 0 && len(next) == len(cfg.BackupGranted) {
-		return nil
-	}
-
-	cfg.BackupGranted = next
-	if err := SaveConfig(m.renv, &cfg, true); err != nil {
-		logWarn("[backup] save backupGranted failed: %v", err)
-	}
-	return revoked
 }

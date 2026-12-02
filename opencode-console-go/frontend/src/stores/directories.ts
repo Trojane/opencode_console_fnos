@@ -1,7 +1,15 @@
-// directories.ts —— 授权目录（含主目录切换）状态
+// directories.ts —— 目录页卡片状态（1.0.25 起卡片与平台授权解耦）
+//
+// 卡片表由后端维护（AppConfig.Cards）：平台授权只表示「这个目录本应用能读写」，
+// 选择器每选一次目录都必然产生一条授权。若把授权直接当卡片，改一次备份目录就会
+// 凭空多出一张用户从没添加过的卡。现在：
+//   - 「添加」→ POST 一张卡
+//   - 「修改备份目录」→ 只改 base，不产生卡片
+//   - 「移除」→ DELETE 这一张；后端仅当该路径已无卡且非 base/工作目录时才撤销授权
+// 同一路径允许多张卡，所以卡片带 id，前端不能用 path 当 key。
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import { api } from '@/serverapi'
+import { computed, ref } from 'vue'
+import { api, type DirectoryCard } from '@/serverapi'
 import { useToastStore } from '@/stores/toast'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 
@@ -13,6 +21,7 @@ import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 // 有 code 的前端走 i18n，其余（平台诊断）原样显示。
 type FnosResult = {
   ok?: boolean
+  cards?: DirectoryCard[]
   paths?: string[]
   msg?: string
   error?: string
@@ -21,7 +30,9 @@ type FnosResult = {
 }
 
 export const useDirectoriesStore = defineStore('directories', () => {
-  const paths = ref<string[]>([])
+  const cards = ref<DirectoryCard[]>([])
+  // 兼容既有调用方（判断某路径是否还有卡片）：由卡片表派生，保留重复。
+  const paths = computed(() => cards.value.map((c) => c.path))
   const convertedPaths = ref<Record<string, string>>({})
   const loading = ref(false)
   const uid = ref<number>(0)
@@ -29,18 +40,22 @@ export const useDirectoriesStore = defineStore('directories', () => {
   const toast = useToastStore()
   const { t } = useI18n()
 
+  function uniquePaths(): string[] {
+    return [...new Set(cards.value.map((c) => c.path))]
+  }
+
   async function load() {
     loading.value = true
     try {
       const p = (await api.fnosUserAccess(uid.value)) as unknown as FnosResult
       if (p.ok === false) {
-        // 失败时**不动**本地 paths：否则页面会从「有目录」变成「暂无授权目录」，误导用户
+        // 失败时**不动**本地卡片：否则页面会从「有目录」变成「暂无授权目录」，误导用户
         toast.show(uiText(p.error, p, p.msg || t('directory_load_failed')), 'error')
         return
       }
-      paths.value = p.paths || []
-      if (paths.value.length > 0) {
-        await convertPaths(paths.value)
+      cards.value = p.cards || []
+      if (cards.value.length > 0) {
+        await convertPaths(uniquePaths())
       }
     } catch (e) {
       toast.show(uiErrText(e, t('common_op_failed')), 'error')
@@ -77,20 +92,40 @@ export const useDirectoriesStore = defineStore('directories', () => {
     }
   }
 
-  async function remove(path: string) {
+  // 「添加目录」：选择器已经完成平台授权，这里只登记一张卡片。
+  // 返回是否成功，调用方据此决定要不要提示成功。
+  async function add(path: string): Promise<boolean> {
     try {
-      const r = (await api.fnosDeleteUserAccess(uid.value, path)) as unknown as FnosResult
+      const r = (await api.fnosAddUserAccess(uid.value, path)) as unknown as FnosResult
       if (r.ok === false) {
-        // 删除失败时保留卡片（本地列表不动），并说明原因
-        toast.show(uiText(r.error, r, r.msg || t('directory_remove_failed')), 'error')
-        return
+        toast.show(uiText(r.error, r, r.msg || t('directory_add_failed')), 'error')
+        return false
       }
-      paths.value = paths.value.filter((p) => p !== path)
-      delete convertedPaths.value[path]
+      cards.value = r.cards || []
+      await convertPaths(uniquePaths())
+      return true
     } catch (e) {
       toast.show(uiErrText(e, t('common_op_failed')), 'error')
+      return false
     }
   }
 
-  return { paths, convertedPaths, loading, uid, load, remove }
+  // 「移除卡片」：只删这一张（按 id）。同路径还有别的卡时后端不会撤销平台授权。
+  async function remove(card: DirectoryCard): Promise<boolean> {
+    try {
+      const r = (await api.fnosDeleteUserAccess(uid.value, card)) as unknown as FnosResult
+      if (r.ok === false) {
+        // 删除失败时保留卡片（本地列表不动），并说明原因
+        toast.show(uiText(r.error, r, r.msg || t('directory_remove_failed')), 'error')
+        return false
+      }
+      cards.value = r.cards || []
+      return true
+    } catch (e) {
+      toast.show(uiErrText(e, t('common_op_failed')), 'error')
+      return false
+    }
+  }
+
+  return { cards, paths, convertedPaths, loading, uid, load, add, remove }
 })

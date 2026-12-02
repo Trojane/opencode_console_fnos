@@ -246,6 +246,7 @@ const zh = {
   directory_load_failed: '加载授权目录失败',
   directory_convert_failed: '路径转换失败',
   directory_remove_failed: '移除授权目录失败',
+  directory_add_failed: '添加目录失败',
   directory_open: '打开',
   directory_remove: '移除',
   // 工作目录（opencode 的 cwd，不是 HOME）：设为工作目录后 opencode 的新项目默认落在这里
@@ -568,6 +569,8 @@ const zh = {
   err_need_id: '缺少 id',
   err_uid_missing: '无法获取当前用户 UID',
   err_need_path: '缺少 path',
+  err_dir_need_abs: '目录要填绝对路径',
+  err_dir_card_not_found: '卡片不存在，可能已被移除',
   err_bad_request: '请求格式错误: {detail}',
   err_path_convert_failed: '路径转换失败: {detail}',
   err_need_version: '缺少 version',
@@ -996,6 +999,7 @@ const en: Record<keyof typeof zh, string> = {
   directory_load_failed: 'Failed to load authorized directories',
   directory_convert_failed: 'Failed to convert path',
   directory_remove_failed: 'Failed to remove authorized directory',
+  directory_add_failed: 'Failed to add directory',
   directory_open: 'Open',
   directory_remove: 'Remove',
   // Working directory (opencode's cwd, not HOME): new projects default to it
@@ -1315,6 +1319,8 @@ const en: Record<keyof typeof zh, string> = {
   err_need_id: 'Missing id',
   err_uid_missing: 'Cannot determine the current user UID',
   err_need_path: 'Missing path',
+  err_dir_need_abs: 'Directory must be an absolute path',
+  err_dir_card_not_found: 'Card no longer exists, it may have been removed',
   err_bad_request: 'Malformed request: {detail}',
   err_path_convert_failed: 'Path conversion failed: {detail}',
   err_need_version: 'Missing version',

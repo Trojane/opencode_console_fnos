@@ -196,6 +196,19 @@ export interface WorkspaceInfo {
   restartRequired: boolean
 }
 
+// 目录页的一张卡片。id 与路径无关：同一路径可以有多张卡（例如既是工作目录
+// 又被备份目录用到），前端 v-for 的 key 与「移除这一张」都依赖它。
+export interface DirectoryCard {
+  id: string
+  path: string
+}
+
+export interface DirectoryCard {
+  // 卡片标识：同一路径可以有多张卡，前端 v-for 的 key 与「移除这一张」都靠它。
+  id: string
+  path: string
+}
+
 export interface OpencodeStatus {
   running: boolean
   pid: number
@@ -609,21 +622,33 @@ export const api = {
   opencodeStatus: () => request<OpencodeStatus>('/api/opencode/status'),
   // 读取日志文件内容
   logs: () => request<{ ok: boolean; path: string; content: string; exists: boolean }>('/api/logs'),
-  // 用户授权相关（已存在，确认导出）
-  // 用户授权相关：通过请求头传递 uid
+  // 目录页的卡片表：GET 返回卡片（path 只是兼容字段，仍保留）。平台授权不再
+  // 直接当卡片 —— 「添加」POST 一张卡，「移除」DELETE 按 id 删，同一路径允许多张。
   fnosUserAccess: (uid: number) =>
-    requestWithHeaders<{ ok: boolean; paths: string[]; msg: string; error?: string; code?: string; params?: Record<string, string> }>(
+    requestWithHeaders<{ ok: boolean; cards: DirectoryCard[]; paths: string[]; msg: string; error?: string; code?: string; params?: Record<string, string> }>(
       '/api/fnos/user-access',
       undefined,
       { 'X-Trim-Userid': String(uid) }
     ),
 
-  fnosDeleteUserAccess: (uid: number, path: string) =>
-    requestWithHeaders<{ ok: boolean; msg: string }>(
+  // 「添加目录」：选择器已经完成平台授权，这里只登记一张卡片。
+  fnosAddUserAccess: (uid: number, path: string) =>
+    requestWithHeaders<{ ok: boolean; card?: DirectoryCard; cards?: DirectoryCard[]; error?: string; code?: string; params?: Record<string, string> }>(
+      '/api/fnos/user-access',
+      {
+        method: 'POST',
+        body: JSON.stringify({ path })
+      },
+      { 'X-Trim-Userid': String(uid) }
+    ),
+
+  // 「移除卡片」：传 id 精确删这一张；path 仅用于兼容没有 id 的旧调用。
+  fnosDeleteUserAccess: (uid: number, card: { id: string; path: string }) =>
+    requestWithHeaders<{ ok: boolean; cards?: DirectoryCard[]; workspaceCleared?: boolean; revoked?: string[]; msg?: string; error?: string; code?: string; params?: Record<string, string> }>(
       '/api/fnos/user-access',
       {
         method: 'DELETE',
-        body: JSON.stringify({ path })
+        body: JSON.stringify({ id: card.id, path: card.path })
       },
       { 'X-Trim-Userid': String(uid) }
     ),

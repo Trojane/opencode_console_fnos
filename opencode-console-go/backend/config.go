@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +14,31 @@ import (
 	"sync"
 	"time"
 )
+
+// DirectoryCard 是目录页上的一张卡片。卡片与平台授权解耦：
+//   - 「添加」才 append 一张卡（同一路径允许多张，互不影响）；
+//   - 「修改」备份目录只改 backupDir，不产生卡片；
+//   - 移除卡片时，只有该路径已无任何卡片、且它既不是备份目录的所选目录也不是
+//     工作目录，才撤销平台授权（见 admin.go 的 pruneOrphanGrants）。
+type DirectoryCard struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+// newDirectoryCard 生成一张带随机 id 的卡片。id 用于前端 v-for 的 key 与按卡移除：
+// 同一路径可以有多张卡，路径本身不能当标识。
+func newDirectoryCard(path string) DirectoryCard {
+	return DirectoryCard{ID: randomCardID(), Path: path}
+}
+
+func randomCardID() string {
+	var b [8]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		// crypto/rand 在 Linux 上不会失败；真失败时退回时间戳，至少保证唯一性不重合。
+		return fmt.Sprintf("c%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
 
 // AppConfig holds the settings editable from the frontend.
 type AppConfig struct {
@@ -95,14 +122,23 @@ type AppConfig struct {
 	// 空 = 默认 `<DataDir>/opencode备份`。非空时必须是绝对路径：用户常把备份
 	// 放到大容量卷（如 /vol2），装在系统盘的数据目录迟早会被备份包撑爆。
 	BackupDir string `json:"backupDir,omitempty"`
-	// BackupGranted 记录「备份目录选择器顺带授权」的父目录。
-	//
-	// 飞牛的选择器在返回所选目录的同时会把它授权给本应用（这是拿到读写权限的唯一途径），
-	// 于是它必然出现在 /api/fnos/user-access 的列表里。改备份目录时若不管这条授权，
-	// 授权列表就会一次次堆出旧备份目录的卡片（用户从没把它当工作目录添加过）。
-	// 这里记下「仅为备份而授权」的目录，下次改备份目录时把不再需要的撤销掉；
-	// 用户自己点「添加」加的工作目录不在其中，不会被撤销。
+	// BackupGranted 是 1.0.21–1.0.24 的遗留字段：记录「选择器只为改备份目录而顺带
+	// 授权」的父目录。1.0.25 起卡片由 Cards 维护，不再写这个字段 —— 改备份目录时
+	// 由 pruneOrphanGrants 直接判断「这条授权是否还被某张卡 / base / 工作目录需要」，
+	// 不再依赖历史推断。这里只为升级迁移保留：把旧版遗留的备份授权排除在卡片迁移之外。
 	BackupGranted []string `json:"backupGranted,omitempty"`
+	// Cards 是目录页展示的卡片表，与平台授权解耦：
+	//   - 只有「添加」才 append 一张卡；「修改备份目录」只改 base，不产生卡片；
+	//   - 同一路径允许多张卡（卡片只是入口，路径可以既是工作目录又是备份目录）；
+	//   - 「移除」只删这张卡；只有当该路径已无任何卡片、且不是备份 base / 工作目录时
+	//     才真正撤销平台授权（见 admin.go 的 handleFnos DELETE）。
+	//
+	// 授权（平台 user-access）是「本应用能读写这个目录」，不是卡片：选择器授权目录是
+	// 拿到读写权限的唯一途径，但它不应自动变成用户界面里的一张卡。
+	Cards []DirectoryCard `json:"cards,omitempty"`
+	// CardsInitialized 表示 Cards 已完成首次迁移：升级前的平台授权列表会被灌成卡片
+	// （备份 base 与旧版备份遗留授权除外），此后每台机器只迁移一次。
+	CardsInitialized bool `json:"cardsInitialized,omitempty"`
 	// 主目录（opencode 的 HOME）**不可配置**：它恒为本应用的 shares 目录
 	// （/var/apps/<AppName>/shares/<AppName> 的实际路径），见 OpencodeManager.effectiveHome。
 	// 曾经存在的 homeDir 配置项与资源页的「设置为主目录」功能已整体移除 —— 目标目录的
