@@ -141,6 +141,9 @@ async function runDiag() {
 }
 const logContent = ref('')
 const logPath = ref('')
+// 后端明确说日志文件不存在（数据目录不可写等）。此时后端仍会给出路径，但页面
+// 要提示「文件不可用」，而不是显示一个看着正常的路径加一片空白。
+const fileMissing = ref(false)
 const loading = ref(true)
 // 是否跟随新内容自动滚到底。**唯一判据**：由「自动滚动」按钮切换，也由用户主动上翻/回到底部维护
 // （见 onScroll）。不能再由「内容到达时的滚动位置」推断 —— 那样按钮对行为毫无影响。
@@ -294,6 +297,7 @@ const logLines = computed(() => {
 
 function applySnapshot(snap: { path?: string; content?: string; exists?: boolean }) {
   if (snap.path !== undefined) logPath.value = snap.path
+  fileMissing.value = snap.exists === false
   gotSnapshot.value = true
   const content = snap.content || ''
   if (content !== logContent.value) {
@@ -367,6 +371,20 @@ function toggleStickToBottom() {
 // 通过 SSE 监听后端主动推送，替换 2 秒轮询。
 // 用 useEventStream：日志内容长时间不变时后端只发心跳，若连接被反代掐断，
 // 重连后会立刻补发一份快照，日志页不会卡在旧内容上不再刷新。
+// GET 兜底：SSE 的首帧只有几百字节，经飞牛网关/中继时可能一直被攒着不转发
+// （后端已补 64KB 填充，但老版本后端或个别中继仍可能卡住）。一份快照都没收到时
+// 用普通请求拉一次，日志页不至于只剩「日志文件不可用」。成功后不再重复：之后的
+// 增量靠 SSE；SSE 一直连不上时每次宽限到期再拉一次。
+async function loadOnce() {
+  if (gotSnapshot.value) return
+  try {
+    const r = await api.logs()
+    if (!gotSnapshot.value) applySnapshot(r)
+  } catch {
+    // 拉不到就保持 SSE 的错误提示，这里不额外弹窗
+  }
+}
+
 const logStream = useEventStream(() => sseUrl('/api/logs/stream'), {
   log: (data) => applySnapshot(data as { path?: string; content?: string; exists?: boolean })
 })
@@ -384,7 +402,12 @@ function armStreamDownCheck() {
     // 页面在后台时流是**按设计**断开的（useEventStream 的 pauseWhenHidden）：
     // 这时候没连上不是故障，别在回到前台的一瞬间闪一句「拉不到日志」。
     if (document.hidden) return
-    if (!logStream.connected.value && !gotSnapshot.value) streamDown.value = true
+    if (!logStream.connected.value && !gotSnapshot.value) {
+      // 先用 GET 兜一次：拉到了就不算「拉不到日志」
+      void loadOnce().then(() => {
+        if (!logStream.connected.value && !gotSnapshot.value) streamDown.value = true
+      })
+    }
   }, STREAM_DOWN_GRACE_MS)
 }
 
@@ -398,6 +421,8 @@ watch(
 )
 
 onMounted(() => {
+  // 先用普通请求拿一份快照（不依赖 SSE 首帧能否穿过中继），再起流
+  void loadOnce()
   logStream.start()
   armStreamDownCheck()
   // 自检要用 runtime.fnosEntryURL 拼 opencode 的实际入口；日志页可能是这次会话的
@@ -439,7 +464,7 @@ onBeforeUnmount(() => {
 
     <div v-else class="g-card flex-1 min-h-0 flex flex-col overflow-hidden">
       <div class="flex items-center justify-between gap-3 px-4 py-2.5 bg-surface dark:bg-[#111115] border-b border-line dark:border-[#2A2A32] shrink-0">
-        <span class="font-mono text-xs text-ink-soft dark:text-[#A6A6AD] truncate">{{ logPath || t('log_no_file') }}</span>
+        <span class="font-mono text-xs text-ink-soft dark:text-[#A6A6AD] truncate">{{ !logPath || fileMissing ? t('log_no_file') : logPath }}</span>
         <div class="flex items-center gap-1 flex-shrink-0">
           <button
             v-if="hiddenBefore > 0"

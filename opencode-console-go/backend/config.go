@@ -565,7 +565,17 @@ func GetConfig() AppConfig {
 //     否则 A 的请求可能把 B 的配置写盘（自己的改动静默丢失）；
 //   - 临时文件必须唯一（os.CreateTemp），不能共用一个 <config>.tmp —— 否则两个保存
 //     交错时，后一个 rename 会把前一个写到一半的字节改名成正式配置。
+// slowConfigSave：保存配置超过这个时长就记一行日志。写配置带 fsync，正常只要
+// 几毫秒；存储慢时这里会成为「添加/移除目录要等 10 秒」的根源，要能从日志里看到。
+const slowConfigSave = 500 * time.Millisecond
+
 func SaveConfig(renv *RuntimeEnv, next *AppConfig, lockedPorts bool) error {
+	started := time.Now()
+	defer func() {
+		if d := time.Since(started); d >= slowConfigSave {
+			logWarn("[config] save took %s", d.Round(time.Millisecond))
+		}
+	}()
 	cfgLock.Lock()
 	if lockedPorts {
 		// 只锁定 opencode 端口：opencode 运行中不可改（端口由 opencode 进程持有）；

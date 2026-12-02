@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -52,6 +53,12 @@ type AdminMux struct {
 	// 会各自判断 remoteAtStart=false 并各重启一次 opencode，后一次把前一次刚建立
 	// 隧道的进程又杀掉，用户看到的地址就会反复变。
 	pairMu sync.Mutex
+	// cardsMu 串行化卡片表的「读-改-写」（添加 / 移除 / 首次迁移提交）。GetConfig 返回的
+	// 是结构体副本，但 Cards 切片与全局共用底层数组，两个请求交错 append / 删除会互相
+	// 覆盖。平台调用一律在锁外做，锁里只有内存操作和一次 SaveConfig。
+	cardsMu sync.Mutex
+	// dirMigrationRetrying 标记已有后台重试在跑（平台授权 → 卡片的首次迁移），避免重复起协程。
+	dirMigrationRetrying bool
 }
 
 // newAdminMux wires the admin SPA mux onto the unix socket. crypt 可以为 nil，
@@ -651,6 +658,10 @@ func (m *AdminMux) handleSetWorkspace(w http.ResponseWriter, r *http.Request) {
 			"工作目录不可用：%s", "detail", err.Error())
 		return
 	}
+	// 与卡片表的读改写互斥：pruneOrphanGrants 撤销授权前在锁内看「是不是工作目录」，
+	// 这里改 Workspace 也要在同一把锁下提交，避免判断与撤销之间插进一次改动。
+	m.cardsMu.Lock()
+	defer m.cardsMu.Unlock()
 	next := GetConfig()
 	next.Workspace = ws
 	if err := SaveConfig(m.renv, &next, true); err != nil {
@@ -664,6 +675,8 @@ func (m *AdminMux) handleSetWorkspace(w http.ResponseWriter, r *http.Request) {
 // handleClearWorkspace 取消工作目录（DELETE /api/workspace）。
 // 清空后 opencode 不会启动（没有工作目录），必须先重新选择；不再回退到应用安装目录。
 func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) {
+	m.cardsMu.Lock()
+	defer m.cardsMu.Unlock()
 	next := GetConfig()
 	if next.Workspace != "" {
 		next.Workspace = ""
@@ -704,16 +717,12 @@ func (m *AdminMux) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 		writeErrU(w, http.StatusNotFound, "err_log_not_configured", "日志文件未配置")
 		return
 	}
-	data, err := os.ReadFile(path)
+	content, exists, err := readLogFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeJSON(w, map[string]interface{}{"ok": true, "path": path, "content": "", "exists": false})
-			return
-		}
 		writeErrU(w, http.StatusInternalServerError, "err_log_read_failed", "读取日志失败: %s", "detail", err.Error())
 		return
 	}
-	writeJSON(w, map[string]interface{}{"ok": true, "path": path, "content": string(data), "exists": true})
+	writeJSON(w, map[string]interface{}{"ok": true, "path": path, "content": content, "exists": exists})
 }
 
 // handleDownloadLog 以附件形式下发日志原文件，供前端“导出”按钮下载。
@@ -1097,12 +1106,18 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]interface{}{"ok": false, "error": "无法获取当前用户 UID", "code": "err_uid_missing"})
 			return
 		}
-		cards, err := m.ensureDirectoryCards(uid)
+		cards, pending, err := m.ensureDirectoryCards(uid)
 		if err != nil {
 			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
 			return
 		}
-		writeJSON(w, map[string]interface{}{"ok": true, "cards": cards, "paths": cardPaths(cards)})
+		if pending {
+			// 平台暂时调不通：本地卡片照常可用，迁移放后台重试，不让整页等满超时。
+			go m.retryDirectoryMigration(uid)
+		}
+		writeJSON(w, map[string]interface{}{
+			"ok": true, "cards": cards, "paths": cardPaths(cards), "migrationPending": pending,
+		})
 
 	case p == "user-access" && r.Method == http.MethodPost:
 		// 「添加目录」：只往卡片表里 append 一张卡，不动其他卡。选择器已经把该目录
@@ -1124,12 +1139,12 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			writeErrU(w, http.StatusBadRequest, "err_dir_need_abs", "目录要填绝对路径")
 			return
 		}
-		// 首次添加前先完成一次迁移，否则 CardsInitialized 还是 false，下次 GET
-		// 会用平台授权覆盖掉刚加的这张卡。
-		if _, err := m.ensureDirectoryCards(uid); err != nil {
-			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
-			return
-		}
+		// 不等 ensureDirectoryCards：它只在没迁移过时调平台（平台卡住时要等满 10 秒
+		// 超时），而「添加」只是把这张卡写进本地表。迁移改成合并提交（见
+		// ensureDirectoryCards），之后补做迁移也不会把这张卡覆盖掉；没迁移过时
+		// prune 本来就不动平台授权，这里也不必先迁。
+		m.cardsMu.Lock()
+		defer m.cardsMu.Unlock()
 		cfg := GetConfig()
 		clean := filepath.Clean(path)
 		// 「添加」产生的是工作目录卡：不允许和已有工作目录卡互为父子。主目录/备份目录
@@ -1165,6 +1180,8 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			writeErrU(w, http.StatusBadRequest, "err_need_path", "缺少 path")
 			return
 		}
+		m.cardsMu.Lock()
+		defer m.cardsMu.Unlock()
 		cfg := GetConfig()
 		idx := findCardIndex(cfg.Cards, body.ID, body.Path)
 		if idx < 0 {
@@ -1172,7 +1189,12 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		card := cfg.Cards[idx]
-		cfg.Cards = append(cfg.Cards[:idx], cfg.Cards[idx+1:]...)
+		// 复制到新切片，不原地搬移：cfg.Cards 与全局配置共用底层数组，原地 append
+		// 会在 SaveConfig 之前就改掉别的请求手里那份列表。
+		next := make([]DirectoryCard, 0, len(cfg.Cards)-1)
+		next = append(next, cfg.Cards[:idx]...)
+		next = append(next, cfg.Cards[idx+1:]...)
+		cfg.Cards = next
 		// 最后一次移除工作目录的卡：工作目录已经没有入口了，一并清空配置。
 		// 清空后 pruneOrphanGrants 才能把这条授权也撤掉（否则会永远保留）。
 		workspaceCleared := false
@@ -1184,13 +1206,16 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 			return
 		}
-		revoked := m.pruneOrphanGrants(uid)
-		logInfo("[dirs] removed card %s (%s), revoked %v", card.ID, card.Path, revoked)
+		// 撤销孤儿授权要调平台（trim.file.*，平台慢/卡住时最长等 10 秒），不能挡住
+		// 「移除」的响应：卡片已删、配置已落盘，授权清理放后台做，结果只记日志。
+		go func() {
+			revoked := m.pruneOrphanGrants(uid)
+			logInfo("[dirs] removed card %s (%s), revoked %v", card.ID, card.Path, revoked)
+		}()
 		writeJSON(w, map[string]interface{}{
 			"ok":               true,
 			"cards":            cfg.Cards,
 			"workspaceCleared": workspaceCleared,
-			"revoked":          revoked,
 		})
 
 	case p == "platform-config" && r.Method == http.MethodGet:
@@ -1240,30 +1265,61 @@ func (m *AdminMux) backupDirsForGrantFilter() []string {
 	return dirs
 }
 
+// dirMigrationTimeout 是首次迁移里一次平台调用的上限。平台的
+// trim.file.getUserAccessibleFolders 正常只要几十毫秒；平台卡住时不值得让目录页
+// 等满 FnosClient 的 10 秒超时 —— 本地卡片照常可用，迁移放后台重试。
+const dirMigrationTimeout = 3 * time.Second
+
+const (
+	dirMigrationRetryDelay = 5 * time.Second
+	dirMigrationRetryMax    = 3
+)
+
 // ensureDirectoryCards 保证卡片表已初始化。首次调用时把平台上已有的授权迁移成卡片，
 // 避免升级后用户的目录卡凭空消失。
-func (m *AdminMux) ensureDirectoryCards(uid int) ([]DirectoryCard, error) {
+//
+// 返回 pending=true 表示迁移还没完成（平台调用超时/失败），此时返回的是本地已有的卡、
+// err 为 nil：目录页不应因为平台暂时调不通就整页失败。之后每次 GET 都会再试一次，
+// 后台也会重试（retryDirectoryMigration）。
+//
+// 提交时是「合并」而不是「覆盖」：平台调用期间「添加」可能已经不等迁移直接落了卡
+// （见 handleFnos 的 POST），这里只补平台上还没有的授权，不丢本地已有的卡。
+func (m *AdminMux) ensureDirectoryCards(uid int) ([]DirectoryCard, bool, error) {
 	cfg := GetConfig()
 	if cfg.CardsInitialized {
-		return cfg.Cards, nil
+		return cfg.Cards, false, nil
 	}
 	if uid <= 0 || m.fnos == nil {
 		// 拿不到用户时不能迁移：此时若置 CardsInitialized，迁移机会就永久丢了。
-		return cfg.Cards, fmt.Errorf("无法获取当前用户 UID")
+		return cfg.Cards, false, fmt.Errorf("无法获取当前用户 UID")
 	}
-	paths, _, err := m.fnos.GetUserAccessibleFolders(uid)
-	if err != nil {
-		return cfg.Cards, err
+	ctx, cancel := context.WithTimeout(context.Background(), dirMigrationTimeout)
+	defer cancel()
+	paths, _, perr := m.fnos.GetUserAccessibleFoldersCtx(ctx, uid)
+	if perr != nil {
+		logWarn("[dirs] migrate platform grants failed, will retry: %v", perr)
+		// 平台调用这几秒里「添加」可能已经落了卡：按最新配置返回，别把刚加的卡吞掉。
+		return GetConfig().Cards, true, nil
+	}
+
+	m.cardsMu.Lock()
+	defer m.cardsMu.Unlock()
+	cur := GetConfig()
+	if cur.CardsInitialized {
+		// 平台调用期间别的请求已经迁完了。
+		return cur.Cards, false, nil
 	}
 	backupDirs := m.backupDirsForGrantFilter()
-	cards := make([]DirectoryCard, 0, len(paths))
+	// 新切片，不往 cur.Cards（与全局共用底层数组）上原地 append。
+	cards := make([]DirectoryCard, 0, len(cur.Cards)+len(paths))
+	cards = append(cards, cur.Cards...)
 	for _, p := range paths {
 		if p == "" || containsDir(backupDirs, p) {
 			continue
 		}
 		// 1.0.21–1.0.24 记下的「仅为备份而授权」的旧目录不迁成卡片（除非它同时是
 		// 工作目录，那说明用户确实把它当目录在用）。
-		if containsDir(cfg.BackupGranted, p) && !samePath(p, cfg.Workspace) {
+		if containsDir(cur.BackupGranted, p) && !samePath(p, cur.Workspace) {
 			continue
 		}
 		if cardsHavePath(cards, p) {
@@ -1271,13 +1327,37 @@ func (m *AdminMux) ensureDirectoryCards(uid int) ([]DirectoryCard, error) {
 		}
 		cards = append(cards, newDirectoryCard(p))
 	}
-	cfg.Cards = cards
-	cfg.CardsInitialized = true
-	if err := SaveConfig(m.renv, &cfg, true); err != nil {
-		return cfg.Cards, err
+	cur.Cards = cards
+	cur.CardsInitialized = true
+	if err := SaveConfig(m.renv, &cur, true); err != nil {
+		return cur.Cards, false, err
 	}
 	logInfo("[dirs] migrated %d platform grant(s) to cards", len(cards))
-	return cfg.Cards, nil
+	return cur.Cards, false, nil
+}
+
+// retryDirectoryMigration 在后台重试首次迁移（平台调用失败时）。最多重试
+// dirMigrationRetryMax 次，每次间隔 dirMigrationRetryDelay；已有重试在跑时直接
+// 退出。调用方用 go 调用。
+func (m *AdminMux) retryDirectoryMigration(uid int) {
+	m.cardsMu.Lock()
+	if m.dirMigrationRetrying {
+		m.cardsMu.Unlock()
+		return
+	}
+	m.dirMigrationRetrying = true
+	m.cardsMu.Unlock()
+	defer func() {
+		m.cardsMu.Lock()
+		m.dirMigrationRetrying = false
+		m.cardsMu.Unlock()
+	}()
+	for i := 0; i < dirMigrationRetryMax; i++ {
+		time.Sleep(dirMigrationRetryDelay)
+		if _, pending, _ := m.ensureDirectoryCards(uid); !pending {
+			return
+		}
+	}
 }
 
 // pruneOrphanGrants 撤销平台授权里「既没有对应卡片、也不是备份落点 / 工作目录」的目录。
@@ -1298,16 +1378,27 @@ func (m *AdminMux) pruneOrphanGrants(uid int) []string {
 		logWarn("[dirs] list user access failed, skip prune: %v", err)
 		return nil
 	}
-	backupDirs := m.backupDirsForGrantFilter()
 	revoked := []string{}
 	for _, p := range paths {
-		if p == "" || cardsHavePath(cfg.Cards, p) {
+		if p == "" {
 			continue
 		}
-		if containsDir(backupDirs, p) || samePath(p, cfg.Workspace) {
+		// 平台列表是在锁外拿的，而且 prune 可能在「移除」之后于后台跑：「添加」
+		// 随时可能把一条路径写进卡片（选择器先授权、再 POST 落卡）。所以撤销前
+		// 在锁内对着最新配置再判一次，并且撤销期间一直持锁 —— 否则「判断」和
+		// 「撤销」之间还能插进一次「添加」，把刚授权的目录撤掉。
+		// 单次撤销限时 dirMigrationTimeout：平台卡住时锁最多被占这么久。
+		m.cardsMu.Lock()
+		cur := GetConfig()
+		if cardsHavePath(cur.Cards, p) ||
+			containsDir(m.backupDirsForGrantFilter(), p) || samePath(p, cur.Workspace) {
+			m.cardsMu.Unlock()
 			continue
 		}
-		ok, msg, err := m.fnos.DelUserAccessibleFolder(uid, p)
+		ctx, cancel := context.WithTimeout(context.Background(), dirMigrationTimeout)
+		ok, msg, err := m.fnos.DelUserAccessibleFolderCtx(ctx, uid, p)
+		cancel()
+		m.cardsMu.Unlock()
 		if err != nil || !ok {
 			logWarn("[dirs] revoke access for %s failed: err=%v msg=%s", p, err, msg)
 			continue
@@ -1630,10 +1721,16 @@ func logAPIFailures(base string, next http.Handler) http.Handler {
 			return
 		}
 		rec := &statusRecorder{ResponseWriter: w}
+		started := time.Now()
 		next.ServeHTTP(rec, r)
 		status := rec.status
 		if status == 0 {
 			status = http.StatusOK
+		}
+		// 慢请求也要留痕：接口卡了 10 秒但最后是 200，只记失败的话日志里什么都看不到，
+		// 「添加/移除目录要等 10 秒」这类问题就没法定位。SSE 长连接不算（断开时必然超时）。
+		if d := time.Since(started); d >= time.Second && !strings.HasSuffix(p, "/stream") {
+			logWarn("[api] slow %s %s -> %d in %s", r.Method, p, status, d.Round(time.Millisecond))
 		}
 		body := strings.TrimSpace(rec.body.String())
 		// 200 + {"ok":false} 也是一次失败：飞牛的 /api/fnos/* 就是这么回报的。
@@ -2031,17 +2128,19 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 			moved, failed = m.update.MigrateBackups(oldDir, newDir)
 		}
 		// 把「既没有卡片、也不是备份落点 / 工作目录」的授权撤掉：改备份目录后旧目录就
-		// 成了孤儿，移除卡片后该路径也可能不再需要读写权限。
-		revoked := m.pruneOrphanGrants(uid)
-		if len(revoked) > 0 {
-			logInfo("[backup] revoked access for stale dir(s): %v", revoked)
-		}
-		logInfo("[backup] backup directory set to %q (empty = default), migrated %d file(s)", next.BackupDir, moved)
+		// 成了孤儿。这个平台调用可能等满 FnosClient 的 10 秒超时，不能放在保存响应前，
+		// 也不能因此继续占着备份/恢复锁；迁移已经完成，撤销授权放后台重试即可。
+		go func() {
+			revoked := m.pruneOrphanGrants(uid)
+			if len(revoked) > 0 {
+				logInfo("[backup] revoked access for stale dir(s): %v", revoked)
+			}
+		}()
+		logInfo("[backup] backup directory set to %q (empty = default), migrated %d file(s); orphan grant cleanup is async", next.BackupDir, moved)
 		writeJSON(w, map[string]interface{}{
 			"ok":       true,
 			"path":     newDir,
 			"base":     m.update.BackupBaseDir(),
-			"revoked":  revoked,
 			"default":  m.update.defaultBackupDir(),
 			"migrated": moved,
 			"failed":   failed,

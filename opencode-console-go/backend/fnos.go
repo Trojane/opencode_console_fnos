@@ -41,7 +41,16 @@ func NewFnosClient(renv *RuntimeEnv) *FnosClient {
 	return &FnosClient{AppName: renv.TRIMAppName, Token: renv.TRIMApiToken}
 }
 
+// slowFnosCall：平台调用超过这个时长就记一行日志。平台调用慢是目录页各动作
+// 「要等 10 秒」的主要来源，日志里要能看到是哪一步、花了多久。
+const slowFnosCall = time.Second
+
 func (c *FnosClient) call(req string, data interface{}) (int, string, interface{}, error) {
+	return c.callCtx(context.Background(), req, data)
+}
+
+// callCtx 同 call，但服从调用方的 ctx 截止时间：平台卡住时不必等满 10 秒。
+func (c *FnosClient) callCtx(ctx context.Context, req string, data interface{}) (int, string, interface{}, error) {
 	if c.Token == "" {
 		return 1, "TRIM_API_TOKEN 不可用", nil, fmt.Errorf("TRIM_API_TOKEN not set")
 	}
@@ -59,14 +68,18 @@ func (c *FnosClient) call(req string, data interface{}) (int, string, interface{
 		},
 		Timeout: 10 * time.Second,
 	}
-	hreq, err := http.NewRequest("POST", trimEndpoint, bytes.NewReader(body))
+	hreq, err := http.NewRequestWithContext(ctx, "POST", trimEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return 1, "构造 fnOS 请求失败", nil, err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Authorization", "Bearer "+c.Token)
+	started := time.Now()
 	resp, err := httpc.Do(hreq)
 	if err != nil {
+		if d := time.Since(started); d >= slowFnosCall {
+			logWarn("[fnos] %s failed after %s: %v", req, d.Round(time.Millisecond), err)
+		}
 		return 1, "调用 fnOS 网关失败: " + err.Error(), nil, err
 	}
 	defer resp.Body.Close()
@@ -74,6 +87,9 @@ func (c *FnosClient) call(req string, data interface{}) (int, string, interface{
 	var env trimEnvelopeOut
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return 1, "解析 fnOS 响应失败", nil, err
+	}
+	if d := time.Since(started); d >= slowFnosCall {
+		logWarn("[fnos] %s took %s (code=%d)", req, d.Round(time.Millisecond), env.Code)
 	}
 	return env.Code, env.Msg, env.Data, nil
 }
@@ -160,7 +176,12 @@ func (c *FnosClient) ConvertPath(paths []string, language string) ([]map[string]
 // GetUserAccessibleFolders 查询当前用户的已授权目录
 // 需要传入 uid（从统一网关获取的当前用户ID）
 func (c *FnosClient) GetUserAccessibleFolders(uid int) ([]string, string, error) {
-	code, msg, data, err := c.call("trim.file.getUserAccessibleFolders", map[string]interface{}{
+	return c.GetUserAccessibleFoldersCtx(context.Background(), uid)
+}
+
+// GetUserAccessibleFoldersCtx 同 GetUserAccessibleFolders，但服从 ctx 的截止时间。
+func (c *FnosClient) GetUserAccessibleFoldersCtx(ctx context.Context, uid int) ([]string, string, error) {
+	code, msg, data, err := c.callCtx(ctx, "trim.file.getUserAccessibleFolders", map[string]interface{}{
 		"uid": uid,
 	})
 	if err != nil {
@@ -179,7 +200,12 @@ func (c *FnosClient) GetUserAccessibleFolders(uid int) ([]string, string, error)
 
 // DelUserAccessibleFolder 删除用户的授权目录
 func (c *FnosClient) DelUserAccessibleFolder(uid int, path string) (bool, string, error) {
-	code, msg, _, err := c.call("trim.file.delUserAccessibleFolder", map[string]interface{}{
+	return c.DelUserAccessibleFolderCtx(context.Background(), uid, path)
+}
+
+// DelUserAccessibleFolderCtx 同 DelUserAccessibleFolder，但服从 ctx 的截止时间。
+func (c *FnosClient) DelUserAccessibleFolderCtx(ctx context.Context, uid int, path string) (bool, string, error) {
+	code, msg, _, err := c.callCtx(ctx, "trim.file.delUserAccessibleFolder", map[string]interface{}{
 		"uid":  uid,
 		"path": path,
 	})

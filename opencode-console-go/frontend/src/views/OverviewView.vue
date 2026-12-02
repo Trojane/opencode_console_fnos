@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toast'
@@ -272,9 +272,9 @@ function memColor(v?: number): string {
   return 'text-danger-ink'
 }
 
-// 仅初次加载时显示“加载中…”，之后由 SSE 推送增量更新，避免文字闪烁
+// 访客列表只在每次进入概览页时查询一次；已有数据时保留旧列表，避免刷新时闪“加载中”。
 async function initialLoad() {
-  visitorsLoading.value = true
+  if (visitors.value.length === 0) visitorsLoading.value = true
   try {
     const p = await api.visitors()
     visitors.value = p.visitors
@@ -285,24 +285,31 @@ async function initialLoad() {
   }
 }
 
-// 通过 SSE 监听后端主动推送，替换高频轮询。
-// 用 useEventStream（断线自动重连）而不是裸 EventSource：断线后自行重连，重连
-// 成功时后端立刻补发初始快照，CPU/内存与登录列表随即恢复正常刷新。
-const visitorStream = useEventStream(() => sseUrl('/api/visitors/stream'), {
-  visitors: (data) => {
-    if (Array.isArray(data)) visitors.value = data as Visitor[]
-  }
-})
+// onMounted 与 onActivated 在首次进入都会触发，用时间戳去重；
+// KeepAlive 下从别的页签切回时只有 onActivated 会触发。
+let lastVisitorsLoad = 0
+function loadVisitorsOnEnter() {
+  const now = Date.now()
+  if (now - lastVisitorsLoad < 500) return
+  lastVisitorsLoad = now
+  void initialLoad()
+}
 
-// 通过 SSE 每 1 秒接收 opencode 运行状态（CPU 使用率 / 内存占用），实现自动刷新
-const statusStream = useEventStream(() => sseUrl('/api/opencode/stream'), {
-  status: (data) => {
-    const s = data as OpencodeStatus
-    // 先按「推送」采纳计时基准（进入页面后的第一拍就是靠它纠正过期快照的），再写入 store
-    adoptStatus(s, true)
-    status.value = s
-  }
-})
+// 通过 SSE 每 2 秒接收 opencode 运行状态（CPU 使用率 / 内存占用），实现自动刷新
+const statusStream = useEventStream(
+  () => sseUrl('/api/opencode/stream'),
+  {
+    status: (data) => {
+      const s = data as OpencodeStatus
+      // 先按「推送」采纳计时基准（进入页面后的第一拍就是靠它纠正过期快照的），再写入 store
+      adoptStatus(s, true)
+      status.value = s
+    }
+  },
+  // 后端每 2 秒推一帧；超过 8 秒没有任何事件说明连接被网关/中继静默攒住了，
+  // 主动重连以拿回初始快照（否则页面会一直停在旧资源数据）。
+  { idleTimeoutMs: 8000 }
+)
 
 async function removeVisitor(id: string) {
   deleting.value = id
@@ -319,8 +326,7 @@ async function removeVisitor(id: string) {
 
 onMounted(() => {
   store.load()
-  initialLoad()
-  visitorStream.start()
+  loadVisitorsOnEnter()
   statusStream.start()
   // 运行时间的本机秒表（见上面的 uptimeSeconds）：只在页面存活期间走，卸载时清掉
   uptimeTimer = window.setInterval(() => {
@@ -328,6 +334,8 @@ onMounted(() => {
   }, 1000)
   window.addEventListener('popstate', onEntryPopState)
 })
+
+onActivated(loadVisitorsOnEnter)
 
 onBeforeUnmount(() => {
   if (uptimeTimer !== null) {

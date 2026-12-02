@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, toValue, watch } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, ref, toValue, watch } from 'vue'
 import type { MaybeRefOrGetter, Ref } from 'vue'
 
 // useEventStream 管理一条「会自愈」的 SSE 连接。
@@ -29,6 +29,16 @@ export interface UseEventStreamOptions {
    * 终端页的 WebSocket 不走这里，不受影响（会话必须保持挂载）。
    */
   pauseWhenHidden?: boolean
+  /**
+   * 连接仍处于 open、但超过该毫秒数没有收到任何事件时，主动断开并重连。
+   * 默认 0（关闭）。
+   *
+   * 反向代理/中继可能把上游的 SSE 帧攒住，却一直不关闭连接：浏览器看到的是
+   * 「连接正常、但永远没有新消息」，onerror 不会触发，页面就停在旧状态。
+   * 对周期性推送（如 opencode 状态流每 2 秒一帧）设置 3 个周期左右的阈值，
+   * 可以及时发现这种静默停更并重建连接；重连后后端会补一份完整快照。
+   */
+  idleTimeoutMs?: number
 }
 
 export function useEventStream(
@@ -38,21 +48,58 @@ export function useEventStream(
 ) {
   const maxDelayMs = options.maxDelayMs ?? 15000
   const pauseWhenHidden = options.pauseWhenHidden ?? true
+  const idleTimeoutMs = options.idleTimeoutMs ?? 0
   /** 当前连接是否存活（已 open 且未断开）。 */
   const connected = ref(false)
 
   let es: EventSource | null = null
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let watchdog: ReturnType<typeof setInterval> | null = null
+  let lastEventAt = 0
+  let opened = false
   let delay = 1000
   let stopped = false
   // 因页面隐藏而主动断开：与 stop() 不同，可见时会自动恢复。
   let paused = false
+  // 组件在 <KeepAlive> 里被切走（停用）：这期间 start() 也不能把流打开。
+  let deactivated = false
 
   function clearRetry() {
     if (retryTimer) {
       clearTimeout(retryTimer)
       retryTimer = null
     }
+  }
+
+  function clearWatchdog() {
+    if (watchdog) {
+      clearInterval(watchdog)
+      watchdog = null
+    }
+  }
+
+  // 连接仍是 open、但超过 idleTimeoutMs 没有事件：反代/中继可能把帧攒住了。
+  // 主动关掉这条「假活」连接并重连，重连后后端会补一份完整快照。
+  function armWatchdog() {
+    clearWatchdog()
+    if (idleTimeoutMs <= 0) return
+    // 连接都还没建立时给更长的宽限：中继握手本身可能就要数秒，
+    // 不能把「还在 CONNECTING」误判成「连接假活」。
+    const connectGraceMs = Math.max(15000, idleTimeoutMs * 2)
+    const tick = Math.max(1000, Math.floor(idleTimeoutMs / 2))
+    watchdog = setInterval(() => {
+      if (stopped || paused || es === null) return
+      const idle = Date.now() - lastEventAt
+      if (!opened && idle < connectGraceMs) return
+      if (opened && idle < idleTimeoutMs) return
+      es.close()
+      es = null
+      opened = false
+      connected.value = false
+      clearWatchdog()
+      delay = 1000
+      scheduleReconnect()
+    }, tick)
   }
 
   function scheduleReconnect() {
@@ -68,17 +115,23 @@ export function useEventStream(
   function open() {
     if (stopped || paused) return
     es?.close()
+    opened = false
     const s = new EventSource(toValue(url))
     es = s
+    lastEventAt = Date.now()
+    armWatchdog()
     s.onopen = () => {
       // 已被 pause / stop / 新连接替换：这条迟到的 open 不能改当前连接的状态。
       if (es !== s) return
       // 连上即重置退避；后端会在建立连接时立刻推送初始快照。
       delay = 1000
+      opened = true
+      lastEventAt = Date.now()
       connected.value = true
     }
     for (const [event, handler] of Object.entries(handlers)) {
       s.addEventListener(event, (ev) => {
+        lastEventAt = Date.now()
         try {
           handler(JSON.parse((ev as MessageEvent).data), ev as MessageEvent)
         } catch {
@@ -93,6 +146,8 @@ export function useEventStream(
       // 连接断开（网络抖动、反代掐断空闲长连接、后端重启等）：只关掉这条
       // 已失效的连接，然后安排重连；绝不能就此永久放弃。
       connected.value = false
+      opened = false
+      clearWatchdog()
       s.close()
       es = null
       scheduleReconnect()
@@ -104,8 +159,10 @@ export function useEventStream(
     if (stopped || paused) return
     paused = true
     clearRetry()
+    clearWatchdog()
     es?.close()
     es = null
+    opened = false
     connected.value = false
   }
 
@@ -113,6 +170,13 @@ export function useEventStream(
   function resume() {
     if (stopped || !paused) return
     paused = false
+    delay = 1000
+    open()
+  }
+
+  /** 立即重建连接（例如页面回到前台时主动拿一份新快照）。 */
+  function restart() {
+    if (stopped || paused) return
     delay = 1000
     open()
   }
@@ -133,6 +197,11 @@ export function useEventStream(
       paused = true
       return
     }
+    // 页面已切走（停用中，比如 url 变化触发的重建）：等回到页面再连。
+    if (deactivated) {
+      paused = true
+      return
+    }
     paused = false
     open()
   }
@@ -142,8 +211,10 @@ export function useEventStream(
     stopped = true
     paused = false
     clearRetry()
+    clearWatchdog()
     es?.close()
     es = null
+    opened = false
     connected.value = false
   }
 
@@ -164,6 +235,25 @@ export function useEventStream(
     }
     stop()
   })
+  // 页面在 <KeepAlive> 里：切走时组件只是停用、不会卸载，流却一直挂着。访问过的
+  // 页面越多，同时开着的 SSE 就越多（概览 2 条、更新 1 条、日志 1 条…），浏览器对
+  // 同一主机的连接数是有上限的，剩下的连接不够用时，普通的保存请求就得排在慢请求
+  // 后面 —— 表现为「添加/移除目录要等上一个请求超时（约 10 秒）」。
+  // 停用时断开、回到页面时重连：后端的每个流在连接建立时都会补发完整快照。
+  onDeactivated(() => {
+    deactivated = true
+    pause()
+  })
+  onActivated(() => {
+    deactivated = false
+    if (paused) {
+      resume()
+      return
+    }
+    // 连接可能仍 open、但已被网关/中继静默停更：回到页面时立即重建拿新快照。
+    // 只在配置了 idleTimeoutMs 的流上这样做，避免每次切页都重连日志等长流。
+    if (idleTimeoutMs > 0 && Date.now() - lastEventAt >= idleTimeoutMs) restart()
+  })
 
-  return { start, stop, connected: connected as Ref<boolean> }
+  return { start, stop, restart, connected: connected as Ref<boolean> }
 }

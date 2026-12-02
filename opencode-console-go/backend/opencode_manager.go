@@ -1419,9 +1419,14 @@ func (m *OpencodeManager) Start() error {
 	if servicePassword != "" {
 		// XDG_CONFIG_HOME 与 service.json 的写入位置保持一致（见 remoteConfigPath），
 		// 避免 opencode 去别处找配置。
+		// service 模式启动时 opencode 会执行 process.chdir(Global.home)（见它的
+		// serve 实现），直接无视 cmd.Dir；OPENCODE_TEST_HOME 是它用来覆盖
+		// Global.home 的入口，指到工作目录后，新建项目才会默认落在工作目录。
+		// 不能改 HOME：HOME 还决定 opencode 的数据/凭据目录，改了会把数据写进工作目录。
 		cmd.Env = append(cmd.Env,
 			"OPENCODE_SERVER_PASSWORD="+servicePassword,
 			"XDG_CONFIG_HOME="+filepath.Join(m.effectiveHome(), ".config"),
+			"OPENCODE_TEST_HOME="+workspace,
 		)
 	}
 	// 拦截 opencode 子进程的 stdout/stderr：既原样写到全局日志（opencodeLogWriter，

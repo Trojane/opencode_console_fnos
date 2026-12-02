@@ -58,6 +58,8 @@ const backupDirPath = ref('')
 const backupDirConverted = ref('')
 // 正在选/改备份目录（防重复点击）
 const backupDirBusy = ref(false)
+// 备份目录的 GET/语义转换可能晚于一次新的保存返回，丢弃过期响应，避免旧路径覆盖新路径。
+let backupDirLoadSeq = 0
 // 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
 let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
@@ -164,22 +166,27 @@ async function confirmRemoveDir() {
 // 语义路径只是卡片上的辅助信息：转换失败（平台偶发慢/报错）不能把路径也清掉，
 // 否则备份卡会整张消失，用户以为备份目录没了。
 async function loadBackupDir() {
+  const seq = ++backupDirLoadSeq
   try {
     const res = await api.backupDir()
+    if (seq !== backupDirLoadSeq) return
     backupDirPath.value = res.path || ''
   } catch {
+    if (seq !== backupDirLoadSeq) return
     backupDirPath.value = ''
     backupDirConverted.value = ''
     return
   }
   backupDirConverted.value = ''
   if (!backupDirPath.value) return
+  const path = backupDirPath.value
   try {
     const language = navigator.language || 'zh-CN'
-    const converted = await api.convertPath([backupDirPath.value], language)
+    const converted = await api.convertPath([path], language)
+    if (seq !== backupDirLoadSeq) return
     backupDirConverted.value = converted?.result?.[0]?.semanticPath || ''
   } catch {
-    backupDirConverted.value = ''
+    if (seq === backupDirLoadSeq) backupDirConverted.value = ''
   }
 }
 
@@ -215,13 +222,10 @@ async function applyBackupDir(next: string) {
   if (!actual) return
   try {
     const res = await api.setBackupDir(actual)
-    // 后端已经建好实际子目录；此时再请宿主把 actual 授权给本应用。放在保存之后，
-    // 是因为部分宿主的 authorizeUserFile 要求路径已存在。
-    const authorized = await authorizeActualBackupDir(next, actual)
-    if (!authorized) {
-      toast.show(t('directory_backup_dir_saved_auth_failed'), 'error', 6000)
-      return
-    }
+    // 保存响应已经带了实际路径，先更新卡片并给出结果。后续的语义转换、补授权都可能
+    // 等待平台约 10 秒，不能再放进 backupDirBusy 的临界区，否则按钮会额外卡住。
+    backupDirPath.value = res.path || actual
+    backupDirConverted.value = ''
     const moved = res.migrated ?? 0
     const failed = res.failed?.length ?? 0
     if (failed > 0) {
@@ -231,7 +235,18 @@ async function applyBackupDir(next: string) {
     } else {
       toast.show(t('directory_backup_dir_saved'), 'success')
     }
-    await loadBackupDir()
+
+    // 后端已经建好实际子目录；此时再请宿主把 actual 授权给本应用。放在保存之后，
+    // 是因为部分宿主的 authorizeUserFile 要求路径已存在。它是补充动作，不阻塞保存结果。
+    void authorizeActualBackupDir(next, actual)
+      .then((authorized) => {
+        if (!authorized) {
+          toast.show(t('directory_backup_dir_saved_auth_failed'), 'error', 6000)
+        }
+      })
+      .catch((e) => console.warn('[backup-dir] background authorization failed', e))
+    // 重新拉一次以拿到语义路径；不 await，避免 convertPath 的平台超时拖住按钮。
+    void loadBackupDir()
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')
   }

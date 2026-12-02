@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
-import { api, sseUrl, type ServerVersions, type UpdateStatus } from '@/serverapi'
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { api, type ServerVersions, type UpdateStatus } from '@/serverapi'
 import { useToastStore } from '@/stores/toast'
 import { useSettingsStore } from '@/stores/settings'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
-import { useEventStream } from '@/composables/useEventStream'
 import CheckUpdateButton from '@/components/CheckUpdateButton.vue'
 
 // 版本列表弹窗按需加载：它连同 marked（更新日志的 Markdown 渲染）原本都打进概览页的
@@ -31,8 +30,8 @@ const ServerVersionsDialog = defineAsyncComponent({
 // opencode 服务是本机多版本（npm install 到 `<数据目录>/server/<版本>`，可下载/删除/切换），
 // 弹窗见 ServerVersionsDialog.vue。
 //
-// 本组件是这个版本的**唯一数据源**：它持有 /api/update/stream 的 SSE 快照，
-// 子弹窗只收 props、只发意图事件。
+// 本组件是版本列表与安装状态的**唯一数据源**：状态用 GET 拉取，
+// 安装进行中按 1.5s 轮询；子弹窗只收 props、只发意图事件。
 const toast = useToastStore()
 // 切换 opencode 版本会停旧进程、起新进程：首页的服务卡片按钮（启动/停止/重启）由
 // settings store 的 status 决定，切换后必须主动拉一次，不能等下一次 SSE 推送。
@@ -79,6 +78,7 @@ async function refreshServerVersions(force: boolean) {
     // opencode 版本与选中状态同时影响版本行与红点，这里顺带同步一次状态。
     const snap = await api.updateStatus()
     merge(snap)
+    if (installInProgress(serverVersions.value)) startInstallPolling()
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   } finally {
@@ -86,11 +86,60 @@ async function refreshServerVersions(force: boolean) {
   }
 }
 
-// onInstallVersion / onCancelVersion / onRemoveVersion / onSwitchVersion 是弹窗发上来的
-// 意图：这里只负责调接口 + 提示，实际状态变化由后端 SSE 推回 serverVersions。
+// 安装/取消/删除是写操作：成功后主动 GET 一次状态与版本列表；安装进行中再按
+// 1.5s 轮询 /api/update/status，直到进入 done/error/取消等终态。
+// 不再依赖常驻的 /api/update/stream：远程访问时小帧会被网关攒住，列表和进度反而
+// 不能及时更新。
+const INSTALL_POLL_MS = 1500
+let installPollTimer: number | null = null
+
+function installInProgress(st: ServerVersions | null): boolean {
+  const inst = st?.install
+  if (!inst || inst.cancelled) return false
+  const phase = inst.phase || ''
+  return phase !== '' && phase !== 'done' && phase !== 'error'
+}
+
+function stopInstallPolling() {
+  if (installPollTimer !== null) {
+    clearTimeout(installPollTimer)
+    installPollTimer = null
+  }
+}
+
+function startInstallPolling() {
+  stopInstallPolling()
+  const tick = async () => {
+    installPollTimer = null
+    try {
+      const snap = await api.updateStatus()
+      merge(snap)
+      if (installInProgress(serverVersions.value)) {
+        installPollTimer = window.setTimeout(tick, INSTALL_POLL_MS)
+      }
+    } catch {
+      // 一次网络抖动不能让进度永远停在原地：稍后再试，直到终态。
+      installPollTimer = window.setTimeout(tick, INSTALL_POLL_MS * 2)
+    }
+  }
+  installPollTimer = window.setTimeout(tick, INSTALL_POLL_MS)
+}
+
+// 写操作后 GET 一次：同时追平版本列表与安装进度；若安装已开始，继续轮询。
+async function refreshAfterVersionChange() {
+  try {
+    const snap = await api.updateStatus()
+    merge(snap)
+    if (installInProgress(serverVersions.value)) startInstallPolling()
+  } catch (e) {
+    toast.show(uiErrText(e, t('update_error_unknown')), 'error')
+  }
+}
+
 async function onInstallVersion(version: string) {
   try {
     await api.opencodeVersionInstall(version)
+    await refreshAfterVersionChange()
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   }
@@ -100,6 +149,7 @@ async function onCancelVersion() {
   try {
     await api.opencodeVersionCancel()
     toast.show(t('opencode_ver_cancelled'), 'info')
+    await refreshAfterVersionChange()
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   }
@@ -120,6 +170,8 @@ async function onRemoveVersion(version: string) {
   try {
     await api.opencodeVersionDelete(version)
     toast.show(t('opencode_ver_deleted', { v: version }), 'success')
+    // 删除后立即 GET 一次：不能等下一次 SSE（远程访问时可能很久都不到）。
+    await refreshAfterVersionChange()
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
   }
@@ -157,7 +209,7 @@ async function refreshOpencodeStatusAfterSwitch() {
       settingsStore.status = s
       if (s.running) return
     } catch {
-      /* 拉不到就交给 SSE 重连后补发的快照 */
+      /* 拉不到就等下一次进入概览页/手动刷新 */
     }
   }
 }
@@ -167,8 +219,8 @@ function merge(snap: { opencode?: UpdateStatus; server?: ServerVersions }) {
   if (snap.opencode) {
     opencodeStatus.value = { ...snap.opencode, localVersion: snap.opencode.localVersion || '' }
   }
-  // opencode 版本快照（列表 + 安装进度）也随同一条 SSE 推送更新 —— 版本弹窗里那一行的
-  // 下载/包处理进度就来自这里，不需要额外开一条通道。
+  // opencode 版本快照（列表 + 安装进度）也随同一份 GET/轮询结果更新 —— 版本弹窗里那一行的
+  // 下载/包处理进度就来自这里。
   if (snap.server) {
     serverVersions.value = snap.server
   }
@@ -186,15 +238,23 @@ function versionLabel(): string {
   return t('not_installed')
 }
 
-// 通过 SSE 监听后端推送的更新检测结果。
-// 用 useEventStream 而非裸 EventSource：断线（反代掐断空闲长连接、后端重启等）
-// 后会自动重连；重连成功时后端立刻补发一份初始快照，安装进度随即追平。
-const updateStream = useEventStream(() => sseUrl('/api/update/stream'), {
-  update: (data) => {
-    const d = data as { opencode?: UpdateStatus; server?: ServerVersions }
-    if (d && (d.opencode || d.server)) merge(d)
-  }
-})
+// 进入概览页 / 每次从别的页签切回时拉一次状态（含版本列表快照）。
+// onMounted 与 onActivated 在首次进入都会触发，用时间戳去重，避免重复请求。
+let lastEnterLoad = 0
+function loadOnEnter() {
+  const now = Date.now()
+  if (now - lastEnterLoad < 500) return
+  lastEnterLoad = now
+  void (async () => {
+    try {
+      const snap = await api.updateStatus()
+      merge(snap)
+      if (installInProgress(serverVersions.value)) startInstallPolling()
+    } catch {
+      /* 版本卡片不是关键路径：失败静默，用户点刷新或重新进入会再试 */
+    }
+  })()
+}
 
 // “检查更新”按钮：通知后端执行一次检测，随后 SSE 推送最新结果
 async function doCheck() {
@@ -221,7 +281,7 @@ async function doCheck() {
 // 弹窗可以在安装过程中关闭（关掉不会中断后台任务），因此**结果必须能到达用户**：
 // 完成或失败都以 toast 提示一次（成功不再常驻在弹窗里）。
 //
-// 只提示一次的机制有两层：①组件内按「签名」去重，SSE 重复推同一份快照不会重复弹；
+// 只提示一次的机制有两层：①组件内按「签名」去重，轮询重复返回同一份快照不会重复弹；
 // ②成功提示发出后立刻调 `opencodeVersionAck` 把后端那份终态收起 —— 概览页切走会卸载、切回会
 // 重新挂载，状态留着就会把同一条成功提示再弹一次。失败不清（错误详情要留在弹窗里）。
 //
@@ -251,11 +311,10 @@ watch(serverInstallSig, () => {
   }
 })
 
-onMounted(() => {
-  // 拉取一次后端状态快照作为初始值（含 opencode 版本快照），随后交给 SSE 增量更新
-  api.updateStatus().then(merge).catch(() => {})
-  updateStream.start()
-})
+onMounted(loadOnEnter)
+onActivated(loadOnEnter)
+onDeactivated(stopInstallPolling)
+onBeforeUnmount(stopInstallPolling)
 </script>
 <template>
   <!-- 概览页「部署版本」卡片：版本行 + 检查更新入口；版本弹窗挂在卡片内（Teleport 到 body） -->

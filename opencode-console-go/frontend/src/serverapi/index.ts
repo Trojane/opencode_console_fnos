@@ -623,12 +623,14 @@ export const api = {
       }
     ),
   opencodeStatus: () => request<OpencodeStatus>('/api/opencode/status'),
-  // 读取日志文件内容
+  // 读取日志文件内容（超过 500KB 只返回末尾）
   logs: () => request<{ ok: boolean; path: string; content: string; exists: boolean }>('/api/logs'),
   // 目录页的卡片表：GET 返回卡片（path 只是兼容字段，仍保留）。平台授权不再
   // 直接当卡片 —— 「添加」POST 一张卡，「移除」DELETE 按 id 删，同一路径允许多张。
+  // migrationPending：升级后首次把平台授权迁成卡片的那一步还没完成（平台暂时
+  // 调不通），此时返回的是本地已有的卡；后端会在后台重试。
   fnosUserAccess: (uid: number) =>
-    requestWithHeaders<{ ok: boolean; cards: DirectoryCard[]; paths: string[]; msg: string; error?: string; code?: string; params?: Record<string, string> }>(
+    requestWithHeaders<{ ok: boolean; cards: DirectoryCard[]; paths: string[]; migrationPending?: boolean; msg: string; error?: string; code?: string; params?: Record<string, string> }>(
       '/api/fnos/user-access',
       undefined,
       fnosUIDHeaders(uid)
@@ -646,8 +648,9 @@ export const api = {
     ),
 
   // 「移除卡片」：传 id 精确删这一张；path 仅用于兼容没有 id 的旧调用。
+  // 1.0.31 起撤销平台上多余的授权在后台进行，响应不再等它，也不返回 revoked。
   fnosDeleteUserAccess: (uid: number, card: { id: string; path: string }) =>
-    requestWithHeaders<{ ok: boolean; cards?: DirectoryCard[]; workspaceCleared?: boolean; revoked?: string[]; msg?: string; error?: string; code?: string; params?: Record<string, string> }>(
+    requestWithHeaders<{ ok: boolean; cards?: DirectoryCard[]; workspaceCleared?: boolean; msg?: string; error?: string; code?: string; params?: Record<string, string> }>(
       '/api/fnos/user-access',
       {
         method: 'DELETE',

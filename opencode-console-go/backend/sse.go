@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -162,14 +164,15 @@ func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) 
 	// 只发几百字节会让概览空白几十秒）。非网关连接这里不做任何事。
 	sincePad := int(cw.n)
 	sincePad = ssePrime(cw, sincePad, viaGw)
-	// 之后每秒一条状态只有两三百字节，中继同样会攒 20–30 秒才转发 —— 概览页打开
+	// 之后每 2 秒一条状态只有两三百字节，中继同样会攒 20–30 秒才转发 —— 概览页打开
 	// 后头十几秒的 CPU/内存数字因此明显滞后。只在开头这段时间继续补：状态流是常驻
 	// 连接，长期按 64KB/3s 补会白白吃掉手机流量（约 21KB/s），而它的内容只是数字，
 	// 晚一点无所谓；真正需要低延迟的是对话流（见 proxy.go 的 SSE 分支）。
 	const padWindow = 15 * time.Second
 	lastPad := time.Now()
 
-	ticker := time.NewTicker(time.Second)
+	// 资源状态不需要 1Hz：2 秒一次既能保持“实时”观感，又把手机流量/唤醒减半。
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
 	for {
@@ -189,6 +192,53 @@ func (m *AdminMux) handleOpencodeStream(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// maxLogBytes 是日志页 / GET /api/logs 单次返回的上限：超过只保留末尾。
+const maxLogBytes = 500 * 1024
+
+// readLogFile 读取日志文件内容，超过 maxLogBytes 只保留末尾（前面加一行提示）。
+// 大文件只读末尾那一段，不把整个文件读进内存再截断：日志流每秒读一次，日志文件
+// 长到几百 MB 时整体读会把磁盘和 CPU 拖慢（目录页的保存也会跟着卡）。
+// exists 表示文件是否存在；其他读取错误原样返回（文件存在但读不了时 exists=true）。
+// 日志页的 SSE 快照与 GET /api/logs 共用，两条路径的上限一致。
+func readLogFile(path string) (content string, exists bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", true, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", true, err
+	}
+	if st.Size() > int64(maxLogBytes) {
+		// 从上限位置往后找一个换行，保证从完整的一行开始（也顺带避开切在多字节
+		// 字符中间）。
+		const probe = 4096
+		off := st.Size() - int64(maxLogBytes)
+		head := make([]byte, probe)
+		n, _ := f.ReadAt(head, off)
+		if i := bytes.IndexByte(head[:n], '\n'); i >= 0 && i < n-1 {
+			off += int64(i + 1)
+		}
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			return "", true, err
+		}
+		b, err := io.ReadAll(f)
+		if err != nil {
+			return "", true, err
+		}
+		return "…（日志过长，仅显示末尾）\n" + string(b), true, nil
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return "", true, err
+	}
+	return string(b), true, nil
+}
+
 // readLogSnapshot reads the current log file content (capped) plus its path and
 // existence flag. It returns an empty payload when the file is unreadable.
 func readLogSnapshot(path string) map[string]interface{} {
@@ -200,14 +250,9 @@ func readLogSnapshot(path string) map[string]interface{} {
 	if path == "" {
 		return payload
 	}
-	b, err := os.ReadFile(path)
+	content, _, err := readLogFile(path)
 	if err != nil {
 		return payload
-	}
-	content := string(b)
-	const maxLen = 500 * 1024
-	if len(content) > maxLen {
-		content = "…（日志过长，仅显示末尾）\n" + content[len(content)-maxLen:]
 	}
 	payload["content"] = content
 	payload["exists"] = true
@@ -219,9 +264,25 @@ func readLogSnapshot(path string) map[string]interface{} {
 // the client receives push updates instead of polling. The detection interval
 // is adaptive: it starts at 1s, switches to 15s after 15 consecutive no-change
 // checks, and reverts to 1s as soon as a change is detected.
+//
+// 经飞牛网关/中继访问时，几百字节的帧会被中间层攒着不转发（见 ssePrime 的说明）：
+// 首帧一直到不了浏览器，日志页就只剩「日志文件不可用」。状态流早就靠补足 64KB
+// 解决（handleOpencodeStream），日志流一直漏了这一步。这里首帧必补，之后的变更
+// 帧按 ssePadEvery 的间隔补；端口直连不做任何事。
 func (m *AdminMux) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	setSSEHeaders(w)
 	ctx := r.Context()
+
+	_, viaGw := parseGatewayVisitor(r)
+	cw := &sseByteCounter{ResponseWriter: w}
+	sincePad := 0
+	lastPad := time.Time{} // 零值：首帧一定补
+	maybePrime := func() {
+		if viaGw && time.Since(lastPad) >= ssePadEvery {
+			sincePad = ssePrime(cw, sincePad, viaGw)
+			lastPad = time.Now()
+		}
+	}
 
 	const fastInterval = time.Second
 	const slowInterval = 15 * time.Second
@@ -231,18 +292,24 @@ func (m *AdminMux) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	noChangeCount := 0
 	interval := fastInterval
 
-	sendIfChanged := func() bool {
+	// force：首帧必发。日志文件不存在或为空时 content 是空串、与初始 last 相等，
+	// 按「变了才发」的规则首帧永远不会发 —— 前端连路径都拿不到，只能显示
+	// 「日志文件不可用」。首帧是快照不是增量，无论内容如何都要发一次。
+	sendIfChanged := func(force bool) bool {
 		snap := readLogSnapshot(m.renv.LogFile)
 		content, _ := snap["content"].(string)
-		if content == last {
+		if !force && content == last {
 			return false
 		}
 		last = content
-		sseSend(w, "log", sseJSON(snap))
+		sseSend(cw, "log", sseJSON(snap))
 		return true
 	}
 
-	sendIfChanged() // 初始推送
+	before := cw.n
+	sendIfChanged(true) // 初始推送
+	sincePad += int(cw.n - before)
+	maybePrime()
 
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
@@ -252,7 +319,8 @@ func (m *AdminMux) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			changed := sendIfChanged()
+			before = cw.n
+			changed := sendIfChanged(false)
 			if changed {
 				// 检测到变化：恢复快频率
 				noChangeCount = 0
@@ -266,8 +334,10 @@ func (m *AdminMux) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 				// 无变化时也必须发心跳：日志长时间不更新（内容不变则不推事件）
 				// 会让连接零字节静默，超过反向代理的 proxy_read_timeout 就被
 				// 掐断，日志页将不再自动刷新。
-				ssePing(w)
+				ssePing(cw)
 			}
+			sincePad += int(cw.n - before)
+			maybePrime()
 			timer.Reset(interval)
 		}
 	}
