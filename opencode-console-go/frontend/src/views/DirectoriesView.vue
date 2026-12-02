@@ -61,7 +61,7 @@ const backupDirBusy = ref(false)
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
 let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
 
-// 移除授权目录的确认弹窗状态（确认框由 ConfirmDialog 自己锁滚动/焦点）
+// 移除卡片的确认弹窗状态（确认框由 ConfirmDialog 自己锁滚动/焦点）
 const removeDirDialogVisible = ref(false)
 const removeDirTarget = ref<DirectoryCard | null>(null)
 
@@ -605,7 +605,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </div>
-    <!-- 移除授权目录确认弹窗 -->
+    <!-- 移除卡片确认弹窗 -->
     <ConfirmDialog
       v-model:visible="removeDirDialogVisible"
       :title="t('confirm_directory_remove_title')"
