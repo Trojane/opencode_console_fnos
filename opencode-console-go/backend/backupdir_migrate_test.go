@@ -94,7 +94,7 @@ func TestMigrateLegacyBackupDirSkipped(t *testing.T) {
 		cfgLock.Unlock()
 	}()
 
-	m := &UpdateManager{}
+	m := &UpdateManager{renv: &RuntimeEnv{DataDir: dir, ConfigFile: filepath.Join(dir, "config.json")}}
 	m.migrateLegacyBackupDir()
 
 	if _, err := os.Stat(filepath.Join(legacy, "x")); !os.IsNotExist(err) {
@@ -148,7 +148,7 @@ func TestMigrateCustomBackupDirIntoSubdir(t *testing.T) {
 		cfgLock.Unlock()
 	}()
 
-	m := &UpdateManager{}
+	m := &UpdateManager{renv: &RuntimeEnv{DataDir: dir, ConfigFile: filepath.Join(dir, "config.json")}}
 	m.migrateLegacyBackupDir()
 
 	target := filepath.Join(base, defaultBackupDirName)
@@ -157,5 +157,9 @@ func TestMigrateCustomBackupDirIntoSubdir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, "notes.txt")); err != nil {
 		t.Errorf("user file must stay where it was: %v", err)
+	}
+	// 1.0.29：配置直接存实际落点，下一次启动不再把 target 当父目录继续套娃。
+	if got := GetConfig().BackupDir; got != target {
+		t.Errorf("BackupDir = %q, want actual %q", got, target)
 	}
 }

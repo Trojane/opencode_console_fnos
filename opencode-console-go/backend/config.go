@@ -114,30 +114,30 @@ type AppConfig struct {
 	// RemoteRoute 是隧道子域名（16 位十六进制随机串），首次开启时生成后持久化，
 	// 保证重启后地址不变。它是「秘密地址」，不要泄露。
 	RemoteRoute string `json:"remoteRoute,omitempty"`
-	// BackupDir 是用户选择的备份目录（「备份」页签与每日自动清理使用）。
+	// BackupDir 是备份目录的实际落点（「备份」页签与每日自动清理使用）。
 	//
-	// 这里存的是**用户选的目录**，实际落点恒为 `<BackupDir>/opencode备份`
-	// （见 update.go 的 normalizeBackupDir）—— 备份包是应用自己的产物，不跟用户
-	// 目录里的其它文件混在一起；选中的目录本身已叫 opencode备份 时原样使用。
-	// 空 = 默认 `<DataDir>/opencode备份`。非空时必须是绝对路径：用户常把备份
-	// 放到大容量卷（如 /vol2），装在系统盘的数据目录迟早会被备份包撑爆。
+	// 1.0.29 起这里直接存实际落点，最后一级恒为 `opencode备份`（见 update.go 的
+	// normalizeBackupDir）—— 备份包是应用自己的产物，不跟用户目录里的其它文件混在
+	// 一起；选择器返回的父目录会先补上这一级再保存。空 = 默认
+	// `<DataDir>/opencode备份`。非空时必须是绝对路径：用户常把备份放到大容量卷
+	// （如 /vol2），装在系统盘的数据目录迟早会被备份包撑爆。
 	BackupDir string `json:"backupDir,omitempty"`
 	// BackupGranted 是 1.0.21–1.0.24 的遗留字段：记录「选择器只为改备份目录而顺带
 	// 授权」的父目录。1.0.25 起卡片由 Cards 维护，不再写这个字段 —— 改备份目录时
-	// 由 pruneOrphanGrants 直接判断「这条授权是否还被某张卡 / base / 工作目录需要」，
+	// 由 pruneOrphanGrants 直接判断「这条授权是否还被某张卡 / 备份落点 / 工作目录需要」，
 	// 不再依赖历史推断。这里只为升级迁移保留：把旧版遗留的备份授权排除在卡片迁移之外。
 	BackupGranted []string `json:"backupGranted,omitempty"`
 	// Cards 是目录页展示的卡片表，与平台授权解耦：
-	//   - 只有「添加」才 append 一张卡；「修改备份目录」只改 base，不产生卡片；
+	//   - 只有「添加」才 append 一张卡；「修改备份目录」只改备份落点，不产生卡片；
 	//   - 同一路径允许多张卡（卡片只是入口，路径可以既是工作目录又是备份目录）；
-	//   - 「移除」只删这张卡；只有当该路径已无任何卡片、且不是备份 base / 工作目录时
+	//   - 「移除」只删这张卡；只有当该路径已无任何卡片、且不是备份落点 / 工作目录时
 	//     才真正撤销平台授权（见 admin.go 的 handleFnos DELETE）。
 	//
 	// 授权（平台 user-access）是「本应用能读写这个目录」，不是卡片：选择器授权目录是
 	// 拿到读写权限的唯一途径，但它不应自动变成用户界面里的一张卡。
 	Cards []DirectoryCard `json:"cards,omitempty"`
 	// CardsInitialized 表示 Cards 已完成首次迁移：升级前的平台授权列表会被灌成卡片
-	// （备份 base 与旧版备份遗留授权除外），此后每台机器只迁移一次。
+	// （备份落点与旧版备份遗留授权除外），此后每台机器只迁移一次。
 	CardsInitialized bool `json:"cardsInitialized,omitempty"`
 	// 主目录（opencode 的 HOME）**不可配置**：它恒为本应用的 shares 目录
 	// （/var/apps/<AppName>/shares/<AppName> 的实际路径），见 OpencodeManager.effectiveHome。

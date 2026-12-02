@@ -121,3 +121,45 @@ func TestContainsDir(t *testing.T) {
 		t.Error("empty dir must not match")
 	}
 }
+
+// TestPathsOverlap 覆盖「添加工作目录卡」的父子判断：只拦祖先/后代，不拦相等
+// （相等路径仍按旧行为允许多张卡）。
+func TestPathsOverlap(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"/vol1/a", "/vol1/a/b", true},
+		{"/vol1/a/b", "/vol1/a", true},
+		{"/vol1/a/", "/vol1/a/b/", true},
+		{"/vol1/a", "/vol1/ab", false},
+		{"/vol1/a", "/vol1/a", false},
+		{"/", "/vol1", true},
+		{"", "/vol1", false},
+		{"/vol1/a", "", false},
+	}
+	for _, c := range cases {
+		if got := pathsOverlap(c.a, c.b); got != c.want {
+			t.Errorf("pathsOverlap(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestFindOverlappingCard(t *testing.T) {
+	cards := []DirectoryCard{
+		{ID: "1", Path: "/vol1/a"},
+		{ID: "2", Path: "/vol2/b"},
+	}
+	if got, ok := findOverlappingCard(cards, "/vol1/a/b"); !ok || got.ID != "1" {
+		t.Errorf("child should overlap card 1, got %+v ok=%v", got, ok)
+	}
+	if got, ok := findOverlappingCard(cards, "/vol1"); !ok || got.ID != "1" {
+		t.Errorf("parent should overlap card 1, got %+v ok=%v", got, ok)
+	}
+	if _, ok := findOverlappingCard(cards, "/vol1/ab"); ok {
+		t.Error("sibling prefix /vol1/ab must not overlap /vol1/a")
+	}
+	if _, ok := findOverlappingCard(cards, "/vol1/a"); ok {
+		t.Error("same path must remain allowed (duplicate cards)")
+	}
+}

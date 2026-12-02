@@ -20,6 +20,7 @@ import {
   takeFnosAuthState,
 } from '@/utils/fnosAuth'
 import { randomId } from '@/utils/randomId'
+import { normalizeBackupPath } from '@/utils/backupPath'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import BackupDialog from '@/components/directories/BackupDialog.vue'
 import RestoreDialog from '@/components/directories/RestoreDialog.vue'
@@ -182,11 +183,45 @@ async function loadBackupDir() {
   }
 }
 
+// 选择器只返回用户点中的目录（可能是 /a/b/c）。实际备份落点是
+// /a/b/c/opencode备份；原生宿主里再补一次实际目录授权，保证平台 ACL 里也是这个路径。
+// 独立 Web 没有宿主桥接，只能依赖选择器对父目录的授权，后端仍会建目录/写探针。
+async function authorizeActualBackupDir(selected: string, actual: string) {
+  const selectedClean = selected.trim().replace(/\/+$/, '') || '/'
+  if (selectedClean === actual) return true
+  const sdk = await trimAppReady()
+  if (!sdk || sdk.isStandaloneWeb) return true
+  try {
+    const res = await withTimeout(
+      sdk.authorizeUserFile(actual),
+      15_000,
+      t('directory_backup_dir_auth_timeout'),
+    )
+    if (res && (res.code !== 0 || res.data === false)) {
+      return false
+    }
+  } catch (e) {
+    // 老版本宿主可能没有 authorizeUserFile；此时不能挡住保存：选择器对父目录的
+    // 授权通常可继承到子目录，后端写探针还会再验证一次。
+    console.warn('[backup-dir] authorize actual directory failed', e)
+  }
+  return true
+}
+
 // 把选中的目录设为备份目录。后端会顺带把旧目录里的备份包搬过来，响应里的
 // migrated / failed 的提示与迁移结果一致。
 async function applyBackupDir(next: string) {
+  const actual = normalizeBackupPath(next)
+  if (!actual) return
   try {
-    const res = await api.setBackupDir(next)
+    const res = await api.setBackupDir(actual)
+    // 后端已经建好实际子目录；此时再请宿主把 actual 授权给本应用。放在保存之后，
+    // 是因为部分宿主的 authorizeUserFile 要求路径已存在。
+    const authorized = await authorizeActualBackupDir(next, actual)
+    if (!authorized) {
+      toast.show(t('directory_backup_dir_saved_auth_failed'), 'error', 6000)
+      return
+    }
     const moved = res.migrated ?? 0
     const failed = res.failed?.length ?? 0
     if (failed > 0) {
@@ -207,11 +242,16 @@ async function applyBackupDir(next: string) {
 // 控制台进程往往没有读写权限。
 async function chooseBackupDir() {
   if (backupDirBusy.value) return
+  if (backupRunning.value) {
+    toast.show(t('err_backup_dir_running'), 'info')
+    return
+  }
   backupDirBusy.value = true
   try {
     const picked = await openPicker('backup-dir')
     if (picked) {
       // 选择器会顺带把目录授权给本应用，但卡片只由「添加」产生，这里只改备份目录。
+      // applyBackupDir 会先把父目录补成 opencode备份，再补实际目录授权。
       await applyBackupDir(picked)
     }
   } finally {
@@ -600,8 +640,8 @@ onBeforeUnmount(() => {
           >{{ t('directory_open') }}</button>
           <button
             class="g-btn-secondary h-8 px-3 text-xs"
-            :title="t('directory_backup_dir_edit_hint')"
-            :disabled="backupDirBusy"
+            :title="backupRunning ? t('err_backup_dir_running') : t('directory_backup_dir_edit_hint')"
+            :disabled="backupDirBusy || backupRunning"
             @click="chooseBackupDir"
           >{{ t('directory_backup_dir_edit') }}</button>
         </div>

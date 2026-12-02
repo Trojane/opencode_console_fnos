@@ -142,7 +142,8 @@ func newUpdateManager(renv *RuntimeEnv, opencode *OpencodeManager) *UpdateManage
 // migrateLegacyBackupDir 收敛历史备份目录布局：
 //
 //   - 用户自定义了备份目录：旧版把该目录本身当落点，备份包散在根下；现统一为
-//     <所选目录>/opencode备份，把根下的备份产物搬进子目录（用户文件不动）；
+//     <所选目录>/opencode备份，把根下的备份产物搬进子目录（用户文件不动），并把
+//     配置值改成实际落点；
 //   - 没有自定义目录：把旧默认目录（<数据目录>/backup）里的备份包搬到新默认目录
 //     （<数据目录>/opencode备份）。
 //
@@ -155,9 +156,18 @@ func (m *UpdateManager) migrateLegacyBackupDir() {
 		// 1.0.19 及之前把用户选的目录直接当落点，备份包散在那个目录的根下。现在落点固定为
 		// <所选目录>/opencode备份：启动时把根下的备份产物搬进子目录。只搬 isBackupArtifact
 		// 认得的文件，用户自己的东西一律不动，也不删用户选的目录本身。
+		// 1.0.29 起配置直接存实际落点，避免每次启动重复迁移，也让平台授权对象与真实
+		// 备份目录一致。
 		base := filepath.Clean(cfg.BackupDir)
-		if target := normalizeBackupDir(base); target != base {
+		target := normalizeBackupDir(base)
+		if target != base {
 			m.MigrateBackups(base, target)
+			if m.renv != nil {
+				cfg.BackupDir = target
+				if err := SaveConfig(m.renv, &cfg, false); err != nil {
+					logWarn("[backup] save actual backup dir %s failed: %v", target, err)
+				}
+			}
 		}
 		return
 	}
@@ -1818,11 +1828,29 @@ func (m *UpdateManager) BackupDir() string {
 	return m.backupDir()
 }
 
-// BackupBaseDir 返回用户在设置里选的目录（未换算成 opencode备份 子目录的原始值）。
+// beginBackupDirChange 在改备份目录前占住备份/更新/恢复锁：备份正在写 .part 时搬目录
+// 会把文件从写入方脚下移走，轻则本次备份失败、重则留下搬了一半的 .part；恢复/更新与
+// 备份目录迁移同时跑也会互相覆盖配置。锁顺序与 BackupOpencodeData 保持一致：
+// 先 backupMu，再 applying。
+func (m *UpdateManager) beginBackupDirChange() (func(), error) {
+	if !m.backupMu.TryLock() {
+		return nil, busyf("err_backup_dir_running", "正在备份，暂时不能修改备份目录")
+	}
+	if !m.applying.TryLock() {
+		m.backupMu.Unlock()
+		return nil, busyf("err_backup_dir_busy", "正在执行更新或恢复，暂时不能修改备份目录")
+	}
+	return func() {
+		m.applying.Unlock()
+		m.backupMu.Unlock()
+	}, nil
+}
+
+// BackupBaseDir 返回备份目录配置值。
 //
-// 前端要用它把「备份目录」从已授权目录列表里排除：飞牛目录选择器选目录时必然把
-// 该目录授权给本应用（平台没有撤销授权的接口），若不过滤，用户点一次「修改」就会
-// 在列表里多出一张同一路径的工作目录卡。未配置时返回空串。
+// 1.0.29 起 AppConfig.BackupDir 直接存实际落点（最后一级为 opencode备份），所以这里
+// 与 BackupDir() 通常相同；保留旧名字给卡片迁移/授权清理使用，避免把备份落点误当成
+// 用户目录卡。未配置时返回空串。
 func (m *UpdateManager) BackupBaseDir() string {
 	base := strings.TrimSpace(GetConfig().BackupDir)
 	if base == "" {

@@ -1131,7 +1131,16 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cfg := GetConfig()
-		card := newDirectoryCard(filepath.Clean(path))
+		clean := filepath.Clean(path)
+		// 「添加」产生的是工作目录卡：不允许和已有工作目录卡互为父子。主目录/备份目录
+		// 不在 Cards 里，因此不受限制；备份目录和工作目录同路径也仍然允许。
+		if other, ok := findOverlappingCard(cfg.Cards, clean); ok {
+			writeErrU(w, http.StatusBadRequest, "err_dir_overlap",
+				"目录 %s 与已有目录 %s 是父子关系，不能再添加",
+				"path", clean, "existing", other.Path)
+			return
+		}
+		card := newDirectoryCard(clean)
 		cfg.Cards = append(cfg.Cards, card)
 		if err := SaveConfig(m.renv, &cfg, true); err != nil {
 			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
@@ -1142,7 +1151,7 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 
 	case p == "user-access" && r.Method == http.MethodDelete:
 		// 「移除卡片」：只删这一张。同一路径可能还有别的卡，所以按 id 定位；
-		// 仅当该路径已无任何卡片、且不是备份 base / 工作目录时，才撤销平台授权。
+		// 仅当该路径已无任何卡片、且不是备份落点 / 工作目录时，才撤销平台授权。
 		uid := getUIDFromRequest(r)
 		if uid <= 0 {
 			writeErrU(w, http.StatusBadRequest, "err_uid_missing", "无法获取当前用户 UID")
@@ -1202,7 +1211,34 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 // 「目录」页展示的是控制台自己的卡片表，不再直接等于平台的授权列表：平台授权只表示
 // 「这个目录本应用能读写」，而选择器每选一次目录就必然产生一条授权。若把授权直接当
 // 卡片，改一次备份目录就会凭空多出一张用户从没添加过的卡。卡片表让三个动作各自只做
-// 一件事：「添加」append 一张卡，「修改备份目录」只改 base，「移除」只删那一张。
+// 一件事：「添加」append 一张卡，「修改备份目录」只改备份落点，「移除」只删那一张。
+
+// backupDirsForGrantFilter 返回不应迁成卡片、也不应被 prune 撤销的平台授权路径：
+// 配置里的备份落点（1.0.29 起是 actual）以及当前实际落点（未配置时是默认目录）。
+// 两者都加是为了兼容升级前存 base 的旧配置和 actual 与新配置并存的情况。
+func (m *AdminMux) backupDirsForGrantFilter() []string {
+	if m.update == nil {
+		return nil
+	}
+	dirs := make([]string, 0, 3)
+	if base := m.update.BackupBaseDir(); base != "" {
+		dirs = append(dirs, base)
+	}
+	if actual := m.update.BackupDir(); actual != "" {
+		if !containsDir(dirs, actual) {
+			dirs = append(dirs, actual)
+		}
+		// 选择器通常授权的是用户选中的父目录，实际落点是它下面的 opencode备份。
+		// 把父目录也保护起来，避免升级/首次迁移时把这条授权变成一张多余卡片，或在
+		// prune 时撤销掉（父目录授权可能是子目录访问的来源）。
+		if filepath.Base(actual) == defaultBackupDirName {
+			if parent := filepath.Dir(actual); parent != actual && !containsDir(dirs, parent) {
+				dirs = append(dirs, parent)
+			}
+		}
+	}
+	return dirs
+}
 
 // ensureDirectoryCards 保证卡片表已初始化。首次调用时把平台上已有的授权迁移成卡片，
 // 避免升级后用户的目录卡凭空消失。
@@ -1219,13 +1255,10 @@ func (m *AdminMux) ensureDirectoryCards(uid int) ([]DirectoryCard, error) {
 	if err != nil {
 		return cfg.Cards, err
 	}
-	base := ""
-	if m.update != nil {
-		base = m.update.BackupBaseDir()
-	}
+	backupDirs := m.backupDirsForGrantFilter()
 	cards := make([]DirectoryCard, 0, len(paths))
 	for _, p := range paths {
-		if p == "" || samePath(p, base) {
+		if p == "" || containsDir(backupDirs, p) {
 			continue
 		}
 		// 1.0.21–1.0.24 记下的「仅为备份而授权」的旧目录不迁成卡片（除非它同时是
@@ -1247,7 +1280,7 @@ func (m *AdminMux) ensureDirectoryCards(uid int) ([]DirectoryCard, error) {
 	return cfg.Cards, nil
 }
 
-// pruneOrphanGrants 撤销平台授权里「既没有对应卡片、也不是备份 base / 工作目录」的目录。
+// pruneOrphanGrants 撤销平台授权里「既没有对应卡片、也不是备份落点 / 工作目录」的目录。
 //
 // 调用点：移除卡片后、修改备份目录后。撤销失败只记日志，授权会留在平台上，下次操作
 // 再试 —— 静默丢掉比多一条授权更糟。
@@ -1265,16 +1298,13 @@ func (m *AdminMux) pruneOrphanGrants(uid int) []string {
 		logWarn("[dirs] list user access failed, skip prune: %v", err)
 		return nil
 	}
-	base := ""
-	if m.update != nil {
-		base = m.update.BackupBaseDir()
-	}
+	backupDirs := m.backupDirsForGrantFilter()
 	revoked := []string{}
 	for _, p := range paths {
 		if p == "" || cardsHavePath(cfg.Cards, p) {
 			continue
 		}
-		if samePath(p, base) || samePath(p, cfg.Workspace) {
+		if containsDir(backupDirs, p) || samePath(p, cfg.Workspace) {
 			continue
 		}
 		ok, msg, err := m.fnos.DelUserAccessibleFolder(uid, p)
@@ -1729,6 +1759,7 @@ func (m *AdminMux) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		"server":   m.update.server.snapshot(),
 	})
 }
+
 // handleUpdateStream 通过 SSE 推送更新检测结果变更（opencode / 市场 / 增强插件三份）。
 func (m *AdminMux) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	setSSEHeaders(w)
@@ -1935,10 +1966,10 @@ func (m *AdminMux) handleOpencodeDataRestoreStatus(w http.ResponseWriter, r *htt
 
 // handleBackupDir 返回统一备份目录的实际路径（供前端转换语义路径）。
 //
-// 语义：配置里存的是用户选的目录，实际落点恒为 <所选目录>/opencode备份
-// （normalizeBackupDir，见 update.go）。GET 返回的是实际落点，前端直接展示；
-// 另带 base = 用户选的目录，前端用它把备份目录从已授权目录列表里排除
-// （选择器选目录时平台必然授权该目录，不过滤就会多出一张同路径的工作目录卡）。
+// 语义（1.0.29 起）：AppConfig.BackupDir 直接存实际落点，最后一级恒为 opencode备份
+// （normalizeBackupDir 对已是该名字的路径幂等）。选择器选 /a/b/c 时，前端先换算成
+// /a/b/c/opencode备份 再提交，后端也再做一次归一化；GET 返回实际落点，前端直接展示。
+// base 为兼容旧响应保留，现在与 path 相同。
 func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 	// POST 修改备份目录（空串 = 恢复默认）。修改时当场 mkdir + 写探测：备份包动辄
 	// 数百 MB，等用户点了「备份」才发现目录不可写是最差体验。改完把旧目录里的备份
@@ -1952,6 +1983,15 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 			writeErrU(w, http.StatusBadRequest, "err_config_format", "请求格式错误")
 			return
 		}
+		// 备份正在写 .part、或恢复/更新正在跑时不能搬目录；锁一直持到迁移与授权清理
+		// 结束，避免迁移过程中有新的备份写进旧目录。
+		unlock, err := m.update.beginBackupDirChange()
+		if err != nil {
+			writeErrFrom(w, err, http.StatusConflict)
+			return
+		}
+		defer unlock()
+
 		// 迁移源：保存前解析出的“当前实际落点”（未配置时就是默认目录）。
 		oldDir := m.update.BackupDir()
 		// 授权清理要用到调用方 uid（审计/撤销授权都按用户维度）。
@@ -1965,9 +2005,8 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 				writeErrU(w, http.StatusBadRequest, "err_backup_dir_absolute", "备份目录要填绝对路径（例如 /vol2/backup）")
 				return
 			}
-			// 配置里存用户选的目录，实际落点由 normalizeBackupDir 并上 opencode备份
-			// （见 update.go）：探测与建目录都针对真正的落点，才能挡住「父目录可写、
-			// 子目录建不出来」的情况。
+			// 选择器可能返回 /a/b/c，也可能直接返回 /a/b/c/opencode备份；normalize
+			// 对两种情况结果一致。配置、探测、授权保护都针对这个实际落点。
 			clean := filepath.Clean(path)
 			target := normalizeBackupDir(clean)
 			if err := os.MkdirAll(target, 0755); err != nil {
@@ -1980,7 +2019,7 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			os.Remove(probe)
-			next.BackupDir = clean
+			next.BackupDir = target
 		}
 		if err := SaveConfig(m.renv, &next, true); err != nil {
 			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
@@ -1991,7 +2030,7 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 		if oldDir != newDir {
 			moved, failed = m.update.MigrateBackups(oldDir, newDir)
 		}
-		// 把「既没有卡片、也不是 base / 工作目录」的授权撤掉：改备份目录后旧 base 就
+		// 把「既没有卡片、也不是备份落点 / 工作目录」的授权撤掉：改备份目录后旧目录就
 		// 成了孤儿，移除卡片后该路径也可能不再需要读写权限。
 		revoked := m.pruneOrphanGrants(uid)
 		if len(revoked) > 0 {
@@ -2033,4 +2072,36 @@ func containsDir(list []string, dir string) bool {
 		}
 	}
 	return false
+}
+
+// dirContainsPath 判断 child 是否在 parent 之下（不含相等）。用于「添加目录」时阻止
+// 同一批工作目录卡出现父子嵌套：/a 和 /a/b 同时存在会让 opencode 的目录入口互相包含，
+// 用户也分不清该选哪个。主目录/备份目录不是 Cards，不受这个限制。
+func dirContainsPath(parent, child string) bool {
+	parent, child = filepath.Clean(parent), filepath.Clean(child)
+	if parent == "" || child == "" || parent == child {
+		return false
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// pathsOverlap 判断两个目录是否存在父子关系（相等不算）。相等路径仍允许重复添加，
+// 保持旧版「同一路径可以有多张卡」的行为。
+func pathsOverlap(a, b string) bool {
+	return dirContainsPath(a, b) || dirContainsPath(b, a)
+}
+
+// findOverlappingCard 返回与新路径存在父子关系的第一张卡。只检查 Cards，不检查主目录
+// 或备份目录：后两者是固定角色，用户明确允许它们与工作目录相同/嵌套。
+func findOverlappingCard(cards []DirectoryCard, path string) (DirectoryCard, bool) {
+	for _, c := range cards {
+		if c.Path != "" && pathsOverlap(c.Path, path) {
+			return c, true
+		}
+	}
+	return DirectoryCard{}, false
 }
