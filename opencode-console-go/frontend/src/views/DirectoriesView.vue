@@ -28,7 +28,7 @@ import { icons } from '@/utils/icons'
 
 const store = useDirectoriesStore()
 const settings = useSettingsStore()
-const { cards, loading, convertedPaths } = storeToRefs(store)
+const { cards, loading, saving, convertedPaths } = storeToRefs(store)
 const toast = useToastStore()
 const { t } = useI18n()
 // 只观察备份是否在跑（页头小转圈）；进度/结果在 BackupDialog 内部。
@@ -60,6 +60,10 @@ const backupDirBusy = ref(false)
 // 独立 Web 弹窗通路里「这次授权是为了什么」：页面不刷新，弹窗回传时据此判断。
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
 let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
+
+// 「添加」正在进行（含打开原生选择器）时防重复点击；saving 由 store 提供，
+// 覆盖网页授权回跳后正在落盘的那一段。
+const addBusy = ref(false)
 
 // 移除卡片的确认弹窗状态（确认框由 ConfirmDialog 自己锁滚动/焦点）
 const removeDirDialogVisible = ref(false)
@@ -255,14 +259,23 @@ async function handleFnosAuthReturn(): Promise<boolean> {
 
   if (result.status === 'success') {
     // 这次授权是为了改备份目录：平台已把目录授权给本应用，这里把它设为备份目录。
+    // 回跳页面的卡片列表还没拉过，返回 false 让 onMounted 继续 store.load()。
     if (purpose === 'backup-dir' && result.path[0]) {
       await applyBackupDir(result.path[0])
-      return true
+      return false
+    }
+    if (!result.path[0]) {
+      toast.show(t('directory_auth_failed'), 'error')
+      return false
     }
     // 网页授权通路没有调用方：选中即视为「添加目录」，补一张卡片。
-    if (result.path[0] && !(await store.add(result.path[0]))) return true
-    toast.show(t('directory_auth_success'), 'success')
-    return true
+    if (await store.add(result.path[0])) {
+      toast.show(t('directory_auth_success'), 'success')
+      return true
+    }
+    // 添加失败时 store.add 已提示；返回 false 让 onMounted 拉一次完整列表，
+    // 避免页面停在只有主目录/备份目录、缺已有卡片的状态。
+    return false
   }
   if (result.status === 'cancel' || result.error === 'access_denied') {
     toast.show(t('directory_auth_cancel'), 'info')
@@ -287,9 +300,15 @@ async function handleAuthCallback(event: MessageEvent) {
         return
       }
       // 网页授权没有调用方：选中即视为「添加目录」，补一张卡片。
-      if (result.path?.[0]) await store.add(result.path[0])
-      else await store.load()
-      toast.show(t('directory_auth_success'), 'success')
+      if (result.path?.[0]) {
+        // add 失败时它自己已经弹过错误，这里不能再补一个「授权成功」。
+        if (await store.add(result.path[0])) {
+          toast.show(t('directory_auth_success'), 'success')
+        }
+        return
+      }
+      await store.load()
+      toast.show(t('directory_auth_updated'), 'success')
       return
     }
     popupPurpose = 'authorize'
@@ -348,11 +367,19 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   })
 }
 
-// 页头「添加」：选中目录后刷新授权列表。
+// 页头「添加」：选中目录后把卡片乐观插进列表，POST 在后台落盘。
 async function onAddDirClick() {
-  const picked = await openPicker('authorize')
-  if (picked && (await store.add(picked))) {
-    toast.show(t('directory_auth_success'), 'success')
+  if (addBusy.value || saving.value) return
+  addBusy.value = true
+  try {
+    const picked = await openPicker('authorize')
+    if (picked && (await store.add(picked))) {
+      toast.show(t('directory_auth_success'), 'success')
+    }
+  } catch (e) {
+    toast.show(uiErrText(e, t('common_op_failed')), 'error')
+  } finally {
+    addBusy.value = false
   }
 }
 
@@ -501,7 +528,17 @@ onBeforeUnmount(() => {
         ></span>
         {{ t('directory_backup') }}
       </button>
-      <button class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0" @click="onAddDirClick">{{ t('directory_add') }}</button>
+      <button
+        class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0"
+        :disabled="addBusy || saving"
+        @click="onAddDirClick"
+      >
+        <span
+          v-if="addBusy || saving"
+          class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
+        ></span>
+        {{ t('directory_add') }}
+      </button>
     </PageHeader>
 
     <!-- 工作目录已改、但正在运行的 opencode 还是旧目录（cwd 在 exec 时固定）：
@@ -570,7 +607,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="loading" class="col-span-full flex items-center justify-center py-16 text-ink-faint text-sm">
+      <div
+        v-if="loading && cards.length === 0"
+        class="col-span-full flex items-center justify-center py-16 text-ink-faint text-sm"
+      >
         <span class="w-4 h-4 rounded-full border-2 border-line border-t-brand animate-spin mr-2"></span>
         {{ t('directory_loading') }}
       </div>
@@ -585,7 +625,12 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else>
-        <div v-for="card in cards" :key="card.id" class="g-card g-card-hover p-4 flex flex-col">
+        <div
+          v-for="card in cards"
+          :key="card.id"
+          class="g-card g-card-hover p-4 flex flex-col"
+          :class="{ 'opacity-80': card.pending }"
+        >
           <div class="flex flex-col gap-1 min-w-0">
             <span class="font-mono text-sm text-ink dark:text-white break-all">{{ card.path }}</span>
             <span v-if="convertedPaths[card.path]" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">
@@ -600,22 +645,29 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-2 mt-auto pt-3 border-t border-line dark:border-[#2A2A32]">
-            <button class="g-btn-secondary h-8 px-3 text-xs" @click="openFileManager(card.path)">{{ t('directory_open') }}</button>
-            <button
-              v-if="!isWorkspace(card.path)"
-              class="g-btn-secondary h-8 px-3 text-xs"
-              :disabled="!!workspaceBusy"
-              :title="t('directory_workspace_hint')"
-              @click="setAsWorkspace(card.path)"
-            >{{ t('directory_workspace_set') }}</button>
-            <button
-              v-else
-              class="g-btn-secondary h-8 px-3 text-xs"
-              :disabled="!!workspaceBusy"
-              :title="t('directory_workspace_clear_hint')"
-              @click="clearWorkspace"
-            >{{ t('directory_workspace_clear') }}</button>
-            <button class="g-btn-danger h-8 px-3 text-xs" @click="onRemoveDirClick(card)">{{ t('directory_remove') }}</button>
+            <!-- 乐观卡片：POST 还没回来，先显示「保存中」，不给出会打空的操作按钮 -->
+            <span v-if="card.pending" class="inline-flex items-center gap-1 text-xs text-ink-faint">
+              <span class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"></span>
+              {{ t('directory_saving') }}
+            </span>
+            <template v-else>
+              <button class="g-btn-secondary h-8 px-3 text-xs" @click="openFileManager(card.path)">{{ t('directory_open') }}</button>
+              <button
+                v-if="!isWorkspace(card.path)"
+                class="g-btn-secondary h-8 px-3 text-xs"
+                :disabled="!!workspaceBusy"
+                :title="t('directory_workspace_hint')"
+                @click="setAsWorkspace(card.path)"
+              >{{ t('directory_workspace_set') }}</button>
+              <button
+                v-else
+                class="g-btn-secondary h-8 px-3 text-xs"
+                :disabled="!!workspaceBusy"
+                :title="t('directory_workspace_clear_hint')"
+                @click="clearWorkspace"
+              >{{ t('directory_workspace_clear') }}</button>
+              <button class="g-btn-danger h-8 px-3 text-xs" @click="onRemoveDirClick(card)">{{ t('directory_remove') }}</button>
+            </template>
           </div>
         </div>
       </template>

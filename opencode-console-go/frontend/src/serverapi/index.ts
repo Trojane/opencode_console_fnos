@@ -199,14 +199,11 @@ export interface WorkspaceInfo {
 // 目录页的一张卡片。id 与路径无关：同一路径可以有多张卡（例如既是工作目录
 // 又被备份目录用到），前端 v-for 的 key 与「移除这一张」都依赖它。
 export interface DirectoryCard {
-  id: string
-  path: string
-}
-
-export interface DirectoryCard {
   // 卡片标识：同一路径可以有多张卡，前端 v-for 的 key 与「移除这一张」都靠它。
   id: string
   path: string
+  // 仅前端使用：乐观插入、还在等 POST 落盘的卡片。服务端不会返回这个字段。
+  pending?: boolean
 }
 
 export interface OpencodeStatus {
@@ -468,6 +465,12 @@ async function requestWithHeaders<T>(path: string, init?: RequestInit, headers?:
   return data as T
 }
 
+// 前端拿不到真实 uid（恒为 0），fnOS 网关会在请求进入时覆盖 / 注入 X-Trim-Userid。
+// 不要主动发一个 0 过去：后端 getUIDFromRequest 只认 >0，直连时会被判成无效 uid。
+function fnosUIDHeaders(uid: number): Record<string, string> {
+  return uid > 0 ? { 'X-Trim-Userid': String(uid) } : {}
+}
+
 // --- DeepSeek 官方账号（控制台侧完成授权，见 backend/account.go） ---
 
 export interface AccountWallet {
@@ -628,7 +631,7 @@ export const api = {
     requestWithHeaders<{ ok: boolean; cards: DirectoryCard[]; paths: string[]; msg: string; error?: string; code?: string; params?: Record<string, string> }>(
       '/api/fnos/user-access',
       undefined,
-      { 'X-Trim-Userid': String(uid) }
+      fnosUIDHeaders(uid)
     ),
 
   // 「添加目录」：选择器已经完成平台授权，这里只登记一张卡片。
@@ -639,7 +642,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ path })
       },
-      { 'X-Trim-Userid': String(uid) }
+      fnosUIDHeaders(uid)
     ),
 
   // 「移除卡片」：传 id 精确删这一张；path 仅用于兼容没有 id 的旧调用。
@@ -650,7 +653,7 @@ export const api = {
         method: 'DELETE',
         body: JSON.stringify({ id: card.id, path: card.path })
       },
-      { 'X-Trim-Userid': String(uid) }
+      fnosUIDHeaders(uid)
     ),
   // 路径转换：通过后端代理调用 fnOS 的 trim.file.convertPath
   convertPath: (paths: string[], language?: string) =>

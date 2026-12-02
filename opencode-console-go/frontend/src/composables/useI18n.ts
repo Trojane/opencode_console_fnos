@@ -239,6 +239,7 @@ const zh = {
   // 资源页
   directory_title: '资源',
   directory_add: '添加',
+  directory_saving: '保存中…',
   directory_loading: '加载中…',
   directory_empty: '暂无已授权的目录',
   directory_empty_desc: '点击添加按钮授权你的飞牛目录。',
@@ -992,6 +993,7 @@ const en: Record<keyof typeof zh, string> = {
   // 资源页
   directory_title: 'Resources',
   directory_add: 'Add',
+  directory_saving: 'Saving…',
   directory_loading: 'Loading…',
   directory_empty: 'No authorized directories',
   directory_empty_desc: 'Click Add to authorize your fnOS directory.',
