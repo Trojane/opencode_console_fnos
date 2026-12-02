@@ -54,9 +54,9 @@ export const useDirectoriesStore = defineStore('directories', () => {
         return
       }
       cards.value = p.cards || []
-      if (cards.value.length > 0) {
-        await convertPaths(uniquePaths())
-      }
+      // 语义路径只是卡片上的辅助信息，不要 await：慢网络下一次转换可能好几秒，
+      // 期间加载态会把卡片整个挡住（模板里 loading 与卡片是 v-if/v-else）。
+      if (cards.value.length > 0) void convertPaths(uniquePaths())
     } catch (e) {
       toast.show(uiErrText(e, t('common_op_failed')), 'error')
     } finally {
@@ -102,7 +102,8 @@ export const useDirectoriesStore = defineStore('directories', () => {
         return false
       }
       cards.value = r.cards || []
-      await convertPaths(uniquePaths())
+      // 同上：先让卡片出现，语义路径在后台补
+      void convertPaths(uniquePaths())
       return true
     } catch (e) {
       toast.show(uiErrText(e, t('common_op_failed')), 'error')

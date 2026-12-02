@@ -129,8 +129,9 @@ async function loadHomeInfo() {
   if (!settings.runtime) await settings.load()
   const r = settings.runtime
   homeDir.value = r?.defaultHomeDir || ''
-  // 转换主目录的语义路径（它不一定在用户授权列表内，需单独转换）
-  if (homeDir.value) {
+  // 主目录的语义路径后端已经在 runtime 里给了，能省一次平台调用；只有缺失时才去转换。
+  homeDirConverted.value = r?.defaultHomeSemantic || ''
+  if (homeDir.value && !homeDirConverted.value) {
     try {
       const language = navigator.language || 'zh-CN'
       const res = await api.convertPath([homeDir.value], language)
@@ -154,16 +155,25 @@ async function confirmRemoveDir() {
   if (await store.remove(card)) await loadWorkspace()
 }
 
-// 拉取备份目录实际路径并转换语义路径
+// 拉取备份目录实际路径并转换语义路径。
+// 语义路径只是卡片上的辅助信息：转换失败（平台偶发慢/报错）不能把路径也清掉，
+// 否则备份卡会整张消失，用户以为备份目录没了。
 async function loadBackupDir() {
   try {
     const res = await api.backupDir()
     backupDirPath.value = res.path || ''
+  } catch {
+    backupDirPath.value = ''
+    backupDirConverted.value = ''
+    return
+  }
+  backupDirConverted.value = ''
+  if (!backupDirPath.value) return
+  try {
     const language = navigator.language || 'zh-CN'
     const converted = await api.convertPath([backupDirPath.value], language)
     backupDirConverted.value = converted?.result?.[0]?.semanticPath || ''
   } catch {
-    backupDirPath.value = ''
     backupDirConverted.value = ''
   }
 }
@@ -209,16 +219,21 @@ onMounted(async () => {
   // 后端可能正在跑一次备份（例如本页在上一次备份途中被刷新）：同步一次状态，
   // 页头转圈能接上；没有备份在跑时这次同步没有副作用。
   syncBackup()
+  // 消息回调先挂上：授权回跳/弹窗回传的判断不能因为下面的请求慢而丢掉。
+  window.addEventListener('message', handleAuthCallback)
+  // 主目录、备份目录、工作目录与「卡片列表」互不依赖，先并行发出去。
+  // 以前这里先 await 卡片列表（以及授权回跳时的 store.add + 路径转换），
+  // 慢网络下会把备份卡拖后好几秒才出现，页面看起来像少了张卡。
+  const homePromise = loadHomeInfo()
+  const backupPromise = loadBackupDir()
+  const workspacePromise = loadWorkspace()
   // 飞牛网页授权（App 内「独立 Web」通路）会整页跳回本页并带上结果参数：
   // 先消费结果（toast + 清地址栏），再照常拉列表。
   // 网页授权回跳时结果里带着「这次授权是为了什么」：添加目录就补卡，不能再走
   // 一次普通的 load（否则会把刚加的卡覆盖成旧列表）。
   const handled = await handleFnosAuthReturn()
   if (!handled) await store.load()
-  loadHomeInfo()
-  loadBackupDir()
-  loadWorkspace()
-  window.addEventListener('message', handleAuthCallback)
+  await Promise.allSettled([homePromise, backupPromise, workspacePromise])
 })
 
 // 解析平台授权页带回的 status / state / path。
