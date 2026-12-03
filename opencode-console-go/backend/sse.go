@@ -244,18 +244,18 @@ func readLogFile(path string) (content string, exists bool, err error) {
 func readLogSnapshot(path string) map[string]interface{} {
 	payload := map[string]interface{}{
 		"path":    path,
-		"exists":  path != "",
+		"exists":  false,
 		"content": "",
 	}
 	if path == "" {
 		return payload
 	}
-	content, _, err := readLogFile(path)
+	content, exists, err := readLogFile(path)
+	payload["exists"] = exists
 	if err != nil {
 		return payload
 	}
 	payload["content"] = content
-	payload["exists"] = true
 	return payload
 }
 
@@ -272,6 +272,8 @@ func readLogSnapshot(path string) map[string]interface{} {
 func (m *AdminMux) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	setSSEHeaders(w)
 	ctx := r.Context()
+	source := normalizeLogSource(r.URL.Query().Get("source"))
+	logPath := m.logPath(source)
 
 	_, viaGw := parseGatewayVisitor(r)
 	cw := &sseByteCounter{ResponseWriter: w}
@@ -296,7 +298,8 @@ func (m *AdminMux) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 	// 按「变了才发」的规则首帧永远不会发 —— 前端连路径都拿不到，只能显示
 	// 「日志文件不可用」。首帧是快照不是增量，无论内容如何都要发一次。
 	sendIfChanged := func(force bool) bool {
-		snap := readLogSnapshot(m.renv.LogFile)
+		snap := readLogSnapshot(logPath)
+		snap["source"] = source
 		content, _ := snap["content"].(string)
 		if !force && content == last {
 			return false

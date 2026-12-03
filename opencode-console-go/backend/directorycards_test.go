@@ -163,3 +163,31 @@ func TestFindOverlappingCard(t *testing.T) {
 		t.Error("same path must remain allowed (duplicate cards)")
 	}
 }
+
+// TestPathNeededByProtected 覆盖「移除卡片后是否还要保留平台授权」的判定：
+// 保护路径等于授权路径、或位于授权路径之下，都要保留；保护路径是父目录时
+// 不算 —— 父卡片已经覆盖子目录，子目录的独立授权可以撤销。
+func TestPathNeededByProtected(t *testing.T) {
+	cases := []struct {
+		name      string
+		path      string
+		protected []string
+		want      bool
+	}{
+		{"exact", "/vol1/1000/workspace", []string{"/vol1/1000/workspace"}, true},
+		{"trailing slash", "/vol1/1000/workspace/", []string{"/vol1/1000/workspace"}, true},
+		{"child card", "/vol1/1000", []string{"/vol1/1000/workspace"}, true},
+		{"deep child", "/vol1", []string{"/vol1/1000/workspace"}, true},
+		{"sibling prefix", "/vol1/1000", []string{"/vol1/1000x"}, false},
+		{"parent card", "/vol1/1000/workspace", []string{"/vol1/1000"}, false},
+		{"empty protected", "/vol1", []string{"", ""}, false},
+		{"empty path", "", []string{"/vol1"}, false},
+		{"root path", "/", []string{"/vol1/1000/workspace"}, true},
+		{"nil protected", "/vol1", nil, false},
+	}
+	for _, c := range cases {
+		if got := pathNeededByProtected(c.path, c.protected); got != c.want {
+			t.Errorf("%s: pathNeededByProtected(%q, %v) = %v, want %v", c.name, c.path, c.protected, got, c.want)
+		}
+	}
+}

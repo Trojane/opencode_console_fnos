@@ -29,6 +29,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
 ROOT = os.path.join(REPO, "opencode-console-fpk")
 
+# 打包前按 manifest 的 appname 生成 app/ui/config、共享目录名与入口名，
+# 保证 appname 只在 manifest 定义一次。
+sys.path.insert(0, HERE)
+import sync_ui_config
+
 # 固定 mtime（2026-11-26T00:00:00Z 附近）让重复构建产生相同字节。
 FIXED_MTIME = 1795619359
 PLATFORMS = ("x86", "arm")
@@ -38,7 +43,7 @@ parser.add_argument("--platform", choices=PLATFORMS, help="目标架构（默认
 parser.add_argument("--out-dir", default=os.environ.get("FPK_OUT_DIR") or os.path.abspath(os.path.join(REPO, "..")))
 args = parser.parse_args()
 
-manifest_text = open(os.path.join(ROOT, "manifest"), encoding="utf-8").read()
+manifest_text = sync_ui_config.sync(ROOT)
 version = (re.search(r"^version=(.+)$", manifest_text, re.M) or [None, "0.0.0"])[1].strip()
 declared_platform = (re.search(r"^platform=(.+)$", manifest_text, re.M) or [None, "x86"])[1].strip()
 platform = args.platform or declared_platform

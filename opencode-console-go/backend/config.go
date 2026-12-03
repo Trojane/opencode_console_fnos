@@ -165,11 +165,18 @@ type AppConfig struct {
 // 例外：pnpm 目录由 PNPM_HOME 单独指定，不在数据目录下。
 type RuntimeEnv struct {
 	// DataDir 是统一的后端数据目录（OPENCODE_DATA_DIR，默认取平台变量 TRIM_PKGVAR）。
-	DataDir      string
-	ConfigFile   string // DataDir/config.json
-	AdminSock    string
-	AdminBaseURL string
-	LogFile      string // DataDir/opencode.log
+	DataDir        string
+	ConfigFile     string // DataDir/config.json
+	AdminSock      string
+	AdminBaseURL   string
+	AdminBaseAlias string // 可选的网关前缀别名（如 /app/<appname>/console）
+	// OpencodeSock/OpencodeBaseURL 是独立的 opencode 入口（第二个 unix socket）；
+	// 为空时退回旧行为：opencode 挂在控制台入口的 <AdminBaseURL>/opencode 下。
+	OpencodeSock      string
+	OpencodeBaseURL   string
+	OpencodeBaseAlias string
+	LogFile           string // DataDir/opencode.log（运行日志，轮转）
+	OpsLogFile        string // DataDir/operations.log（操作审计，JSONL，轮转）
 	// PidFile 是控制台自身的 PID 文件路径（DataDir/opencode-console.pid）；
 	// OpencodePidFile 是 opencode 服务进程的 PID 文件路径（DataDir/opencode.pid）。二者用途不同：
 	// 前者标识控制台进程，opencode 装插件自重启等场景下保持不变；后者跟随 opencode 实时
@@ -182,7 +189,7 @@ type RuntimeEnv struct {
 	Path            string
 	Home            string
 	// DefaultWorkspace 是「配置里没有工作目录」时的默认值：数据共享目录下的
-	// opencode-console/workspace（由 cmd/main 通过 OPENCODE_DEFAULT_WORKSPACE 注入）。
+	// fun.baozai.oc/workspace（由 cmd/main 通过 OPENCODE_DEFAULT_WORKSPACE 注入）。
 	// 注意仍然**不回退**到应用安装目录（target 是只读代码目录）。
 	DefaultWorkspace string
 	// OpencodeHome 是 opencode 的**数据根**（`$DSH_HOME`，opencode 自己解析为「显式配置 > $DSH_HOME >
@@ -259,25 +266,30 @@ func loadRuntimeEnv() RuntimeEnv {
 	quickCmdsFile := quickCmdsFileFor(dataDir)
 	sessionDir := sessionDirFor(dataDir)
 	return RuntimeEnv{
-		DataDir:          dataDir,
-		ConfigFile:       filepath.Join(dataDir, "config.json"),
-		AdminSock:        envOr("OPENCODE_ADMIN_SOCK", filepath.Join(appDest, "app.sock")),
-		AdminBaseURL:     envOr("OPENCODE_ADMIN_BASEURL", "/app/OpenCode"),
-		LogFile:          filepath.Join(dataDir, "opencode.log"),
-		PidFile:          filepath.Join(dataDir, "opencode-console.pid"),
-		OpencodePidFile:  filepath.Join(dataDir, "opencode.pid"),
-		TRIMApiToken:     os.Getenv("TRIM_API_TOKEN"),
-		TRIMAppDest:      appDest,
-		TRIMAppName:      appName,
-		Path:             os.Getenv("PATH"),
-		Home:             home,
-		DefaultWorkspace: os.Getenv("OPENCODE_DEFAULT_WORKSPACE"),
-		OpencodeHome:     opencodeHome,
-		PnpmHome:         os.Getenv("PNPM_HOME"),
-		Lang:             os.Getenv("TRIM_SYS_LANGUAGE"),
-		QuickCmdsFile:    quickCmdsFile,
-		SessionDir:       sessionDir,
-		OpencodeEnvFile:  filepath.Join(dataDir, opencodeEnvFileName),
+		DataDir:           dataDir,
+		ConfigFile:        filepath.Join(dataDir, "config.json"),
+		AdminSock:         envOr("OPENCODE_ADMIN_SOCK", filepath.Join(appDest, "app.sock")),
+		AdminBaseURL:      envOr("OPENCODE_ADMIN_BASEURL", "/app/OpenCode"),
+		AdminBaseAlias:    envOr("OPENCODE_ADMIN_ALIAS", ""),
+		OpencodeSock:      envOr("OPENCODE_OPENCODE_SOCK", ""),
+		OpencodeBaseURL:   envOr("OPENCODE_OPENCODE_BASEURL", ""),
+		OpencodeBaseAlias: envOr("OPENCODE_OPENCODE_ALIAS", ""),
+		LogFile:           filepath.Join(dataDir, "opencode.log"),
+		OpsLogFile:        filepath.Join(dataDir, "operations.log"),
+		PidFile:           filepath.Join(dataDir, "opencode-console.pid"),
+		OpencodePidFile:   filepath.Join(dataDir, "opencode.pid"),
+		TRIMApiToken:      os.Getenv("TRIM_API_TOKEN"),
+		TRIMAppDest:       appDest,
+		TRIMAppName:       appName,
+		Path:              os.Getenv("PATH"),
+		Home:              home,
+		DefaultWorkspace:  os.Getenv("OPENCODE_DEFAULT_WORKSPACE"),
+		OpencodeHome:      opencodeHome,
+		PnpmHome:          os.Getenv("PNPM_HOME"),
+		Lang:              os.Getenv("TRIM_SYS_LANGUAGE"),
+		QuickCmdsFile:     quickCmdsFile,
+		SessionDir:        sessionDir,
+		OpencodeEnvFile:   filepath.Join(dataDir, opencodeEnvFileName),
 		// 主密钥：优先 OPENCODE_MASTER_KEY（外部注入的 32 字节 base64/hex），
 		// 否则用数据目录里的 master.key（缺失时自动生成 0600）。
 		MasterKey:     os.Getenv("OPENCODE_MASTER_KEY"),
@@ -565,6 +577,7 @@ func GetConfig() AppConfig {
 //     否则 A 的请求可能把 B 的配置写盘（自己的改动静默丢失）；
 //   - 临时文件必须唯一（os.CreateTemp），不能共用一个 <config>.tmp —— 否则两个保存
 //     交错时，后一个 rename 会把前一个写到一半的字节改名成正式配置。
+//
 // slowConfigSave：保存配置超过这个时长就记一行日志。写配置带 fsync，正常只要
 // 几毫秒；存储慢时这里会成为「添加/移除目录要等 10 秒」的根源，要能从日志里看到。
 const slowConfigSave = 500 * time.Millisecond

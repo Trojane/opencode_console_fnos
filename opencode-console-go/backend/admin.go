@@ -83,7 +83,10 @@ func newAdminMux(renv *RuntimeEnv, opencode *OpencodeManager, auth *Auth, upd *U
 	// 注意：这里的 "/opencode" 是**控制台 entry 下的子路径**，不是另一个网关入口——
 	// 网关只看 gatewayPrefix（/app/OpenCode），整条 opencode 流量都由 app.sock 承接。
 	if auth != nil && opencode != nil {
-		opencodeBase := strings.TrimRight(renv.AdminBaseURL, "/") + "/opencode"
+		opencodeBase := strings.TrimRight(renv.OpencodeBaseURL, "/")
+		if opencodeBase == "" {
+			opencodeBase = strings.TrimRight(renv.AdminBaseURL, "/") + "/opencode"
+		}
 		// withAccount 与 TCP 根挂载线保持一致：反代线自留 /oauth/callback（见
 		// account.go 的 accountCallbackMountPaths），不让账号登录回调落到 opencode。
 		m.opencodeUI = newReverseProxyMount(auth, opencode, boot, opencodeBase, true).withAccount(m)
@@ -406,6 +409,13 @@ func firstHeaderValue(v string) string {
 // → http://192.168.1.111:5666/app/OpenCode/opencode
 //
 // 拿不到访问地址（无 Origin/Referer/Host）时返回空串，由前端退回浏览器自身地址。
+func (m *AdminMux) opencodeEntryURL() string {
+	if m.opencodeUI != nil {
+		return m.opencodeUI.mount.dir()
+	}
+	return strings.TrimRight(m.renv.AdminBaseURL, "/") + "/opencode/"
+}
+
 func (m *AdminMux) fnosEntryURL(r *http.Request) string {
 	base := strings.TrimRight(m.renv.AdminBaseURL, "/")
 	if base == "" {
@@ -444,7 +454,7 @@ func (m *AdminMux) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			// 控制台入口下的 opencode 反代路径（/app/OpenCode/opencode/）。「飞牛入口」用它。
 			// 网关只看到控制台这一个入口前缀（/app/OpenCode），opencode 是它下面的子路径，
 			// 不再有独立的 opencode 网关入口（独立 socket 那条线已移除）。
-			"consoleOpencodeURL": strings.TrimRight(m.renv.AdminBaseURL, "/") + "/opencode/",
+			"consoleOpencodeURL": m.opencodeEntryURL(),
 			// 当前访问环境下的「飞牛入口」地址；推不出（拿不到访问地址）时为空。
 			"fnosEntryURL": m.fnosEntryURL(r),
 			// 当前 node（平台经 PATH 提供的 node24）自身的堆上限（MB，由
@@ -466,6 +476,7 @@ type saveSettingsReq struct {
 }
 
 func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
+	auditDescribe(r, "config.save", "")
 	var req saveSettingsReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Config == nil {
 		writeErrU(w, http.StatusBadRequest, "err_config_format", "配置格式错误")
@@ -649,6 +660,7 @@ func (m *AdminMux) handleSetWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws := strings.TrimSpace(req.Path)
+	auditDescribe(r, "workspace.set", ws)
 	if ws == "" {
 		writeErrU(w, http.StatusBadRequest, "err_workspace_empty", "工作目录不能为空")
 		return
@@ -661,30 +673,49 @@ func (m *AdminMux) handleSetWorkspace(w http.ResponseWriter, r *http.Request) {
 	// 与卡片表的读改写互斥：pruneOrphanGrants 撤销授权前在锁内看「是不是工作目录」，
 	// 这里改 Workspace 也要在同一把锁下提交，避免判断与撤销之间插进一次改动。
 	m.cardsMu.Lock()
-	defer m.cardsMu.Unlock()
+	old := m.opencode.workspaceDir()
 	next := GetConfig()
 	next.Workspace = ws
 	if err := SaveConfig(m.renv, &next, true); err != nil {
+		m.cardsMu.Unlock()
 		writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 		return
 	}
+	m.cardsMu.Unlock()
+	// opencode 会把每个 cwd 记住成 project；切走后旧 project 不会自己消失。
+	// 归档旧目录、恢复新目录，让它的项目列表和当前工作目录保持一致。
+	m.opencode.archiveOpencodeWorkspaceProjects(old, ws)
 	logInfo("[workspace] opencode working directory set to %s", ws)
 	writeJSON(w, m.opencode.WorkspaceInfo())
 }
 
 // handleClearWorkspace 取消工作目录（DELETE /api/workspace）。
-// 清空后 opencode 不会启动（没有工作目录），必须先重新选择；不再回退到应用安装目录。
+// 清空后实际生效的是默认 workspace（@appshare/fun.baozai.oc/workspace）；
+// opencode 下次启动会切回该目录，项目列表也恢复默认项目。
 func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) {
+	auditDescribe(r, "workspace.clear", "")
 	m.cardsMu.Lock()
-	defer m.cardsMu.Unlock()
+	old := m.opencode.workspaceDir()
 	next := GetConfig()
-	if next.Workspace != "" {
+	changed := next.Workspace != ""
+	if changed {
 		next.Workspace = ""
 		if err := SaveConfig(m.renv, &next, true); err != nil {
+			m.cardsMu.Unlock()
 			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 			return
 		}
-		logInfo("[workspace] opencode working directory cleared; opencode will not start until a new one is chosen")
+	}
+	m.cardsMu.Unlock()
+	if changed {
+		// 清空后实际生效的是默认 workspace；旧目录的 project 归档，默认目录恢复可见。
+		def := cleanProjectPath(m.renv.DefaultWorkspace)
+		if old != "" && !samePath(old, def) {
+			m.opencode.archiveOpencodeWorkspaceProjects(old, def)
+		} else {
+			m.opencode.archiveOpencodeWorkspaceProjects("", def)
+		}
+		logInfo("[workspace] opencode working directory cleared; fallback to default workspace")
 	}
 	writeJSON(w, m.opencode.WorkspaceInfo())
 }
@@ -712,7 +743,8 @@ func (m *AdminMux) rebindProxyPort(port int) error {
 
 // handleGetLogs 读取日志文件内容并返回给前端。
 func (m *AdminMux) handleGetLogs(w http.ResponseWriter, r *http.Request) {
-	path := m.renv.LogFile
+	source := normalizeLogSource(r.URL.Query().Get("source"))
+	path := m.logPath(source)
 	if path == "" {
 		writeErrU(w, http.StatusNotFound, "err_log_not_configured", "日志文件未配置")
 		return
@@ -722,10 +754,9 @@ func (m *AdminMux) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 		writeErrU(w, http.StatusInternalServerError, "err_log_read_failed", "读取日志失败: %s", "detail", err.Error())
 		return
 	}
-	writeJSON(w, map[string]interface{}{"ok": true, "path": path, "content": content, "exists": exists})
+	writeJSON(w, map[string]interface{}{"ok": true, "source": source, "path": path, "content": content, "exists": exists})
 }
 
-// handleDownloadLog 以附件形式下发日志原文件，供前端“导出”按钮下载。
 // clientLogEntry 是一条**结构化**的前端日志（2.3.12 起）：
 //
 //	l = info | warn | error —— 决定日志行的等级与日志页颜色；
@@ -855,10 +886,16 @@ func (m *AdminMux) handleClientLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"ok": true, "lines": wrote})
 }
 
+// handleDownloadLog 以附件形式下发日志原文件，供前端“导出”按钮下载。
 func (m *AdminMux) handleDownloadLog(w http.ResponseWriter, r *http.Request) {
-	path := m.renv.LogFile
+	source := normalizeLogSource(r.URL.Query().Get("source"))
+	path := m.logPath(source)
 	if path == "" {
 		writeErrU(w, http.StatusNotFound, "err_log_not_configured", "日志文件未配置")
+		return
+	}
+	if name := r.URL.Query().Get("name"); name != "" {
+		m.handleLogArchive(w, r)
 		return
 	}
 	data, err := os.ReadFile(path)
@@ -881,6 +918,7 @@ func (m *AdminMux) handleDownloadLog(w http.ResponseWriter, r *http.Request) {
 // 概览页停止/重启现在总是二次确认，不再探测 agent 任务是否繁忙。
 
 func (m *AdminMux) handleOpencodeStart(w http.ResponseWriter, r *http.Request) {
+	auditDescribe(r, "opencode.start", m.opencode.selectedOpencodeVersion())
 	if m.opencode.Running() {
 		writeErrU(w, http.StatusConflict, "err_opencode_running", "opencode 已在运行")
 		return
@@ -903,6 +941,7 @@ func (m *AdminMux) handleOpencodeStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *AdminMux) handleOpencodeStop(w http.ResponseWriter, r *http.Request) {
+	auditDescribe(r, "opencode.stop", "")
 	if err := m.opencode.Stop(); err != nil {
 		writeErrU(w, http.StatusInternalServerError, "err_opencode_stop_failed", "停止失败: %s", "detail", err.Error())
 		return
@@ -927,6 +966,7 @@ func (m *AdminMux) restartOpencode() error {
 
 // handleOpencodeRestart 重启 opencode 服务（先停止再启动）。
 func (m *AdminMux) handleOpencodeRestart(w http.ResponseWriter, r *http.Request) {
+	auditDescribe(r, "opencode.restart", "")
 	if err := m.restartOpencode(); err != nil {
 		// 没装任何版本时 restartOpencode 会带着英文 errNoOpencodeVersion 返回；
 		// 那是给日志看的（AGENTS 规则 7），给用户的必须是可直接照做的中文指引。
@@ -959,6 +999,7 @@ func (m *AdminMux) defaultHomeSemantic() string {
 // 打包在服务端的 goroutine 里进行，本接口立刻返回 —— 弹窗关闭、页面刷新都不会终止它；
 // 进度由前端轮询 /api/opencode/backup/status 得到，取消走 /api/opencode/backup/cancel。
 func (m *AdminMux) handleOpencodeBackup(w http.ResponseWriter, r *http.Request) {
+	auditDescribe(r, "backup.create", "")
 	if err := m.update.BackupOpencodeData(); err != nil {
 		// 拒绝原因已由 BackupOpencodeData 写进日志（含实际查找过的目录与当前选中版本）；
 		// 这里只负责把 code 送回前端换成对应语言的提示。
@@ -1147,6 +1188,7 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 		defer m.cardsMu.Unlock()
 		cfg := GetConfig()
 		clean := filepath.Clean(path)
+		auditDescribe(r, "directory.add", clean)
 		// 「添加」产生的是工作目录卡：不允许和已有工作目录卡互为父子。主目录/备份目录
 		// 不在 Cards 里，因此不受限制；备份目录和工作目录同路径也仍然允许。
 		if other, ok := findOverlappingCard(cfg.Cards, clean); ok {
@@ -1181,14 +1223,15 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		m.cardsMu.Lock()
-		defer m.cardsMu.Unlock()
 		cfg := GetConfig()
 		idx := findCardIndex(cfg.Cards, body.ID, body.Path)
 		if idx < 0 {
+			m.cardsMu.Unlock()
 			writeJSON(w, map[string]interface{}{"ok": false, "error": "卡片不存在，可能已被移除", "code": "err_dir_card_not_found"})
 			return
 		}
 		card := cfg.Cards[idx]
+		auditDescribe(r, "directory.remove", card.Path)
 		// 复制到新切片，不原地搬移：cfg.Cards 与全局配置共用底层数组，原地 append
 		// 会在 SaveConfig 之前就改掉别的请求手里那份列表。
 		next := make([]DirectoryCard, 0, len(cfg.Cards)-1)
@@ -1203,12 +1246,31 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			workspaceCleared = true
 		}
 		if err := SaveConfig(m.renv, &cfg, true); err != nil {
+			m.cardsMu.Unlock()
 			writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 			return
 		}
+		// 只有该路径已无卡片、且不是当前实际生效的工作目录时，才归档它的
+		// opencode 项目；删除工作目录最后一张卡时，恢复默认目录的项目。
+		archivePath := ""
+		if workspaceCleared {
+			def := cleanProjectPath(m.renv.DefaultWorkspace)
+			if !samePath(card.Path, def) {
+				archivePath = card.Path
+			}
+		} else if !cardsHavePath(cfg.Cards, card.Path) &&
+			!samePath(card.Path, m.opencode.workspaceDir()) {
+			archivePath = card.Path
+		}
+		m.cardsMu.Unlock()
 		// 撤销孤儿授权要调平台（trim.file.*，平台慢/卡住时最长等 10 秒），不能挡住
-		// 「移除」的响应：卡片已删、配置已落盘，授权清理放后台做，结果只记日志。
+		// 「移除」的响应：卡片已删、配置已落盘，授权清理和项目归档放后台做。
 		go func() {
+			if workspaceCleared {
+				m.opencode.archiveOpencodeWorkspaceProjects(archivePath, m.renv.DefaultWorkspace)
+			} else if archivePath != "" {
+				m.opencode.archiveOpencodeWorkspaceProjects(archivePath, "")
+			}
 			revoked := m.pruneOrphanGrants(uid)
 			logInfo("[dirs] removed card %s (%s), revoked %v", card.ID, card.Path, revoked)
 		}()
@@ -1272,7 +1334,7 @@ const dirMigrationTimeout = 3 * time.Second
 
 const (
 	dirMigrationRetryDelay = 5 * time.Second
-	dirMigrationRetryMax    = 3
+	dirMigrationRetryMax   = 3
 )
 
 // ensureDirectoryCards 保证卡片表已初始化。首次调用时把平台上已有的授权迁移成卡片，
@@ -1360,6 +1422,46 @@ func (m *AdminMux) retryDirectoryMigration(uid int) {
 	}
 }
 
+// pathNeededByProtected 判断 path 是否仍被某个保护路径使用：保护路径可以等于 path，
+// 也可以位于 path 之下（例如只剩 /a/b 卡片时，/a 的授权仍要保留给子目录用）。
+// 反过来，保护路径是 path 的父目录时不算 —— 父卡片已经覆盖了子目录。
+func pathNeededByProtected(path string, protected []string) bool {
+	if path == "" {
+		return false
+	}
+	for _, p := range protected {
+		if p == "" {
+			continue
+		}
+		if samePath(p, path) || dirContainsPath(path, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// grantPathInUse 汇总主目录、备份目录、工作目录和剩余卡片，判断平台授权 path
+// 是否还能被其中任意一个使用。主目录/备份目录/工作目录不在 Cards 里，必须单独保护。
+func (m *AdminMux) grantPathInUse(path string, cfg AppConfig) bool {
+	protected := make([]string, 0, len(cfg.Cards)+5)
+	if m.opencode != nil {
+		if home := m.opencode.effectiveHome(); home != "" {
+			protected = append(protected, home)
+		}
+	}
+	protected = append(protected, m.backupDirsForGrantFilter()...)
+	if m.renv != nil && m.renv.DefaultWorkspace != "" {
+		protected = append(protected, m.renv.DefaultWorkspace)
+	}
+	if cfg.Workspace != "" {
+		protected = append(protected, cfg.Workspace)
+	}
+	for _, c := range cfg.Cards {
+		protected = append(protected, c.Path)
+	}
+	return pathNeededByProtected(path, protected)
+}
+
 // pruneOrphanGrants 撤销平台授权里「既没有对应卡片、也不是备份落点 / 工作目录」的目录。
 //
 // 调用点：移除卡片后、修改备份目录后。撤销失败只记日志，授权会留在平台上，下次操作
@@ -1390,8 +1492,7 @@ func (m *AdminMux) pruneOrphanGrants(uid int) []string {
 		// 单次撤销限时 dirMigrationTimeout：平台卡住时锁最多被占这么久。
 		m.cardsMu.Lock()
 		cur := GetConfig()
-		if cardsHavePath(cur.Cards, p) ||
-			containsDir(m.backupDirsForGrantFilter(), p) || samePath(p, cur.Workspace) {
+		if m.grantPathInUse(p, cur) {
 			m.cardsMu.Unlock()
 			continue
 		}
@@ -1464,38 +1565,42 @@ func (m *AdminMux) buildHandler() http.Handler {
 		// 控制台入口下的 opencode 反代先于 baseurl 剥离：它的 mount 是完整浏览器路径
 		// （/app/OpenCode/opencode），由反代自己剥离；交给它之前不能先把 base 去掉。
 		if m.opencodeUI != nil {
-			opencode := base + "/opencode"
-			if r.URL.Path == opencode || strings.HasPrefix(r.URL.Path, opencode+"/") {
+			opencode := strings.TrimRight(m.opencodeUI.mount.prefix, "/")
+			if opencode != "" && (r.URL.Path == opencode || strings.HasPrefix(r.URL.Path, opencode+"/")) {
 				m.opencodeUI.ServeHTTP(w, r)
 				return
 			}
-			// 兼容网关先把控制台 baseurl 剥掉再转发的部署：补回完整路径后交给反代。
-			if base != "" && (r.URL.Path == "/opencode" || strings.HasPrefix(r.URL.Path, "/opencode/")) {
-				r2 := r.Clone(r.Context())
-				r2.URL.Path = base + r.URL.Path
-				// RawPath 是转义形态：opencode 的插件 bundle 路径里带 %2F / %2C，剥掉它
-				// 会让反代按解码后的 Path 重新拼 URI，段的边界就变了（见 proxy.go
-				// stripMount 对 RawPath 的处理）。与 Path 一起补前缀。
-				if raw := r.URL.RawPath; raw != "" && strings.HasPrefix(raw, "/opencode") {
-					r2.URL.RawPath = base + raw
-				} else {
-					r2.URL.RawPath = ""
+			// 旧路径：控制台 base 下的 /opencode，或网关剥掉 base 后只剩 /opencode。
+			// 独立 opencode 入口启用后，统一重定向到该入口（保留方法与转义路径）。
+			for _, legacy := range []string{strings.TrimRight(base, "/") + "/opencode", "/opencode"} {
+				if legacy == "" || legacy == opencode || (r.URL.Path != legacy && !strings.HasPrefix(r.URL.Path, legacy+"/")) {
+					continue
 				}
-				m.opencodeUI.ServeHTTP(w, r2)
+				if opencode == "" {
+					break
+				}
+				suffix := strings.TrimPrefix(r.URL.EscapedPath(), legacy)
+				target := opencode + suffix
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				code := http.StatusMovedPermanently
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					code = http.StatusPermanentRedirect
+				}
+				http.Redirect(w, r, target, code)
 				return
 			}
 			// 旧路径 /gui 已被 /opencode 取代：永久重定向，避免旧书签/旧缓存页 404。
-			// 两种写法（带 base 与网关已剥 base）都认，重定向目标始终是浏览器可见地址。
-			// 非 GET/HEAD 用 308：旧的 opencode 页面会把相对路径的 POST 发到 /gui/…，
-			// 301 会把它们降级成 GET（方法+请求体一起丢），308 原样保留。
 			for _, legacy := range []string{base + "/gui", "/gui"} {
 				if r.URL.Path != legacy && !strings.HasPrefix(r.URL.Path, legacy+"/") {
 					continue
 				}
-				// 用 EscapedPath 拼子路径，避免 %2F 这类转义在 301 目标里被解码后
-				// 改变段结构（与 stripMount 保持同一口径）。
 				suffix := strings.TrimPrefix(r.URL.EscapedPath(), legacy)
-				target := base + "/opencode" + suffix
+				target := opencode + suffix
+				if opencode == "" {
+					target = base + "/opencode" + suffix
+				}
 				if r.URL.RawQuery != "" {
 					target += "?" + r.URL.RawQuery
 				}
@@ -1588,6 +1693,10 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.handleLogsStream(w, r)
 		case p == "/api/logs/download" && r.Method == http.MethodGet:
 			m.handleDownloadLog(w, r)
+		case p == "/api/logs/archives" && r.Method == http.MethodGet:
+			m.handleLogArchives(w, r)
+		case p == "/api/logs/archive" && r.Method == http.MethodGet:
+			m.handleLogArchive(w, r)
 		case p == "/api/logs/client" && r.Method == http.MethodPost:
 			m.handleClientLog(w, r)
 		// 模型供应商（控制台插件 opencode-fnos-provider 的后端，见 providers.go）：
@@ -1647,7 +1756,44 @@ func (m *AdminMux) buildHandler() http.Handler {
 			m.serveSPA(w, r, spaPath(p))
 		}
 	})
-	return logAPIFailures(base, mux)
+	return auditMiddleware(logAPIFailures(base, aliasHandler(m.renv.AdminBaseAlias, base, mux)))
+}
+
+// aliasHandler 把网关前缀（gatewayPrefix）别名改写成应用实际使用的 base URL。
+// 飞牛网关可能按浏览器 URL 转发，也可能按 gatewayPrefix 转发；两种路径都接受。
+func aliasHandler(alias, base string, h http.Handler) http.Handler {
+	alias = strings.TrimRight(strings.TrimSpace(alias), "/")
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if alias == "" || base == "" || alias == base {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		suffix, ok := stripPathPrefix(r.URL.Path, alias)
+		if !ok {
+			h.ServeHTTP(w, r)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = base + suffix
+		if raw := r.URL.RawPath; raw != "" {
+			if rawSuffix, ok := stripPathPrefix(raw, alias); ok {
+				r2.URL.RawPath = base + rawSuffix
+			} else {
+				r2.URL.RawPath = ""
+			}
+		}
+		h.ServeHTTP(w, r2)
+	})
+}
+
+func stripPathPrefix(p, prefix string) (string, bool) {
+	if p == prefix {
+		return "", true
+	}
+	if strings.HasPrefix(p, prefix+"/") {
+		return p[len(prefix):], true
+	}
+	return "", false
 }
 
 // statusBodyCap 是失败审计截留响应体的上限：错误 body 很短（code + 一句话），
@@ -1775,6 +1921,35 @@ func spaPath(p string) string {
 		return "/index.html"
 	}
 	return p
+}
+
+// serveOpencodeSocket 启动独立的 opencode 入口 socket。为空时表示沿用旧部署：
+// opencode 仍挂在控制台入口的 <AdminBaseURL>/opencode 下，不额外监听。
+func serveOpencodeSocket(m *AdminMux) error {
+	if m.opencodeUI == nil || strings.TrimSpace(m.renv.OpencodeSock) == "" {
+		return nil
+	}
+	renv := m.renv
+	os.Remove(renv.OpencodeSock)
+	if dir := filepath.Dir(renv.OpencodeSock); dir != "." {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+	}
+	ln, err := netListen("unix", renv.OpencodeSock)
+	if err != nil {
+		return err
+	}
+	if e := os.Chmod(renv.OpencodeSock, 0660); e != nil {
+		logError("[admin] chmod socket %s: %v", renv.OpencodeSock, e)
+	}
+	h := aliasHandler(renv.OpencodeBaseAlias, strings.TrimRight(renv.OpencodeBaseURL, "/"), m.opencodeUI)
+	srv := &http.Server{Handler: withRecover(h)}
+	go func() {
+		<-stopCh
+		srv.Close()
+	}()
+	return srv.Serve(ln)
 }
 
 func serveAdminSocket(m *AdminMux) error {
@@ -2028,6 +2203,7 @@ func (m *AdminMux) handleDeleteOpencodeDataBackup(w http.ResponseWriter, r *http
 		writeErrU(w, http.StatusBadRequest, "err_need_name", "缺少 name")
 		return
 	}
+	auditDescribe(r, "backup.delete", body.Name)
 	if err := m.update.DeleteOpencodeDataBackup(body.Name); err != nil {
 		writeErr(w, err.Error(), http.StatusBadRequest)
 		return
@@ -2046,6 +2222,7 @@ func (m *AdminMux) handleOpencodeDataRestore(w http.ResponseWriter, r *http.Requ
 		writeErrU(w, http.StatusBadRequest, "err_need_name", "缺少 name")
 		return
 	}
+	auditDescribe(r, "backup.restore", body.Name)
 	dir := m.update.backupDir()
 	fullPath := filepath.Join(dir, body.Name)
 	if err := m.update.RestoreOpencodeData(fullPath); err != nil {
@@ -2080,6 +2257,7 @@ func (m *AdminMux) handleBackupDir(w http.ResponseWriter, r *http.Request) {
 			writeErrU(w, http.StatusBadRequest, "err_config_format", "请求格式错误")
 			return
 		}
+		auditDescribe(r, "backup.dir", strings.TrimSpace(req.Path))
 		// 备份正在写 .part、或恢复/更新正在跑时不能搬目录；锁一直持到迁移与授权清理
 		// 结束，避免迁移过程中有新的备份写进旧目录。
 		unlock, err := m.update.beginBackupDirChange()

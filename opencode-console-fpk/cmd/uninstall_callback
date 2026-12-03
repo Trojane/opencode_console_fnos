@@ -29,7 +29,7 @@ case "$ACTION" in
 esac
 
 APP_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd || echo "")
-APP_NAME="${TRIM_APPNAME:-opencodeconsole}"
+APP_NAME="${TRIM_APPNAME:-fun.baozai.oc}"
 
 # 逐个候选路径尝试。卸载时 TRIM_PKGVAR 不一定注入，必须能从脚本自身位置
 # （app>/cmd/..）和标准安装路径推出来。
@@ -116,8 +116,8 @@ if [ -n "$SHARES" ]; then
   IFS="$OLD_IFS"
 fi
 # 卸载时平台不一定注入该变量，按标准共享路径再找一次。
-for sh in /vol*/@appshare/opencode-console /vol*/@appshare/opencodeconsole \
-          "/var/apps/$APP_NAME/share/opencode-console" "/var/apps/$APP_NAME/shares/opencode-console"; do
+for sh in /vol*/@appshare/$APP_NAME \
+          "/var/apps/$APP_NAME/share/$APP_NAME" "/var/apps/$APP_NAME/shares/$APP_NAME"; do
   [ -d "$sh" ] && LEGACY_DIRS="$LEGACY_DIRS $sh"
 done
 

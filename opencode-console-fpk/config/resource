@@ -7,9 +7,11 @@
   "data-share": {
     "shares": [
       {
-        "name": "opencode-console",
+        "name": "fun.baozai.oc",
         "permission": {
-          "rw": ["opencodeconsole"]
+          "rw": [
+            "opencodeconsole"
+          ]
         }
       }
     ]

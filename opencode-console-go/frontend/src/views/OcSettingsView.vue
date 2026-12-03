@@ -293,6 +293,12 @@ function startPairPoll(code: string) {
         pair.value = res
         pendingCode.value = ''
         pairStep.value = 'idle'
+        // 远程访问状态卡读的是 settings.status.tunnelURL，不是 pair.tunnelURL。
+        // pairQuick 首次返回时隧道还没好，随后这里轮询到地址；不同步的话状态卡会
+        // 一直停在「正在建立隧道…」，直到用户手动刷新页面（仅首次建隧道时出现）。
+        const publicURL =
+          res.tunnelURL || res.urls.find((u) => u.includes('.opentunnel.')) || ''
+        if (publicURL && settings.status) settings.status.tunnelURL = publicURL
         stopPairPoll()
         toast.show(t('oc_pair_ready'), 'success')
       }

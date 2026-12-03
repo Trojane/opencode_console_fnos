@@ -235,6 +235,7 @@ func (m *AdminMux) handlePair(w http.ResponseWriter, r *http.Request) {
 // 与旧流程的区别：用户不再需要先手动打开「公网访问」、再点「应用重启」、再回来点
 // 「生成配对码」等一分钟。配置本来就开着的常见情况下不重启，直接出码。
 func (m *AdminMux) handlePairQuick(w http.ResponseWriter, r *http.Request) {
+	auditDescribe(r, "pair.quick", "")
 	opts := decodePairOptions(r)
 
 	// 串行化：两次点击若并发进入，会各自判断 remoteAtStart=false 然后各重启一次，

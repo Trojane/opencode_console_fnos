@@ -273,10 +273,10 @@ python tools/build_fpk.py
 | --- | --- |
 | 控制台端口 | `manifest.service_port`（8099），安装时由飞牛分配并通过 `TRIM_SERVICE_PORT` 注入；同时作为 TCP 直连监听端口 |
 | opencode 端口 | 默认 14567；仅在开启远程访问时额外绑定 `0.0.0.0` |
-| 应用目录 | `/var/apps/opencodeconsole/target`（`TRIM_APPDEST`），只读代码目录 |
-| 数据目录 | `/var/apps/opencodeconsole/var`（`TRIM_PKGVAR`）：`config.json`、日志、已下载版本、备份包、`session.key`、`master.key` |
+| 应用目录 | `/var/apps/fun.baozai.oc/target`（`TRIM_APPDEST`），只读代码目录 |
+| 数据目录 | `/var/apps/fun.baozai.oc/var`（`TRIM_PKGVAR`）：`config.json`、日志、已下载版本、备份包、`session.key`、`master.key` |
 | opencode HOME | `<数据目录>/opencode_client/opencode`，让 `~/.opencode` 与会话数据随卸载一起走 |
-| 共享目录 | `config/resource` 声明的 `opencode-console` 共享；默认工作目录为 `<共享>/workspace` |
+| 共享目录 | `config/resource` 声明的 `fun.baozai.oc` 共享；默认工作目录为 `<共享>/workspace` |
 | 最低 opencode | 2.0.3（更低版本读新版会话会在解码阶段报错） |
 
 `config.json` 里的主要字段：`opencodePort`、`proxyPort`、`authEnabled`、`password`、

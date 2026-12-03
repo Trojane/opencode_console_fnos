@@ -1,26 +1,26 @@
 {
   ".url": {
-    "opencodeconsole.gateway": {
+    "fun.baozai.oc.gateway": {
       "title": "OpenCode 控制台",
       "icon": "images/icon-console-{0}.png",
       "type": "iframe",
       "protocol": "http",
       "port": "",
-      "url": "/app/opencodeconsole",
+      "url": "/app/fun-baozai-oc",
       "allUsers": false,
-      "gatewaySocket": "opencodeconsole.sock",
-      "gatewayPrefix": "/app/opencodeconsole"
+      "gatewaySocket": "fun.baozai.oc.sock",
+      "gatewayPrefix": "/app/fun-baozai-oc"
     },
-    "opencodeconsole.opencode": {
+    "fun.baozai.oc.open": {
       "title": "OpenCode",
       "icon": "images/icon-{0}.png",
       "type": "iframe",
       "protocol": "http",
       "port": "",
-      "url": "/app/opencodeconsole/opencode/",
+      "url": "/app/fun-baozai-oc/opencode/",
       "allUsers": false,
-      "gatewaySocket": "opencodeconsole.sock",
-      "gatewayPrefix": "/app/opencodeconsole"
+      "gatewaySocket": "fun.baozai.oc.sock",
+      "gatewayPrefix": "/app/fun-baozai-oc"
     }
   }
 }

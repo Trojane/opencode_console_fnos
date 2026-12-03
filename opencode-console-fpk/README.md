@@ -11,10 +11,10 @@
 | `ICON.PNG` / `ICON_256.PNG` | 应用中心图标，64×64 与 256×256，RGB 不透明。 |
 | `app/bin/opencode-console` | 构建产物：Linux 静态二进制（含内嵌前端），由 `tools/build.py` 交叉编译覆盖。 |
 | `app/bin/opencode` | 版本 shim：按 `config.json` 的选中版本转发到 `var/server/<version>/node_modules/.bin/opencode`。 |
-| `app/ui/config` | 桌面入口（`opencodeconsole.gateway` 控制台 / `opencodeconsole.opencode` opencode 页面）。 |
+| `app/ui/config` | 桌面入口；由 `tools/sync_ui_config.py` 按 `manifest` 的 `appname` 生成，不要手改入口 ID / URL / socket 这些派生字段。 |
 | `app/ui/images/` | 入口图标（`icon-{0}.png` 由平台按 64/256 替换）。 |
 | `config/privilege` | 以 `package` 身份运行，专用用户名/组名 `opencodeconsole`。 |
-| `config/resource` | `api-scope`（目录授权所需的文件 API）与共享目录 `opencode-console`。 |
+| `config/resource` | `api-scope`（目录授权所需的文件 API）与共享目录名（由 `tools/sync_ui_config.py` 跟随 `appname` 生成）。 |
 | `cmd/main` | 启动/停止/状态脚本：注入平台 node 到 `PATH`、清理孤儿 opencode、轮询 `/health`。 |
 | `cmd/*_callback`、`cmd/*_init` | 安装/升级/卸载/配置回调。 |
 | `wizard/uninstall`、`wizard/upgrade` | 卸载与升级向导（`wizard/install` 已移除：应用中心不接受零步骤向导）。 |
@@ -46,6 +46,6 @@ python tools/build_fpk.py --platform x86 --out-dir dist-fpk
 ## 约定
 
 - 控制台端口 `8099`（`service_port`），opencode 端口默认 `14567`。
-- 数据目录 `/var/apps/opencodeconsole/var`：`config.json`、`console.log`、`server/<version>/`。
-- 默认工作目录是共享目录下的 `opencode-console/workspace`，可在「目录」页修改。
+- 数据目录 `/var/apps/fun.baozai.oc/var`：`config.json`、`console.log`、`server/<version>/`。
+- 默认工作目录是共享目录下的 `fun.baozai.oc/workspace`，可在「目录」页修改。
 - 卸载向导三选项：保留数据 / 删除全部数据 / 仅保留备份包。

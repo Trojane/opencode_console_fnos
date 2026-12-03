@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useToastStore } from '@/stores/toast'
 import { useSettingsStore } from '@/stores/settings'
 import { useLogViewStore } from '@/stores/logView'
-import { api, sseUrl } from '@/serverapi'
+import { api, sseUrl, type LogSource } from '@/serverapi'
 import { uiErrText, useI18n } from '@/composables/useI18n'
 import { useEventStream } from '@/composables/useEventStream'
 import PageHeader from '@/components/PageHeader.vue'
@@ -16,6 +16,12 @@ const logView = useLogViewStore()
 // 清除状态放在 store 里：切页签会卸载本组件，local ref 会把「已清除」忘掉。
 const { hiddenBefore } = storeToRefs(logView)
 const { t } = useI18n()
+
+// 运行日志 / 操作审计切换。操作日志是 JSONL，保留原始行显示。
+const logSource = ref<LogSource>('runtime')
+const logArchives = ref<{ name: string; size: number; modTime: string }[]>([])
+const selectedArchive = ref('')
+const archiveBusy = ref(false)
 
 // ===== 网络自检（隐藏入口：连续点标题「日志」5 下显示按钮）=====
 //
@@ -139,6 +145,7 @@ async function runDiag() {
     diagBusy.value = false
   }
 }
+
 const logContent = ref('')
 const logPath = ref('')
 // 后端明确说日志文件不存在（数据目录不可写等）。此时后端仍会给出路径，但页面
@@ -158,26 +165,59 @@ const streamDown = ref(false)
 const gotSnapshot = ref(false)
 const error = computed(() => (streamDown.value && !gotSnapshot.value ? t('log_stream_failed') : ''))
 
-// 导出日志原文件：浏览器下载后端附件
+// 导出当前活动日志原文件：浏览器下载后端附件。
 function exportLog() {
   if (!logPath.value) {
     toast.show(t('log_not_configured'), 'error')
     return
   }
   const a = document.createElement('a')
-  a.href = sseUrl('/api/logs/download')
+  a.href = sseUrl(`/api/logs/download?source=${logSource.value}`)
   a.download = ''
   document.body.appendChild(a)
   a.click()
   a.remove()
 }
 
-const el = ref<HTMLElement | null>(null)
+async function loadArchives() {
+  archiveBusy.value = true
+  const src = logSource.value
+  try {
+    const r = await api.logArchives(src)
+    if (logSource.value === src) logArchives.value = r.archives || []
+  } catch {
+    if (logSource.value === src) logArchives.value = []
+  } finally {
+    archiveBusy.value = false
+  }
+}
 
-// 「清除」只是**隐藏当前已经看到的旧内容**，不动后端日志文件：日志页的价值在于能回看，
-// 真删掉反而丢证据。偏移存在 store 里（见 stores/logView.ts），切页签回来仍然是清除后的
-// 状态，只有点「显示全部」才恢复；日志被轮转/清空（内容变短）时自动归零。
-const hiddenCount = computed(() => (hiddenBefore.value > 0 ? logContent.value.length - hiddenBefore.value : 0))
+function downloadArchive() {
+  const name = selectedArchive.value
+  if (!name) return
+  const a = document.createElement('a')
+  a.href = sseUrl(`/api/logs/archive?source=${logSource.value}&name=${encodeURIComponent(name)}`)
+  a.download = ''
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+function switchLogSource(src: LogSource) {
+  if (src === logSource.value) return
+  logSource.value = src
+  logContent.value = ''
+  logPath.value = ''
+  fileMissing.value = false
+  gotSnapshot.value = false
+  streamDown.value = false
+  loading.value = true
+  hiddenBefore.value = 0
+  selectedArchive.value = ''
+  logArchives.value = []
+}
+
+const el = ref<HTMLElement | null>(null)
 
 // 日志过大时仅保留尾部，避免渲染超大文本卡顿
 const MAX_LEN = 500 * 1024
@@ -202,10 +242,10 @@ const CONSOLE_LINE = /^\[(?:Console|OpenCode)\] \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:
 //   - 分类：控制台日志、其中的「[selfcheck] 网络自检」、以及 opencode 服务输出。
 // 两者独立筛选（级别 × 分类），便于在大日志里只看错误或只看某一类。
 type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'RAW'
-type LogSource = 'console' | 'selfcheck' | 'opencode'
+type LogCategory = 'console' | 'selfcheck' | 'opencode'
 
 const LEVELS: LogLevel[] = ['INFO', 'WARN', 'ERROR', 'RAW']
-const SOURCES: LogSource[] = ['console', 'selfcheck', 'opencode']
+const SOURCES: LogCategory[] = ['console', 'selfcheck', 'opencode']
 // 显式映射（不要用字符串拼接），t() 的键是字面量联合类型，拼出来的 string 过不了类型检查
 const SOURCE_LABEL = {
   console: 'log_source_console',
@@ -221,12 +261,12 @@ const LEVEL_CLASS: Record<string, string> = {
 const RAW_CLASS = 'log-line-opencode'
 
 const levelOn = ref<Record<LogLevel, boolean>>({ INFO: true, WARN: true, ERROR: true, RAW: true })
-const sourceOn = ref<Record<LogSource, boolean>>({ console: true, selfcheck: true, opencode: true })
+const sourceOn = ref<Record<LogCategory, boolean>>({ console: true, selfcheck: true, opencode: true })
 
 function toggleLevel(lv: LogLevel) {
   levelOn.value = { ...levelOn.value, [lv]: !levelOn.value[lv] }
 }
-function toggleSource(src: LogSource) {
+function toggleSource(src: LogCategory) {
   sourceOn.value = { ...sourceOn.value, [src]: !sourceOn.value[src] }
 }
 
@@ -234,7 +274,7 @@ interface ParsedLine {
   text: string
   cls: string
   level: LogLevel
-  source: LogSource
+  source: LogCategory
 }
 
 function parseLine(text: string): ParsedLine {
@@ -269,7 +309,7 @@ const parsed = computed(() => {
     truncated = true
   }
   const counts: Record<LogLevel, number> = { INFO: 0, WARN: 0, ERROR: 0, RAW: 0 }
-  const sourceCounts: Record<LogSource, number> = { console: 0, selfcheck: 0, opencode: 0 }
+  const sourceCounts: Record<LogCategory, number> = { console: 0, selfcheck: 0, opencode: 0 }
   const lines: ParsedLine[] = []
   for (const text of ls) {
     if (!text) {
@@ -284,9 +324,13 @@ const parsed = computed(() => {
   return { truncated, lines, counts, sourceCounts }
 })
 
-// 筛选后仍保留原始 text / cls；空行保持空行（不参与筛选）
+// 筛选后仍保留原始 text / cls；空行保持空行（不参与筛选）。
+// 操作日志是 JSONL，不做级别/分类筛选，原样显示。
 const logLines = computed(() => {
   const { truncated, lines, counts, sourceCounts } = parsed.value
+  if (logSource.value === 'ops') {
+    return { truncated, lines, counts, sourceCounts }
+  }
   return {
     truncated,
     lines: lines.filter((l) => !l.text || (levelOn.value[l.level] && sourceOn.value[l.source])),
@@ -295,7 +339,9 @@ const logLines = computed(() => {
   }
 })
 
-function applySnapshot(snap: { path?: string; content?: string; exists?: boolean }) {
+function applySnapshot(snap: { path?: string; source?: LogSource; content?: string; exists?: boolean }) {
+  // 切换来源时旧连接的快照可能晚到，不能覆盖新来源的内容。
+  if (snap.source && snap.source !== logSource.value) return
   if (snap.path !== undefined) logPath.value = snap.path
   fileMissing.value = snap.exists === false
   gotSnapshot.value = true
@@ -377,17 +423,22 @@ function toggleStickToBottom() {
 // 增量靠 SSE；SSE 一直连不上时每次宽限到期再拉一次。
 async function loadOnce() {
   if (gotSnapshot.value) return
+  const src = logSource.value
   try {
-    const r = await api.logs()
-    if (!gotSnapshot.value) applySnapshot(r)
+    const r = await api.logs(src)
+    if (!gotSnapshot.value && logSource.value === src) applySnapshot(r)
   } catch {
     // 拉不到就保持 SSE 的错误提示，这里不额外弹窗
   }
 }
 
-const logStream = useEventStream(() => sseUrl('/api/logs/stream'), {
-  log: (data) => applySnapshot(data as { path?: string; content?: string; exists?: boolean })
-})
+const logStream = useEventStream(
+  () => sseUrl(`/api/logs/stream?source=${logSource.value}`),
+  {
+    log: (data) =>
+      applySnapshot(data as { path?: string; source?: LogSource; content?: string; exists?: boolean })
+  }
+)
 
 // 首帧宽限：EventSource 首次连接需要一点时间，不能一挂载就报「拉不到日志」。
 // 宽限内既没连上、也一份快照都没收到 → 判定为「拉不到日志」，页面给可读提示
@@ -420,9 +471,16 @@ watch(
   }
 )
 
+// 来源切换后重新拉取快照与归档列表；SSE 会由 useEventStream 的 url watcher 重建。
+watch(logSource, () => {
+  void loadOnce()
+  void loadArchives()
+})
+
 onMounted(() => {
   // 先用普通请求拿一份快照（不依赖 SSE 首帧能否穿过中继），再起流
   void loadOnce()
+  void loadArchives()
   logStream.start()
   armStreamDownCheck()
   // 自检要用 runtime.fnosEntryURL 拼 opencode 的实际入口；日志页可能是这次会话的
@@ -447,8 +505,20 @@ onBeforeUnmount(() => {
        pb-4/sm:pb-6，把高度尽量留给日志。横向内缩与限宽 `px-4 sm:px-8 max-w-6xl mx-auto`
        同样与终端页及其他子页面一致（本页的滚动条因此不贴窗口边）。 -->
   <div class="log-page flex flex-col gap-3 px-4 sm:px-8 pt-3 sm:pt-4 pb-4 sm:pb-6 max-w-6xl mx-auto w-full h-[calc(100dvh_-_var(--bottom-nav-h))] md:h-[100dvh]">
-    <!-- 页头（图标 + 标题 + 导出日志；标题栏按钮统一样式：小一号字号 + 细边框 + 不填充底色） -->
+    <!-- 页头（图标 + 标题 + 来源切换 + 导出日志；标题栏按钮统一样式：小一号字号 + 细边框 + 不填充底色） -->
     <PageHeader :title="t('logs_title')" :icon="icons.logs" @title-click="onTitleClick">
+      <div class="flex items-center gap-1 mr-1">
+        <button
+          class="g-btn-ghost h-8 px-2 text-xs"
+          :class="logSource === 'runtime' ? 'text-brand' : ''"
+          @click="switchLogSource('runtime')"
+        >{{ t('log_runtime') }}</button>
+        <button
+          class="g-btn-ghost h-8 px-2 text-xs"
+          :class="logSource === 'ops' ? 'text-brand' : ''"
+          @click="switchLogSource('ops')"
+        >{{ t('log_operations') }}</button>
+      </div>
       <button
         v-if="diagVisible"
         class="g-btn-secondary h-8 px-3 text-xs"
@@ -466,6 +536,20 @@ onBeforeUnmount(() => {
       <div class="flex items-center justify-between gap-3 px-4 py-2.5 bg-surface dark:bg-[#111115] border-b border-line dark:border-[#2A2A32] shrink-0">
         <span class="font-mono text-xs text-ink-soft dark:text-[#A6A6AD] truncate">{{ !logPath || fileMissing ? t('log_no_file') : logPath }}</span>
         <div class="flex items-center gap-1 flex-shrink-0">
+          <select
+            v-model="selectedArchive"
+            class="h-7 max-w-[11rem] rounded-md border border-line dark:border-[#2A2A32] bg-transparent px-1.5 text-[11px] text-ink-soft dark:text-[#A6A6AD]"
+            :disabled="archiveBusy || logArchives.length === 0"
+            :title="t('log_archive_hint')"
+          >
+            <option value="">{{ t('log_archive_placeholder') }}</option>
+            <option v-for="a in logArchives" :key="a.name" :value="a.name">{{ a.name }}</option>
+          </select>
+          <button
+            class="g-btn-ghost text-xs"
+            :disabled="!selectedArchive"
+            @click="downloadArchive"
+          >{{ t('log_archive_download') }}</button>
           <button
             v-if="hiddenBefore > 0"
             class="g-btn-ghost text-xs"
@@ -482,9 +566,10 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <!-- 筛选：级别 × 分类两组独立开关。按钮上的数字是当前内容里的条数，
-           方便直接看出「有没有 ERROR」，不用先切到全量再翻。 -->
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 border-b border-line dark:border-[#2A2A32] shrink-0">
+      <!-- 运行日志：级别 × 分类两组独立开关。按钮上的数字是当前内容里的条数，
+           方便直接看出「有没有 ERROR」，不用先切到全量再翻。
+           操作日志是 JSONL，不做筛选，给一行说明。 -->
+      <div v-if="logSource === 'runtime'" class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 border-b border-line dark:border-[#2A2A32] shrink-0">
         <div class="flex items-center gap-1 flex-wrap">
           <span class="text-[11px] text-ink-faint dark:text-[#8A8A92] mr-1">{{ t('log_level') }}</span>
           <button
@@ -509,6 +594,9 @@ onBeforeUnmount(() => {
             @click="toggleSource(src)"
           >{{ t(SOURCE_LABEL[src]) }} {{ logLines.sourceCounts[src] }}</button>
         </div>
+      </div>
+      <div v-else class="px-4 py-2 border-b border-line dark:border-[#2A2A32] shrink-0 text-[11px] text-ink-faint dark:text-[#8A8A92]">
+        {{ t('log_ops_hint') }}
       </div>
       <!-- 日志内容（只有这一块允许拖选复制；上面的日志路径与「自动滚动」状态刻意不放）。
            逐行着色：等级见 logLines；opencode 子进程输出固定黄色。

@@ -1,8 +1,13 @@
 name: Release
 
 # 只在「发布 Release」时跑：在 GitHub 上创建并发布一个 Release（tag 形如 v1.0.5），
-# 这里自动构建 x86 安装包并挂到这个 Release 上。
+# 这里自动构建 x86 安装包、用开发者证书签名，并挂到这个 Release 上。
 # 也可以在 Actions 页面手动触发，用来给已有 Release 补包。
+#
+# 签名需要两个仓库 Secrets：
+#   FNPACK_DEVELOPER_KEY_B64  developer.key 的 base64（单行，无换行）
+#   FNPACK_DEVELOPER_CRT_B64  opencodeconsole.crt 的 base64（单行，无换行）
+# 生成方式见 docs/修改记录.md 的 1.0.36 节。
 on:
   release:
     types: [published]
@@ -49,8 +54,47 @@ jobs:
           go-version-file: opencode-console-go/backend/go.mod
           cache-dependency-path: opencode-console-go/backend/go.sum
 
+      - name: Install fnpack 1.3.3
+        run: |
+          curl -fsSL https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64 -o /usr/local/bin/fnpack
+          chmod +x /usr/local/bin/fnpack
+          fnpack | head -5 || true
+
+      - name: Import signing certificate
+        env:
+          FNPACK_DEVELOPER_KEY_B64: ${{ secrets.FNPACK_DEVELOPER_KEY_B64 }}
+          FNPACK_DEVELOPER_CRT_B64: ${{ secrets.FNPACK_DEVELOPER_CRT_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FNPACK_DEVELOPER_KEY_B64}" ] || [ -z "${FNPACK_DEVELOPER_CRT_B64}" ]; then
+            echo "::error::缺少 FNPACK_DEVELOPER_KEY_B64 / FNPACK_DEVELOPER_CRT_B64 仓库 Secrets"
+            exit 1
+          fi
+          cert_dir="${RUNNER_TEMP}/fnpack-cert"
+          mkdir -p "$cert_dir"
+          umask 077
+          printf '%s' "$FNPACK_DEVELOPER_KEY_B64" | base64 -d > "$cert_dir/developer.key"
+          printf '%s' "$FNPACK_DEVELOPER_CRT_B64" | base64 -d > "$cert_dir/developer.crt"
+          fnpack cert import -key "$cert_dir/developer.key" -crt "$cert_dir/developer.crt"
+          rm -rf "$cert_dir"
+          fnpack cert status
+
       - name: Build FPK (x86)
         run: python3 tools/build.py --out-dir dist-fpk
+
+      - name: Sign FPK with fnpack
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' opencode-console-fpk/manifest | head -1 | tr -d '\r')
+          appname=$(sed -n 's/^appname[[:space:]]*=[[:space:]]*//p' opencode-console-fpk/manifest | head -1 | tr -d '\r')
+          test -n "$appname"
+          rm -f "opencode-console-fpk/${appname}.fpk"
+          (cd opencode-console-fpk && fnpack build)
+          test -f "opencode-console-fpk/${appname}.fpk"
+          tar tzf "opencode-console-fpk/${appname}.fpk" | grep -q '^META-INF/signature.json$'
+          cp "opencode-console-fpk/${appname}.fpk" "dist-fpk/opencodeconsole_x86_${version}.fpk"
+          rm -f "opencode-console-fpk/${appname}.fpk"
+          ls -l "dist-fpk/opencodeconsole_x86_${version}.fpk"
 
       - name: Checksums
         run: cd dist-fpk && sha256sum *.fpk > SHA256SUMS.txt && cat SHA256SUMS.txt

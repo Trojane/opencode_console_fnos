@@ -619,7 +619,7 @@ onBeforeUnmount(() => {
 
     <!-- 每个目录一张卡片，按容器宽度自适应分栏（.g-card-grid）：
          主目录固定为第一张，备份目录紧随其后，其余为已授权目录；加载/空态卡片占满整行。 -->
-    <div class="g-card-grid g-fade-in">
+    <div class="g-card-grid items-stretch g-fade-in">
       <!-- 主目录（固定第一张，不可移除、不可切换） -->
       <div v-if="homeDir" class="g-card g-card-hover p-4 flex flex-col border-brand/40 dark:border-brand/40 bg-brand/[0.03] dark:bg-brand/[0.05]">
         <div class="flex flex-col gap-1 min-w-0">

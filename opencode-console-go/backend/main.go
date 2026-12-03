@@ -34,35 +34,49 @@ var stopCh = make(chan struct{})
 // 没注入时是 "dev"（本地 `go run` / 单测）。它只用于启动日志与排查，不参与任何逻辑。
 var consoleVersion = "dev"
 
-// setupLogFile 根据运行时日志路径（RuntimeEnv.LogFile，含默认值）打开日志文件；
-// 路径为空则不落盘。日志出口见 logging.go（等级 / 终端着色 / 重复抑制 /
-// opencode 输出原样透传）。返回的清理函数负责关闭并删除日志文件。
+// setupLogFile 根据运行时日志路径（RuntimeEnv.LogFile，含默认值）打开可轮转的
+// 日志文件；路径为空则不落盘。日志出口见 logging.go（等级 / 终端着色 /
+// 重复抑制 / opencode 输出原样透传）。正常退出只关闭，不再删除日志文件。
 func setupLogFile(path string) func() {
 	if path == "" {
 		return func() {}
 	}
-	if dir := filepath.Dir(path); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			logError("failed to create log dir %s: %v", dir, err)
-		}
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	r, err := newRotatingLog(path, "opencode", runtimeLogPolicy)
 	if err != nil {
 		logError("failed to open log file %s: %v", path, err)
 		return func() {}
 	}
 	logs.mu.Lock()
-	logs.file = f
+	logs.file = r
 	logs.mu.Unlock()
+	runtimeLog = r
 	return func() {
-		if err := f.Close(); err != nil {
+		if err := r.Close(); err != nil {
 			logError("failed to close log file %s: %v", path, err)
 		}
-		// 主进程停止时删除日志文件
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			logError("failed to remove log file %s: %v", path, err)
-		}
 	}
+}
+
+// startLogCleanup 每天清理一次运行/操作日志归档；启动时 newRotatingLog 已经
+// 清理过一次。用户备份不在这里处理，也不会自动删除。
+func startLogCleanup() {
+	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				if runtimeLog != nil {
+					runtimeLog.Cleanup()
+				}
+				if opsLog != nil {
+					opsLog.Cleanup()
+				}
+			}
+		}
+	}()
 }
 
 // writePidFile writes the current process ID to the specified file.
@@ -119,6 +133,9 @@ func main() {
 	// 启动脚本重定向的 stdout 里。
 	cleanupLog := setupLogFile(renv.LogFile)
 	defer cleanupLog()
+	cleanupAudit := setupAuditLog(renv.OpsLogFile)
+	defer cleanupAudit()
+	startLogCleanup()
 
 	// 启动横幅：控制台从这一刻起就在日志里，用户打开日志页第一眼能看到版本、数据
 	// 目录与入口，出问题时不用再去猜跑的是哪个包、数据在哪。
@@ -188,7 +205,6 @@ func main() {
 	opencode := NewOpencodeManager(&renv)
 	upd := newUpdateManager(&renv, opencode)
 	upd.startAutoCheck()
-	upd.startDailyCleanup()
 	// 巡检并清理陈旧的 opencode 写锁（持有者已死）：这类锁会让插件列表/安装白等 120 秒
 	// 再失败，见 cleanStaleProfileLocks。
 	opencode.startStaleLockWatch()
@@ -234,6 +250,12 @@ func main() {
 	go func() {
 		if err := serveAdminSocket(admin); err != nil {
 			logError("admin console server stopped: %v", err)
+		}
+	}()
+	// 独立 opencode 入口（第二个 unix socket）；未配置时沿用旧的控制台子路径。
+	go func() {
+		if err := serveOpencodeSocket(admin); err != nil {
+			logError("opencode entry server stopped: %v", err)
 		}
 	}()
 

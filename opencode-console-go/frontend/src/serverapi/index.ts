@@ -17,6 +17,8 @@ export function sseUrl(path: string): string {
   return runtimeBase() + path
 }
 
+export type LogSource = 'runtime' | 'ops'
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(runtimeBase() + path, {
     headers: { 'Content-Type': 'application/json' },
@@ -623,8 +625,18 @@ export const api = {
       }
     ),
   opencodeStatus: () => request<OpencodeStatus>('/api/opencode/status'),
-  // 读取日志文件内容（超过 500KB 只返回末尾）
-  logs: () => request<{ ok: boolean; path: string; content: string; exists: boolean }>('/api/logs'),
+  // 读取日志文件内容（超过 500KB 只返回末尾）。source=runtime 运行日志，
+  // source=ops 操作审计（operations.log，JSONL）。
+  logs: (source: LogSource = 'runtime') =>
+    request<{ ok: boolean; source: LogSource; path: string; content: string; exists: boolean }>(
+      `/api/logs?source=${source}`
+    ),
+  logArchives: (source: LogSource = 'runtime') =>
+    request<{
+      ok: boolean
+      source: LogSource
+      archives: { name: string; size: number; modTime: string }[]
+    }>(`/api/logs/archives?source=${source}`),
   // 目录页的卡片表：GET 返回卡片（path 只是兼容字段，仍保留）。平台授权不再
   // 直接当卡片 —— 「添加」POST 一张卡，「移除」DELETE 按 id 删，同一路径允许多张。
   // migrationPending：升级后首次把平台授权迁成卡片的那一步还没完成（平台暂时

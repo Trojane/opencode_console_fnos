@@ -2,6 +2,7 @@
 set -u
 
 APPDIR="${TRIM_APPDEST:-$(CDPATH= cd -- "$(dirname -- "$0")/../app" && pwd)}"
+APP_NAME="${TRIM_APPNAME:-fun.baozai.oc}"
 VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
 mkdir -p "$VARDIR" "$APPDIR/versions"
 
@@ -17,7 +18,7 @@ fi
 # OPENCODE_DEFAULT_WORKSPACE 作为默认值（见 cmd/main 与 backend/opencode_manager.go）。
 SHARE_ROOT="${TRIM_DATA_SHARE_PATHS%%:*}"
 if [ -z "$SHARE_ROOT" ]; then
-  for cand in /vol*/@appshare/opencode-console /var/apps/opencodeconsole/share/opencode-console; do
+  for cand in /vol*/@appshare/$APP_NAME /var/apps/$APP_NAME/share/$APP_NAME /var/apps/$APP_NAME/shares/$APP_NAME; do
     if [ -d "$cand" ]; then SHARE_ROOT="$cand"; break; fi
   done
 fi
@@ -60,7 +61,7 @@ if (!cfg || typeof cfg !== 'object') {
   };
 }
 // 不写 workspace：配置里留空时后端会用 OPENCODE_DEFAULT_WORKSPACE
-// （@appshare/opencode-console/workspace），换存储空间也能自动跟随。
+// （@appshare/<appname>/workspace），换存储空间也能自动跟随。
 
 fs.writeFileSync(target, JSON.stringify(cfg, null, 2) + '\n');
 NODE

@@ -35,6 +35,25 @@ move_one() {
   return 1
 }
 
+# 0) 应用身份改名：旧 appdata 目录 -> 新目录（仅当新目录还没有配置，且旧应用已卸载）
+#    旧应用仍在安装时不搬，避免两个应用同时写同一份数据。
+if [ ! -e "$VARDIR/config.json" ] && [ ! -d /var/apps/opencodeconsole ] && [ ! -d /var/apps/opencode-console ]; then
+  for old in /vol*/@appdata/opencodeconsole /vol*/@appdata/opencode-console; do
+    [ -d "$old" ] || continue
+    old_real=$(readlink -f -- "$old" 2>/dev/null || echo "$old")
+    new_real=$(readlink -f -- "$VARDIR" 2>/dev/null || echo "$VARDIR")
+    [ "$old_real" = "$new_real" ] && continue
+    for item in "$old"/* "$old"/.[!.]* "$old"/..?*; do
+      [ -e "$item" ] || continue
+      move_one "$item" "$VARDIR/$(basename -- "$item")"
+    done
+    if [ -f "$VARDIR/config.json" ]; then
+      sed -i "s#${old}#${VARDIR}#g" "$VARDIR/config.json" 2>/dev/null || true
+    fi
+    echo "$(date '+%F %T') migrated appdata: $old -> $VARDIR" >> "$LOG"
+  done
+fi
+
 # 1) 版本目录
 move_one "$VARDIR/server" "$CLIENT_DIR/server"
 

@@ -2,8 +2,33 @@
 set -u
 
 APPDIR="${TRIM_APPDEST:-$(CDPATH= cd -- "$(dirname -- "$0")/../app" && pwd)}"
+APPNAME="${TRIM_APPNAME:-fun.baozai.oc}"
+
+# 从 app/ui/config 读取网关前缀和 socket 文件名；配置由 tools/sync_ui_config.py
+# 在打包前按 manifest 的 appname 生成。这样 appname 只在 manifest 定义一次，
+# 脚本里不再重复写死 /app/... 与 <appname>.sock。
+CONFIG_FILE="$APPDIR/ui/config"
+GATEWAY_PREFIX=""
+SOCKET_NAME=""
+if [ -f "$CONFIG_FILE" ]; then
+  GATEWAY_PREFIX=$(sed -n 's/.*"gatewayPrefix"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONFIG_FILE" 2>/dev/null | head -n1)
+  SOCKET_NAME=$(sed -n 's/.*"gatewaySocket"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONFIG_FILE" 2>/dev/null | head -n1)
+fi
+[ -n "$GATEWAY_PREFIX" ] || GATEWAY_PREFIX="/app/${APPNAME//./-}"
+[ -n "$SOCKET_NAME" ] || SOCKET_NAME="${APPNAME}.sock"
+if [ -n "${OPENCODE_ADMIN_BASEURL:-}" ]; then
+  GATEWAY_PREFIX="$OPENCODE_ADMIN_BASEURL"
+fi
+GATEWAY_PREFIX="${GATEWAY_PREFIX%/}"
+if [ -n "${OPENCODE_ADMIN_SOCK:-}" ]; then
+  ADMIN_SOCK="$OPENCODE_ADMIN_SOCK"
+else
+  ADMIN_SOCK="$APPDIR/$SOCKET_NAME"
+fi
+
 VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
 PORT="${TRIM_SERVICE_PORT:-8099}"
+
 BIN="$APPDIR/bin/opencode-console"
 PID_FILE="${VARDIR}/console.pid"
 LOG_FILE="${VARDIR}/console.log"
@@ -91,9 +116,33 @@ kill_orphan_opencode() {
   return 0
 }
 
+# console.log 只承载启动脚本与 Go 的 stderr（panic 兜底），正常运行日志在
+# opencode.log。超过 1 MiB 时先 gzip 再清空；归档只保留 15 天。
+rotate_console_log() {
+  [ -f "$LOG_FILE" ] || return 0
+  size=$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d '[:space:]')
+  case "$size" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  [ "$size" -gt 1048576 ] || return 0
+  ts=$(date +%Y%m%d-%H%M%S)
+  archive="$VARDIR/console-${ts}.log.gz"
+  if gzip -c "$LOG_FILE" > "$archive" 2>/dev/null; then
+    : > "$LOG_FILE"
+  else
+    rm -f "$archive"
+  fi
+}
+
+cleanup_console_logs() {
+  find "$VARDIR" -maxdepth 1 -type f -name 'console-*.log.gz' -mtime +15 -delete 2>/dev/null || true
+}
+
 start() {
   is_alive && exit 0
   [ -x "$BIN" ] || die "缺少可执行文件 $BIN"
+  rotate_console_log
+  cleanup_console_logs
   kill_orphan_opencode
   inject_node_path
   # 飞牛的 cmd 环境不保证给一个可写的 HOME。opencode 启动时会往 HOME 下建配置/缓存
@@ -113,9 +162,11 @@ start() {
   export HOME
   export OPENCODE_DATA_DIR="$VARDIR"
   export TRIM_APPDEST="$APPDIR"
-  export TRIM_APPNAME="opencodeconsole"
-  export OPENCODE_ADMIN_SOCK="$APPDIR/opencodeconsole.sock"
-  export OPENCODE_ADMIN_BASEURL="/app/opencodeconsole"
+  export TRIM_APPNAME="$APPNAME"
+  # 网关前缀与 socket 已在脚本顶部从 app/ui/config 读取；opencode 是控制台前缀下的
+  # /opencode/ 子路径，与控制台共用同一个 socket，不再单独监听第二个 socket。
+  export OPENCODE_ADMIN_SOCK="$ADMIN_SOCK"
+  export OPENCODE_ADMIN_BASEURL="$GATEWAY_PREFIX"
   export OPENCODE_AUTOSTART="${OPENCODE_AUTOSTART:-1}"
 
   # 默认工作目录：数据共享目录下的 workspace（用户能在文件管理器里看到、可备份）。
@@ -123,7 +174,7 @@ start() {
   # 只作为「配置为空时」的默认值，不再让用户选目录（2026-11-26 决定）。
   SHARE_ROOT="${TRIM_DATA_SHARE_PATHS%%:*}"
   if [ -z "$SHARE_ROOT" ]; then
-    for cand in /vol*/@appshare/opencode-console /var/apps/opencodeconsole/share/opencode-console; do
+    for cand in /vol*/@appshare/$APPNAME /var/apps/$APPNAME/share/$APPNAME /var/apps/$APPNAME/shares/$APPNAME; do
       if [ -d "$cand" ]; then SHARE_ROOT="$cand"; break; fi
     done
   fi
@@ -134,7 +185,7 @@ start() {
   fi
   # opencode serve 内部端口（用户可在设置页改），与反代端口分离
   export TARGET_PORT="${TARGET_PORT:-14567}"
-  nohup "$BIN" >> "$LOG_FILE" 2>&1 &
+  nohup "$BIN" >/dev/null 2>> "$LOG_FILE" &
   echo $! > "$PID_FILE"
   # 等待 /health 就绪（平台 checkport 会探测该端口）
   i=0
@@ -154,7 +205,7 @@ start() {
 
 stop() {
   if command -v curl >/dev/null 2>&1 && is_alive; then
-    curl -fsS -X POST "http://127.0.0.1:${PORT}/app/opencodeconsole/api/opencode/stop" >/dev/null 2>&1 || true
+    curl -fsS -X POST "http://127.0.0.1:${PORT}${GATEWAY_PREFIX}/api/opencode/stop" >/dev/null 2>&1 || true
   fi
   kill_pid_file
   kill_orphan_opencode

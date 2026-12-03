@@ -24,6 +24,9 @@ import (
 // were active at launch-time; changing them requires a full stop first.
 type OpencodeManager struct {
 	mu        sync.Mutex
+	// projectMu 串行化 opencode 项目归档的读改写，避免两次工作目录切换同时
+	// 打开同一个 SQLite 文件时互相覆盖。
+	projectMu sync.Mutex
 	cmd       *exec.Cmd
 	startedAt time.Time
 	// workspaceAtStart 是当前这个 opencode 进程启动时实际使用的 cwd（见 workspaceDir）。
@@ -579,7 +582,7 @@ func validWorkspace(p string) string {
 
 // workspaceDir 返回 opencode 进程的工作目录（cwd）。
 //
-// 顺序：配置里的 workspace → 默认值（@appshare/opencode-console/workspace，
+// 顺序：配置里的 workspace → 默认值（@appshare/fun.baozai.oc/workspace，
 // 由 cmd/main 通过 OPENCODE_DEFAULT_WORKSPACE 注入）→ 空。
 // 2.2.7 起**绝不回退到应用安装目录**（TRIM_APPDEST，/volx/@appcenter/<app>）：
 // target 是只读的应用代码目录，回退会表现为「新建项目落在 @appcenter」。
@@ -622,7 +625,7 @@ type WorkspaceInfo struct {
 func (m *OpencodeManager) WorkspaceInfo() WorkspaceInfo {
 	cfg := GetConfig()
 	info := WorkspaceInfo{Path: cfg.Workspace, Effective: m.workspaceDir()}
-	// 默认路径（@appshare/opencode-console/workspace）也算已配置
+	// 默认路径（@appshare/fun.baozai.oc/workspace）也算已配置
 	info.Configured = info.Effective != ""
 	if !info.Configured {
 		info.Error = "workspace not configured"
