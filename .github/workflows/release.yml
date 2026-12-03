@@ -35,6 +35,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag || github.sha }}
+          # 需要读取 main 上一个提交的 manifest，才能校验 b+1/c=0。
+          fetch-depth: 0
 
       - name: Resolve release tag
         id: release
@@ -60,6 +62,30 @@ jobs:
             exit 1
           fi
           echo "building ${TAG}"
+
+      - name: Check version bump for main push
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BEFORE}" ] || [ "${BEFORE}" = "0000000000000000000000000000000000000000" ]; then
+            echo "no previous main commit; skip version bump check"
+            exit 0
+          fi
+          old=$(git show "${BEFORE}:opencode-console-fpk/manifest" 2>/dev/null | sed -n 's/^version[[:space:]]*=[[:space:]]*//p' | head -1 | tr -d '\r')
+          new=$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' opencode-console-fpk/manifest | head -1 | tr -d '\r')
+          if [ -z "${old}" ] || [ -z "${new}" ]; then
+            echo "::error::cannot read manifest version (old=${old} new=${new})"
+            exit 1
+          fi
+          IFS=. read -r oa ob oc <<< "${old}"
+          IFS=. read -r na nb nc <<< "${new}"
+          if [ "${na}" -ne "${oa}" ] || [ "${nb}" -ne $((ob + 1)) ] || [ "${nc}" -ne 0 ]; then
+            echo "::error::push to main must bump version from ${old} to ${oa}.$((ob + 1)).0 (got ${new})"
+            exit 1
+          fi
+          echo "version bump ok: ${old} -> ${new}"
 
       - name: Ensure tag is new
         if: github.event_name == 'push'

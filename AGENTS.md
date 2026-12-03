@@ -159,6 +159,8 @@
 
 新增功能也按「每次提交 c+1」走；只有合入 `main` 时才抬 `b`。
 
+合入 `main` 前先运行 `python tools/bump_version.py --message "..."`：脚本按 `a.(b+1).0` 改 `opencode-console-fpk/manifest` 的 `version` 与 `changelog`，并拒绝已存在的 `v<version>` tag。提交后先推 Gitea `origin/dev`，再推 GitHub `github/dev`，最后 fast-forward `main` 并推送；`release.yml` 会校验这次 main 推送确实抬了 `b` 且 `c=0`。
+
 ---
 
 ## 5. 构建与验证
