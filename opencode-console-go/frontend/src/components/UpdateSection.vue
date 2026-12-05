@@ -4,7 +4,7 @@ import { api, type ServerVersions, type UpdateStatus } from '@/serverapi'
 import { useToastStore } from '@/stores/toast'
 import { useSettingsStore } from '@/stores/settings'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
-import CheckUpdateButton from '@/components/CheckUpdateButton.vue'
+import { icons } from '@/utils/icons'
 
 // 版本列表弹窗按需加载：它连同 marked（更新日志的 Markdown 渲染）原本都打进概览页的
 // chunk，而用户可能整场都不打开它。改为异步组件后，OverviewView 的 chunk 明显变小。
@@ -226,17 +226,35 @@ function merge(snap: { opencode?: UpdateStatus; server?: ServerVersions }) {
   }
 }
 
-// 版本号右上角红点：有更新时显示。
-function hasUpdateDot(): boolean {
-  return opencodeStatus.value.hasUpdate
-}
 // 版本行的显示文本：有选中版本就显示它，否则显示「未安装」
 // （LocalVersion 直接取自当前选中的版本，见后端 server.go 的 refreshOpencodeStatus）。
 function versionLabel(): string {
   const st = opencodeStatus.value
-  if (st.localVersion) return st.localVersion
+  if (st.localVersion) return `opencode-ai@${st.localVersion}`
   return t('not_installed')
 }
+
+// 本地已装版本数量与占用空间（后端在 ServerVersions 快照里一并返回）。
+const installedCount = computed(() => serverVersions.value?.installed?.length ?? 0)
+const installedSize = computed(() => {
+  const bytes = serverVersions.value?.installedSizeBytes ?? 0
+  if (!bytes) return '—'
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
+  return `${Math.max(1, Math.round(bytes / 1024 / 1024))} MB`
+})
+const nodeRuntime = computed(() => {
+  const v = serverVersions.value?.nodeVersion || ''
+  return v ? `nodejs_v24 (${v})` : 'nodejs_v24 (—)'
+})
+const upToDate = computed(() => !!opencodeStatus.value.checkedAt && !opencodeStatus.value.hasUpdate)
+// 有新版本时卡头也要有提示；检查按钮的 toast 只是瞬时反馈，不能作为唯一提示。
+const hasUpdate = computed(
+  () => !!opencodeStatus.value.checkedAt && opencodeStatus.value.hasUpdate && !!opencodeStatus.value.latestVersion
+)
+// 顶栏「有新版本」与概览卡共享同一份状态：状态变化时广播给 App，避免两处各拉一次。
+watch(hasUpdate, (v) => {
+  window.dispatchEvent(new CustomEvent('opencode-update-status', { detail: { hasUpdate: v } }))
+})
 
 // 进入概览页 / 每次从别的页签切回时拉一次状态（含版本列表快照）。
 // onMounted 与 onActivated 在首次进入都会触发，用时间戳去重，避免重复请求。
@@ -268,6 +286,8 @@ async function doCheck() {
       toast.show(uiText(st.error, st.errorRef), 'error')
     } else if (!st.hasUpdate) {
       toast.show(t('update_no_new'), 'success')
+    } else {
+      toast.show(t('update_found', { v: st.latestVersion }), 'info', 6000)
     }
   } catch (e) {
     toast.show(uiErrText(e, t('update_error_unknown')), 'error')
@@ -318,32 +338,41 @@ onBeforeUnmount(stopInstallPolling)
 </script>
 <template>
   <!-- 概览页「部署版本」卡片：版本行 + 检查更新入口；版本弹窗挂在卡片内（Teleport 到 body） -->
-  <section class="g-card g-card-hover p-5 flex flex-col">
-    <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('overview_versions') }}</h2>
-    <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 mb-3">{{ t('overview_versions_hint') }}</p>
-
-    <div class="divide-y divide-line dark:divide-[#2A2A32]">
-      <!-- opencode 服务版本 -->
-      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
-        <span class="text-xs text-ink-soft dark:text-[#A6A6AD]">{{ t('update_opencode_ver') }}</span>
-        <div class="flex items-center gap-3 min-w-0">
-          <!-- 版本号：点击打开 opencode 版本列表（下载 / 删除 / 切换）。「未安装」时同样
-               可点 —— 那正是用户需要去装一个版本的入口。 -->
-          <!-- 版本号可能很长：一律单行截断省略、绝不撑出卡片。min-w-0 让按钮能被压缩，
-               内层 span 负责截断；红点留在按钮外侧的间隙里，不参与截断（否则会被 overflow 裁掉）。 -->
-          <button
-            class="relative min-w-0 text-left font-mono text-sm font-semibold text-ink dark:text-white underline underline-offset-4 decoration-ink-soft/50 dark:decoration-[#A6A6AD]/50"
-            :title="versionLabel()"
-            @click="openServerDialog()"
-          >
-            <span class="block truncate">{{ versionLabel() }}</span>
-            <span v-if="hasUpdateDot()" class="absolute -top-1.5 -right-2.5 h-2.5 w-2.5 rounded-full bg-[#EF4444] shadow"></span>
-          </button>
-          <!-- 检查更新：与 opencode 回退图标成对（见 CheckUpdateButton.vue） -->
-          <CheckUpdateButton :checking="checking.opencode" :label="t('update_check')" @check="doCheck()" />
-        </div>
+  <section class="g-card p-5 flex flex-col min-w-0">
+    <div class="flex items-start gap-2.5 mb-3.5">
+      <span class="g-card-icon"><span class="w-4 h-4 inline-block" v-html="icons.package"></span></span>
+      <div class="min-w-0 flex-1">
+        <h2 class="text-[15px] font-semibold text-ink leading-snug">{{ t('overview_versions') }}</h2>
+        <p class="text-xs text-ink-faint mt-0.5">{{ t('overview_versions_hint') }}</p>
       </div>
+      <span v-if="upToDate" class="g-badge g-badge-ok shrink-0">{{ t('update_up_to_date') }}</span>
+      <span v-else-if="hasUpdate" class="g-badge g-badge-warn shrink-0">{{ t('update_available') }}</span>
+    </div>
 
+    <div class="g-kv-list">
+      <div class="g-kv-row">
+        <span class="g-kv-key">{{ t('update_local_ver') }}</span>
+        <span class="g-kv-val font-mono">{{ versionLabel() }}</span>
+      </div>
+      <div class="g-kv-row">
+        <span class="g-kv-key">{{ t('update_installed_versions') }}</span>
+        <span class="g-kv-val font-mono">{{ t('update_installed_meta', { n: installedCount, size: installedSize }) }}</span>
+      </div>
+      <div class="g-kv-row">
+        <span class="g-kv-key">{{ t('update_node_runtime') }}</span>
+        <span class="g-kv-val font-mono">{{ nodeRuntime }}</span>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 mt-4">
+      <button
+        class="g-btn-soft h-[38px] px-3 text-[13px]"
+        :disabled="checking.opencode"
+        @click="doCheck()"
+      >{{ checking.opencode ? t('update_checking') : t('update_check') }}</button>
+      <button class="g-btn-secondary h-[38px] px-3 text-[13px]" @click="openServerDialog()">
+        {{ t('update_manage_versions') }}
+      </button>
     </div>
 
     <!-- opencode 服务版本列表弹窗（下载 / 删除 / 切换，行内显示下载与包处理进度）。

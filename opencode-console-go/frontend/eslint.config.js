@@ -19,7 +19,8 @@ export default tseslint.config(
       globals: {
         ...globals.browser,
         // vite.config.ts 的 define 注入（env.d.ts 已有类型声明）
-        __TERMINAL_ENABLED__: 'readonly'
+        __TERMINAL_ENABLED__: 'readonly',
+        __APP_VERSION__: 'readonly'
       }
     }
   },

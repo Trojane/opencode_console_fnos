@@ -1628,6 +1628,7 @@ func (m *OpencodeManager) Status() map[string]interface{} {
 		// 只经控制台已鉴权的接口下发，供概览页「连接信息」展示/复制。
 		"password":   m.Token(),
 		"locked":     running,
+		"version":    cfg.OpencodeVersion,
 		"cpuPercent": cpu,
 		"memoryMB":   mem,
 	}

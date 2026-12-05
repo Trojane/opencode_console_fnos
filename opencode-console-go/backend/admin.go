@@ -438,6 +438,69 @@ func (m *AdminMux) fnosEntryURL(r *http.Request) string {
 	return fnosOrigin + m.opencodeUI.mount.dir()
 }
 
+// lanIPv4 返回本机用于局域网访问的 IPv4。控制台可能通过域名/反代访问，
+// 此时浏览器 location.hostname 是域名，不能拿它拼「局域网直连」；这里用
+// 默认路由的出口地址判断，拿不到时再遍历网卡挑私网地址。
+func lanIPv4() string {
+	if conn, err := net.Dial("udp4", "223.5.5.5:80"); err == nil {
+		defer conn.Close()
+		if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+			if ip := addr.IP.To4(); ip != nil && !ip.IsLoopback() {
+				return ip.String()
+			}
+		}
+	}
+	var ten, one72 string
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		name := strings.ToLower(iface.Name)
+		if strings.Contains(name, "docker") || strings.Contains(name, "veth") ||
+			strings.Contains(name, "br-") || strings.HasPrefix(name, "virbr") {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			ip4 := ip.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			s := ip4.String()
+			switch {
+			case strings.HasPrefix(s, "192.168."):
+				return s
+			case strings.HasPrefix(s, "10."):
+				if ten == "" {
+					ten = s
+				}
+			case strings.HasPrefix(s, "172."):
+				if one72 == "" {
+					one72 = s
+				}
+			}
+		}
+	}
+	if ten != "" {
+		return ten
+	}
+	return one72
+}
+
 // --- Settings API ---
 func (m *AdminMux) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	cfg := GetConfig()
@@ -466,6 +529,9 @@ func (m *AdminMux) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			// shares 目录，**不可切换**（见 OpencodeManager.effectiveHome 的说明）。
 			"defaultHomeSemantic": m.defaultHomeSemantic(),
 			"defaultHomeDir":      m.opencode.effectiveHome(),
+			// 本机局域网 IPv4：通过域名访问时，前端不能用 location.hostname
+			// 拼「局域网直连」，必须用这个地址。
+			"lanIP": lanIPv4(),
 		},
 		"status": m.opencode.Status(),
 	})
@@ -535,6 +601,12 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// 都会把用户设好的工作目录清掉。清空只走 DELETE /api/workspace。
 	if req.Config.Workspace == "" {
 		req.Config.Workspace = GetConfig().Workspace
+	}
+	// 首次安装选择工作目录后即锁定：设置页、API 都不能再改。只允许从空配置设为非空。
+	if cur := strings.TrimSpace(GetConfig().Workspace); cur != "" && strings.TrimSpace(req.Config.Workspace) != cur {
+		writeErrU(w, http.StatusBadRequest, "err_workspace_locked",
+			"工作目录已锁定，不能修改")
+		return
 	}
 	if ws := strings.TrimSpace(req.Config.Workspace); ws != "" {
 		if err := validateWorkspaceDir(ws); err != nil {
@@ -665,6 +737,16 @@ func (m *AdminMux) handleSetWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeErrU(w, http.StatusBadRequest, "err_workspace_empty", "工作目录不能为空")
 		return
 	}
+	// 首次安装时允许从空配置设置一次；设置后即锁定，不能再改。
+	if cur := strings.TrimSpace(GetConfig().Workspace); cur != "" {
+		if samePath(cur, ws) {
+			writeJSON(w, m.opencode.WorkspaceInfo())
+			return
+		}
+		writeErrU(w, http.StatusBadRequest, "err_workspace_locked",
+			"工作目录已锁定，不能修改")
+		return
+	}
 	if err := validateWorkspaceDir(ws); err != nil {
 		writeErrU(w, http.StatusBadRequest, "err_workspace_invalid",
 			"工作目录不可用：%s", "detail", err.Error())
@@ -694,6 +776,12 @@ func (m *AdminMux) handleSetWorkspace(w http.ResponseWriter, r *http.Request) {
 // opencode 下次启动会切回该目录，项目列表也恢复默认项目。
 func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) {
 	auditDescribe(r, "workspace.clear", "")
+	// 工作目录一旦在首次安装时选定就不可取消/删除。
+	if cur := strings.TrimSpace(GetConfig().Workspace); cur != "" {
+		writeErrU(w, http.StatusBadRequest, "err_workspace_locked",
+			"工作目录已锁定，不能取消")
+		return
+	}
 	m.cardsMu.Lock()
 	old := m.opencode.workspaceDir()
 	next := GetConfig()
@@ -1231,6 +1319,13 @@ func (m *AdminMux) handleFnos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		card := cfg.Cards[idx]
+		// 首次安装选择的工作目录不可删除：即使平台允许撤销授权，也在这里挡住。
+		if strings.TrimSpace(cfg.Workspace) != "" && samePath(card.Path, cfg.Workspace) {
+			m.cardsMu.Unlock()
+			writeErrU(w, http.StatusBadRequest, "err_workspace_locked",
+				"当前工作目录的卡片不可移除")
+			return
+		}
 		auditDescribe(r, "directory.remove", card.Path)
 		// 复制到新切片，不原地搬移：cfg.Cards 与全局配置共用底层数组，原地 append
 		// 会在 SaveConfig 之前就改掉别的请求手里那份列表。

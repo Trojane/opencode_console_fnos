@@ -147,20 +147,20 @@ function label(ch: string): string {
 }
 
 const keyCls =
-  'px-2 py-1.5 text-[11px] font-medium min-w-8 bg-black/5 dark:bg-white/10 rounded-full text-ink-soft dark:text-[#A6A6AD] select-none transition touch-manipulation'
-const modOnCls = '!bg-brand !text-white'
+  'px-2 py-1.5 text-[11px] font-medium min-w-8 bg-black/5 dark:bg-white/10 rounded-full text-ink-soft dark:text-[#A8B6C9] select-none transition touch-manipulation'
+const modOnCls = '!bg-brand !text-brand-fg'
 // 上档态符号键：品牌色字 + 淡品牌底（区别于修饰键「已按下」的实心态）
 const upShiftCls = '!bg-brand/15 !text-brand'
 // 切页按钮：细长竖条 —— self-stretch 让它与两行标点等高，w-4 保持纤细
 const navCls =
-  'w-4 shrink-0 self-stretch flex items-center justify-center rounded-md text-base leading-none bg-black/5 dark:bg-white/10 text-ink-soft dark:text-[#A6A6AD] select-none transition touch-manipulation'
+  'w-4 shrink-0 self-stretch flex items-center justify-center rounded-md text-base leading-none bg-black/5 dark:bg-white/10 text-ink-soft dark:text-[#A8B6C9] select-none transition touch-manipulation'
 </script>
 
 <template>
   <div
     v-if="mobileLayout"
     data-keypad-bar
-    class="flex shrink-0 flex-col gap-1 px-2 pt-1.5 pb-2 bg-bg dark:bg-[#0B0B0F] border-t border-line dark:border-[#2A2A32] select-none"
+    class="flex shrink-0 flex-col gap-1 px-2 pt-1.5 pb-2 bg-bg dark:bg-[#090B10] border-t border-line dark:border-[#222C3D] select-none"
     style="touch-action: manipulation"
     @touchstart.prevent.stop
   >
@@ -259,7 +259,7 @@ const navCls =
       </div>
 
       <!-- 平板档：两页之间的分隔线 -->
-      <div v-if="wide" class="w-px self-stretch bg-line dark:bg-[#2A2A32]"></div>
+      <div v-if="wide" class="w-px self-stretch bg-line dark:bg-[#222C3D]"></div>
 
       <!-- ===== 第二页：常见标点（每行 8 个） ===== -->
       <div v-if="wide || page === 1" class="flex flex-col gap-1 flex-1 min-w-0">

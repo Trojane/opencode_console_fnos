@@ -267,7 +267,7 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
           role="dialog"
           aria-modal="true"
           :aria-label="t('prov_dialog_title')"
-          class="relative w-full max-w-3xl max-h-[92dvh] flex flex-col bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-5 outline-none"
+          class="relative w-full max-w-3xl max-h-[92dvh] flex flex-col bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-5 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
           <!-- 标题行两种模式都保留：右上角的 X 是绝对定位的，编辑器态若没有标题行，
@@ -290,11 +290,11 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
             <!-- 列表 -->
             <template v-if="mode === 'list'">
               <div class="flex items-center justify-between gap-2 mt-1">
-                <p class="text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('prov_dialog_desc') }}</p>
+                <p class="text-xs text-ink-faint dark:text-[#8A9BB2]">{{ t('prov_dialog_desc') }}</p>
                 <button class="g-btn-secondary h-8 px-3 text-xs shrink-0" @click="startNew">＋ {{ t('prov_new') }}</button>
               </div>
 
-              <div v-if="loading" class="py-10 flex items-center justify-center gap-2 text-sm text-ink-soft dark:text-[#A6A6AD]">
+              <div v-if="loading" class="py-10 flex items-center justify-center gap-2 text-sm text-ink-soft dark:text-[#A8B6C9]">
                 <span class="inline-block w-4 h-4 rounded-full border-2 border-line border-t-brand animate-spin"></span>
                 {{ t('prov_loading') }}
               </div>
@@ -302,28 +302,28 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
                 {{ loadError }}
               </p>
               <template v-else>
-                <p v-if="!hasProviders" class="mt-4 rounded-lg border border-dashed border-line dark:border-[#2A2A32] px-3 py-8 text-center text-xs text-ink-faint dark:text-[#8A8A92]">
+                <p v-if="!hasProviders" class="mt-4 rounded-lg border border-dashed border-line dark:border-[#222C3D] px-3 py-8 text-center text-xs text-ink-faint dark:text-[#8A9BB2]">
                   {{ t('prov_list_empty') }}
                 </p>
                 <div v-else class="mt-3 flex flex-col gap-2">
                   <div
                     v-for="p in providers"
                     :key="p.id"
-                    class="rounded-xl border border-line dark:border-[#2A2A32] p-3 flex items-start gap-3"
+                    class="rounded-xl border border-line dark:border-[#222C3D] p-3 flex items-start gap-3"
                   >
                     <div class="w-9 h-9 shrink-0 rounded-lg bg-brand/10 text-brand flex items-center justify-center text-sm font-semibold uppercase">
                       {{ (p.name || p.id).slice(0, 1) }}
                     </div>
                     <div class="min-w-0 flex-1">
                       <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="text-sm font-medium text-ink dark:text-[#EDEDF0] truncate max-w-full">{{ p.name || p.id }}</span>
+                        <span class="text-sm font-medium text-ink dark:text-[#F8FAFC] truncate max-w-full">{{ p.name || p.id }}</span>
                         <span class="g-chip !px-2 !py-0.5 !text-[10px]">{{ protocolLabel(p.protocol) }}</span>
                         <span v-if="p.apiKeySet" class="g-chip !px-2 !py-0.5 !text-[10px]">KEY</span>
                       </div>
-                      <div class="mt-0.5 text-[11px] font-mono text-ink-faint dark:text-[#8A8A92] truncate" :title="p.baseURL">
+                      <div class="mt-0.5 text-[11px] font-mono text-ink-faint dark:text-[#8A9BB2] truncate" :title="p.baseURL">
                         {{ p.id }} · {{ p.baseURL || '—' }}
                       </div>
-                      <div class="mt-0.5 text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ modelSummary(p) }}</div>
+                      <div class="mt-0.5 text-[11px] text-ink-faint dark:text-[#8A9BB2]">{{ modelSummary(p) }}</div>
                     </div>
                     <div class="shrink-0 flex items-center gap-1.5">
                       <button class="g-btn-secondary h-7 px-2.5 text-[11px]" @click="startEdit(p)">{{ t('prov_edit') }}</button>
@@ -331,7 +331,7 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
                     </div>
                   </div>
                 </div>
-                <p v-if="payload?.path" class="mt-3 text-[11px] text-ink-faint dark:text-[#8A8A92] break-all">
+                <p v-if="payload?.path" class="mt-3 text-[11px] text-ink-faint dark:text-[#8A9BB2] break-all">
                   {{ t('prov_config_path') }}<code class="font-mono">{{ payload.path }}</code>
                 </p>
               </template>

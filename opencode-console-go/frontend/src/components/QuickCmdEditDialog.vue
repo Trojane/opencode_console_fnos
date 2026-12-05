@@ -87,7 +87,7 @@ function onSave() {
           role="dialog"
           aria-modal="true"
           :aria-label="props.cmd ? t('qc_edit_title') : t('qc_add_title')"
-          class="relative w-full max-w-md bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-md bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
           <h3 class="g-dialog-title mb-4">
@@ -119,7 +119,7 @@ function onSave() {
           <label class="flex items-start gap-3 mt-3 cursor-pointer select-none group">
             <input v-model="auto" type="checkbox" class="peer sr-only" />
             <span
-              class="relative w-5 h-5 mt-0.5 rounded-full shrink-0 border-2 border-line dark:border-[#3A3A42] bg-white dark:bg-[#1F1F26] transition-colors peer-checked:bg-brand peer-checked:border-brand"
+              class="relative w-5 h-5 mt-0.5 rounded-full shrink-0 border-2 border-line dark:border-[#2E3A4E] bg-white dark:bg-[#11151E] transition-colors peer-checked:bg-brand peer-checked:border-brand"
             >
               <svg
                 v-if="auto"

@@ -5,17 +5,20 @@
 // 因此退回 execCommand('copy') 的临时 textarea 方案；Clipboard API 自身也可能因权限
 // 策略 reject，同样回落到兜底实现。
 //
-// 兜底用的 textarea 放在屏幕外：终端的「长按粘贴」也依赖临时 textarea，但那是另一个
-// 场景（唤起系统编辑菜单），两者互不影响。
-export function copyText(text: string) {
+// 返回是否真正复制成功，调用方据此给用户明确提示。
+export async function copyText(text: string): Promise<boolean> {
   if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text).catch(() => legacyCopy(text))
-  } else {
-    legacyCopy(text)
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      return legacyCopy(text)
+    }
   }
+  return legacyCopy(text)
 }
 
-function legacyCopy(text: string) {
+function legacyCopy(text: string): boolean {
   // 先记住当前焦点。临时 textarea 必须 focus 才能选中，但移除它之后焦点会落到 body：
   // xterm 只把 keydown 绑在自己的 helper textarea 上，于是 TerminalView 每次框选自动复制
   // 之后物理键盘就失效，必须再点一下终端。兜底实现因此要把焦点原样还回去。
@@ -29,8 +32,9 @@ function legacyCopy(text: string) {
   document.body.appendChild(ta)
   ta.focus()
   ta.select()
+  let ok = false
   try {
-    document.execCommand('copy')
+    ok = document.execCommand('copy')
   } catch {
     /* 忽略 */
   }
@@ -43,4 +47,5 @@ function legacyCopy(text: string) {
       /* 该元素当前不可聚焦，保持现状 */
     }
   }
+  return ok
 }

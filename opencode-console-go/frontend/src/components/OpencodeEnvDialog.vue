@@ -195,7 +195,7 @@ async function save() {
           role="dialog"
           aria-modal="true"
           :aria-label="t('opencode_env_title')"
-          class="relative w-full max-w-2xl max-h-[90dvh] bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none flex flex-col"
+          class="relative w-full max-w-2xl max-h-[90dvh] bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none flex flex-col"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
 
@@ -216,32 +216,32 @@ async function save() {
           </div>
 
           <div class="mt-4 flex-1 min-h-0 overflow-y-auto pr-1">
-            <div v-if="loading" class="text-sm text-ink-soft dark:text-[#8A8A92] text-center py-8">
+            <div v-if="loading" class="text-sm text-ink-soft dark:text-[#8A9BB2] text-center py-8">
               {{ t('opencode_env_loading') }}
             </div>
 
             <!-- 加载失败：本地列表不可信（后端是整表覆盖），不渲染编辑区，避免把服务端那份盖掉 -->
             <div v-else-if="failed" class="text-center py-8">
-              <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed">{{ t('opencode_env_load_failed') }}</p>
+              <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed">{{ t('opencode_env_load_failed') }}</p>
               <p class="text-xs text-danger-ink mt-2 break-words select-text">{{ errorText }}</p>
               <button class="g-btn-secondary mt-3" @click="load">{{ t('opencode_env_retry') }}</button>
             </div>
 
             <template v-else>
               <div v-if="!rows.length" class="text-center py-8">
-                <p class="text-sm text-ink-soft dark:text-[#8A8A92]">{{ t('opencode_env_empty') }}</p>
+                <p class="text-sm text-ink-soft dark:text-[#8A9BB2]">{{ t('opencode_env_empty') }}</p>
                 <button class="g-btn-secondary mt-3" @click="addRow">{{ t('opencode_env_add') }}</button>
               </div>
 
               <div
                 v-for="row in rows"
                 :key="row.key"
-                class="rounded-lg border border-[#E8E8EC] dark:border-[#2A2A32] p-3 mb-2"
+                class="rounded-lg border border-[#D9E2DF] dark:border-[#222C3D] p-3 mb-2"
               >
                 <!-- 宽度够时名称/值同一行；窄屏（<sm）分行显示 -->
                 <div class="flex flex-col sm:flex-row sm:items-start gap-2">
                   <div class="flex-1 min-w-0">
-                    <label class="block text-xs text-ink-faint dark:text-[#8A8A92] mb-1">{{ t('opencode_env_name') }}</label>
+                    <label class="block text-xs text-ink-faint dark:text-[#8A9BB2] mb-1">{{ t('opencode_env_name') }}</label>
                     <input
                       v-model="row.name"
                       type="text"
@@ -254,7 +254,7 @@ async function save() {
                     />
                   </div>
                   <div class="flex-[1.4] min-w-0">
-                    <label class="block text-xs text-ink-faint dark:text-[#8A8A92] mb-1">{{ t('opencode_env_value') }}</label>
+                    <label class="block text-xs text-ink-faint dark:text-[#8A9BB2] mb-1">{{ t('opencode_env_value') }}</label>
                     <!-- 刻意不写 maxlength：它按 UTF-16 码元截断，和后端的字节上限对不上，
                          而且被静默截短的往往是 token —— 用户不会发现少了几个字符。
                          超长由 validate() 按字节判断，给行内错误。 -->

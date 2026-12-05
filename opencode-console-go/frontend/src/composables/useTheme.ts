@@ -4,25 +4,26 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 type ThemeMode = 'light' | 'dark' | 'system'
 
 // 主题色的两套值：与 index.html 首屏内联脚本、style.css 的页面底色保持一致。
-// 深色是 App.vue 根节点的 #0B0B0F，浅色是 body 的 #FAFAFA。
-const THEME_COLOR_DARK = '#0B0B0F'
-const THEME_COLOR_LIGHT = '#FAFAFA'
+// 深色是 App.vue 根节点的 #090B10，浅色是 body 的 #F4F6F8。
+const THEME_COLOR_DARK = '#090B10'
+const THEME_COLOR_LIGHT = '#F4F6F8'
 
 function isThemeMode(v: unknown): v is ThemeMode {
   return v === 'light' || v === 'dark' || v === 'system'
 }
 
-// localStorage 在隐私模式/被禁用时会抛错：主题回退到 system，而不是让整个应用起不来。
+// localStorage 在隐私模式/被禁用时会抛错：主题回退到 dark，而不是让整个应用起不来。
+// 极客仪表盘以深色为主视觉；没有显式选择过的用户首次打开直接进深色，仍可切浅色/跟随系统。
 function readStoredTheme(): ThemeMode {
   try {
     const v = localStorage.getItem('theme-mode')
-    return isThemeMode(v) ? v : 'system'
+    return isThemeMode(v) ? v : 'dark'
   } catch {
-    return 'system'
+    return 'dark'
   }
 }
 
-// 从 localStorage 读取，若无效则默认为 'system'
+// 从 localStorage 读取，若无效则默认为 'dark'
 const themeMode = ref<ThemeMode>(readStoredTheme())
 const systemPrefersDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
 

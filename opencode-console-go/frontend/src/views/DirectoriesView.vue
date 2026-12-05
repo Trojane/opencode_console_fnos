@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDirectoriesStore } from '@/stores/directories'
 import { useSettingsStore } from '@/stores/settings'
@@ -21,6 +21,7 @@ import {
 } from '@/utils/fnosAuth'
 import { randomId } from '@/utils/randomId'
 import { normalizeBackupPath } from '@/utils/backupPath'
+import { formatBytes } from '@/utils/format'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import BackupDialog from '@/components/directories/BackupDialog.vue'
 import RestoreDialog from '@/components/directories/RestoreDialog.vue'
@@ -29,11 +30,22 @@ import { icons } from '@/utils/icons'
 
 const store = useDirectoriesStore()
 const settings = useSettingsStore()
-const { cards, loading, saving, convertedPaths } = storeToRefs(store)
+const { cards, loading, convertedPaths } = storeToRefs(store)
 const toast = useToastStore()
 const { t } = useI18n()
 // 只观察备份是否在跑（页头小转圈）；进度/结果在 BackupDialog 内部。
-const { running: backupRunning, sync: syncBackup } = useOpencodeBackup()
+const { running: backupRunning, status: backupStatus, sync: syncBackup } = useOpencodeBackup()
+const backupPercent = computed(() => {
+  const st = backupStatus.value
+  if (!st || !st.totalBytes) return 0
+  return Math.max(0, Math.min(100, Math.round((st.bytes / st.totalBytes) * 100)))
+})
+const backupSnapshotMeta = computed(() => {
+  const st = backupStatus.value
+  const n = st?.snapshotCount ?? 0
+  if (!n) return ''
+  return t('directory_backup_snapshots', { n, size: formatBytes(st?.snapshotBytes ?? 0) })
+})
 
 // 飞牛 App 内置 WebView 的目录授权按版本分流（见 openPicker）：
 // 1.38.0 之前 App 的宿主桥接 pickUserFile 会按共享授权处理并报鉴权异常，改走平台的
@@ -64,10 +76,6 @@ let backupDirLoadSeq = 0
 // 同窗口跳转的通路会整页刷新，用途记在 sessionStorage（见 utils/fnosAuth.ts）。
 let popupPurpose: 'authorize' | 'backup-dir' = 'authorize'
 
-// 「添加」正在进行（含打开原生选择器）时防重复点击；saving 由 store 提供，
-// 覆盖网页授权回跳后正在落盘的那一段。
-const addBusy = ref(false)
-
 // 移除卡片的确认弹窗状态（确认框由 ConfirmDialog 自己锁滚动/焦点）
 const removeDirDialogVisible = ref(false)
 const removeDirTarget = ref<DirectoryCard | null>(null)
@@ -76,7 +84,6 @@ const removeDirTarget = ref<DirectoryCard | null>(null)
 // 新会话」默认落在哪个目录。它**不是** HOME —— 配置、凭据、缓存仍在本应用的 shares 下。
 // 改动只写配置，opencode 的 cwd 在 exec 时就固定了，必须重启才生效（restartRequired）。
 const workspaceInfo = ref<WorkspaceInfo | null>(null)
-const workspaceBusy = ref('') // 正在提交的目录路径（防重复点击）
 const restartingOpencode = ref(false)
 
 async function loadWorkspace() {
@@ -88,34 +95,13 @@ async function loadWorkspace() {
   }
 }
 
+function dirTitle(path: string): string {
+  const parts = path.split('/').filter(Boolean)
+  return parts[parts.length - 1] || path
+}
+
 function isWorkspace(path: string): boolean {
   return workspaceInfo.value?.path === path
-}
-
-async function setAsWorkspace(path: string) {
-  if (workspaceBusy.value) return
-  workspaceBusy.value = path
-  try {
-    workspaceInfo.value = await api.setWorkspace(path)
-    toast.show(t('directory_workspace_set_ok'), 'success')
-  } catch (e) {
-    toast.show(uiErrText(e, t('common_op_failed')), 'error')
-  } finally {
-    workspaceBusy.value = ''
-  }
-}
-
-async function clearWorkspace() {
-  if (workspaceBusy.value) return
-  workspaceBusy.value = '-'
-  try {
-    workspaceInfo.value = await api.clearWorkspace()
-    toast.show(t('directory_workspace_cleared'), 'success')
-  } catch (e) {
-    toast.show(uiErrText(e, t('common_op_failed')), 'error')
-  } finally {
-    workspaceBusy.value = ''
-  }
 }
 
 async function restartOpencode() {
@@ -422,22 +408,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   })
 }
 
-// 页头「添加」：选中目录后把卡片乐观插进列表，POST 在后台落盘。
-async function onAddDirClick() {
-  if (addBusy.value || saving.value) return
-  addBusy.value = true
-  try {
-    const picked = await openPicker('authorize')
-    if (picked && (await store.add(picked))) {
-      toast.show(t('directory_auth_success'), 'success')
-    }
-  } catch (e) {
-    toast.show(uiErrText(e, t('common_op_failed')), 'error')
-  } finally {
-    addBusy.value = false
-  }
-}
-
 // 打开飞牛原生目录选择器。purpose 说明这次选目录是为了什么：
 //   - authorize：「添加」授权目录（默认）——选中后目录出现在列表里；
 //   - backup-dir：「备份目录 → 修改」——选中后设为备份目录。
@@ -569,30 +539,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pt-3 sm:pt-4 pb-8 sm:pb-12 px-4 sm:px-8 max-w-6xl mx-auto">
-    <!-- 页头（图标 + 标题 + 恢复备份 / 备份 / 添加；标题栏按钮统一样式：
-         小一号字号 + 细边框 + 不填充底色） -->
-    <PageHeader sticky class="mb-3" :title="t('nav_directory')" :icon="icons.folder">
-      <!-- 恢复备份（红色边框红色文字，位于备份按钮左侧） -->
-      <button class="g-btn-danger h-8 px-3 text-xs flex-shrink-0" @click="restoreVisible = true">{{ t('directory_restore') }}</button>
+  <div class="pt-3.5 sm:pt-4 pb-8 sm:pb-12 px-3.5 sm:px-6 max-w-[1120px] mx-auto">
+    <!-- 页头（图标 + 标题 + 恢复备份 / 备份；首次安装时的工作目录在引导页选择，
+         之后不再提供「添加目录」入口） -->
+    <PageHeader sticky class="mb-3" :title="t('directory_page_title')" :subtitle="t('page_sub_directory')" :icon="icons.folder">
+      <!-- 恢复备份（次要按钮，位于备份按钮左侧） -->
+      <button class="g-btn-secondary h-[42px] sm:h-[38px] px-3.5 text-[13px] flex-shrink-0" @click="restoreVisible = true">{{ t('directory_restore') }}</button>
       <!-- 备份：备份进行中时按钮不置灰（点开就是进度视图），只加一个小转圈 -->
-      <button class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0" @click="backupDialogVisible = true">
+      <button class="g-btn-secondary !bg-brand-soft !text-brand !border-brand/20 hover:!bg-brand/15 h-[42px] sm:h-[38px] px-3.5 text-[13px] flex-shrink-0" @click="backupDialogVisible = true">
         <span
           v-if="backupRunning"
-          class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
+          class="w-3 h-3 rounded-full border-2 border-line dark:border-[#222C3D] border-t-brand animate-spin"
         ></span>
         {{ t('directory_backup') }}
-      </button>
-      <button
-        class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0"
-        :disabled="addBusy || saving"
-        @click="onAddDirClick"
-      >
-        <span
-          v-if="addBusy || saving"
-          class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
-        ></span>
-        {{ t('directory_add') }}
       </button>
     </PageHeader>
 
@@ -603,7 +562,7 @@ onBeforeUnmount(() => {
       class="g-card mb-3 px-4 py-3 flex flex-wrap items-center gap-3 border-brand/40 dark:border-brand/40 bg-brand/[0.04] dark:bg-brand/[0.08]"
     >
       <span class="w-2 h-2 rounded-full bg-brand flex-shrink-0"></span>
-      <span class="text-xs text-ink-soft dark:text-[#A6A6AD] flex-1 min-w-0">{{ t('directory_workspace_restart_hint') }}</span>
+      <span class="text-xs text-ink-soft dark:text-[#A8B6C9] flex-1 min-w-0">{{ t('directory_workspace_restart_hint') }}</span>
       <button
         class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0"
         :disabled="restartingOpencode"
@@ -611,43 +570,70 @@ onBeforeUnmount(() => {
       >
         <span
           v-if="restartingOpencode"
-          class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"
+          class="w-3 h-3 rounded-full border-2 border-line dark:border-[#222C3D] border-t-brand animate-spin"
         ></span>
         {{ t('directory_workspace_restart_now') }}
       </button>
     </div>
 
+    <!-- 备份进行中：页内进度，不必打开弹窗也能看到 -->
+    <div
+      v-if="backupRunning"
+      class="g-card mb-3 px-4 py-3 border-brand/40 dark:border-brand/40 bg-brand/[0.04] dark:bg-brand/[0.08]"
+    >
+      <div class="flex flex-wrap items-center gap-3 text-xs">
+        <span class="w-2 h-2 rounded-full bg-brand flex-shrink-0 animate-pulse"></span>
+        <span class="text-ink-soft dark:text-[#A8B6C9] flex-1 min-w-0">
+          {{ t('directory_backup_progress', { p: backupPercent }) }}
+        </span>
+        <button class="g-btn-secondary h-8 px-3 text-xs flex-shrink-0" @click="backupDialogVisible = true">
+          {{ t('directory_backup') }}
+        </button>
+      </div>
+      <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
+        <div class="h-full rounded-full bg-brand transition-all duration-500" :style="{ width: `${backupPercent}%` }"></div>
+      </div>
+    </div>
+
     <!-- 每个目录一张卡片，按容器宽度自适应分栏（.g-card-grid）：
          主目录固定为第一张，备份目录紧随其后，其余为已授权目录；加载/空态卡片占满整行。 -->
-    <div class="g-card-grid items-stretch g-fade-in">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch g-fade-in">
       <!-- 主目录（固定第一张，不可移除、不可切换） -->
-      <div v-if="homeDir" class="g-card g-card-hover p-4 flex flex-col border-brand/40 dark:border-brand/40 bg-brand/[0.03] dark:bg-brand/[0.05]">
-        <div class="flex flex-col gap-1 min-w-0">
-          <span class="font-mono text-sm text-ink dark:text-white break-all">{{ homeDir }}</span>
-          <span v-if="homeDirConverted" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">
-            {{ homeDirConverted }}
-          </span>
+      <div
+        v-if="homeDir"
+        class="g-card g-card-hover p-4 flex flex-col gap-2.5"
+        :class="isWorkspace(homeDir) ? 'border-brand/70 dark:border-brand/70' : ''"
+      >
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[15px] font-semibold text-ink dark:text-white">{{ t('directory_home_label') }}</span>
+          <span class="g-badge g-badge-neutral">{{ t('directory_home_badge') }}</span>
+          <span v-if="isWorkspace(homeDir)" class="g-badge g-badge-accent">{{ t('directory_workspace_label') }}</span>
         </div>
-        <div class="flex flex-wrap items-center gap-2 mt-auto pt-3 border-t border-line dark:border-[#2A2A32]">
-          <span
-            class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-brand/10 text-brand dark:bg-brand/20 dark:text-brand"
-            :title="t('directory_home_label')"
-          >{{ t('directory_home_label') }}</span>
+        <div v-if="homeDirConverted" class="text-xs text-ink-faint">{{ homeDirConverted }}</div>
+        <div class="rounded-md border border-line bg-surface-2 px-2.5 py-[7px] font-mono text-xs text-ink-soft break-all">{{ homeDir }}</div>
+        <div class="text-xs text-ink-faint">{{ t('directory_home_desc') }}</div>
+        <div class="flex flex-wrap items-center gap-2 mt-auto pt-1">
           <button class="g-btn-secondary h-8 px-3 text-xs" @click="openFileManager(homeDir)">{{ t('directory_open') }}</button>
         </div>
       </div>
 
       <!-- 备份目录（独立卡片，结构与主目录卡片一致：上方路径 + 下方操作行） -->
-      <div v-if="backupDirPath" class="g-card g-card-hover p-4 flex flex-col">
-        <div class="flex flex-col gap-1 min-w-0">
-          <span class="font-mono text-sm text-ink dark:text-white break-all">{{ backupDirPath }}</span>
-          <span v-if="backupDirConverted" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">{{ backupDirConverted }}</span>
+      <div
+        v-if="backupDirPath"
+        class="g-card g-card-hover p-4 flex flex-col gap-2.5"
+        :class="isWorkspace(backupDirPath) ? 'border-brand/70 dark:border-brand/70' : ''"
+      >
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[15px] font-semibold text-ink dark:text-white">{{ t('directory_backup_dir') }}</span>
+          <span class="g-badge g-badge-ok">{{ t('directory_backup_badge') }}</span>
+          <span v-if="isWorkspace(backupDirPath)" class="g-badge g-badge-accent">{{ t('directory_workspace_label') }}</span>
         </div>
-        <div class="flex flex-wrap items-center gap-2 mt-auto pt-3 border-t border-line dark:border-[#2A2A32]">
-          <span
-            class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-black/5 text-ink-soft dark:bg-white/10 dark:text-[#A6A6AD]"
-            :title="t('directory_backup_dir')"
-          >{{ t('directory_backup_dir') }}</span>
+        <div v-if="backupDirConverted" class="text-xs text-ink-faint">{{ backupDirConverted }}</div>
+        <div class="rounded-md border border-line bg-surface-2 px-2.5 py-[7px] font-mono text-xs text-ink-soft break-all">{{ backupDirPath }}</div>
+        <div class="text-xs text-ink-faint">
+          <template v-if="backupSnapshotMeta">{{ backupSnapshotMeta }}。</template>{{ t('directory_backup_desc') }}
+        </div>
+        <div class="flex flex-wrap items-center gap-2 mt-auto pt-1">
           <button
             class="g-btn-secondary h-8 px-3 text-xs"
             :title="t('directory_backup_dir_open')"
@@ -676,52 +662,36 @@ onBeforeUnmount(() => {
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="w-6 h-6 text-brand" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         </div>
         <p class="text-sm font-medium text-ink dark:text-white">{{ t('directory_empty') }}</p>
-        <p class="text-sm text-ink-soft dark:text-[#A6A6AD] mt-1">{{ t('directory_empty_desc') }}</p>
+        <p class="text-sm text-ink-soft dark:text-[#A8B6C9] mt-1">{{ t('directory_empty_desc') }}</p>
       </div>
 
       <template v-else>
         <div
           v-for="card in cards"
           :key="card.id"
-          class="g-card g-card-hover p-4 flex flex-col"
-          :class="{ 'opacity-80': card.pending }"
+          class="g-card g-card-hover p-4 flex flex-col gap-2.5"
+          :class="{ 'opacity-80': card.pending, 'border-brand/70 dark:border-brand/70': isWorkspace(card.path) }"
         >
-          <div class="flex flex-col gap-1 min-w-0">
-            <span class="font-mono text-sm text-ink dark:text-white break-all">{{ card.path }}</span>
-            <span v-if="convertedPaths[card.path]" class="text-xs text-ink-soft dark:text-[#A6A6AD] truncate">
-              {{ convertedPaths[card.path] }}
-            </span>
-            <!-- 当前工作目录标记：与主目录/备份目录的标签同一套视觉 -->
-            <span v-if="isWorkspace(card.path)" class="mt-1">
-              <span
-                class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-brand/10 text-brand dark:bg-brand/20 dark:text-brand"
-                :title="t('directory_workspace_hint')"
-              >{{ t('directory_workspace_label') }}</span>
-            </span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[15px] font-semibold text-ink dark:text-white">{{ dirTitle(card.path) }}</span>
+            <span v-if="isWorkspace(card.path)" class="g-badge g-badge-accent" :title="t('directory_workspace_hint')">{{ t('directory_workspace_label') }}</span>
           </div>
-          <div class="flex flex-wrap items-center gap-2 mt-auto pt-3 border-t border-line dark:border-[#2A2A32]">
+          <div v-if="convertedPaths[card.path]" class="text-xs text-ink-faint">{{ convertedPaths[card.path] }}</div>
+          <div class="rounded-md border border-line bg-surface-2 px-2.5 py-[7px] font-mono text-xs text-ink-soft break-all">{{ card.path }}</div>
+          <div class="flex flex-wrap items-center gap-2 mt-auto pt-1">
             <!-- 乐观卡片：POST 还没回来，先显示「保存中」，不给出会打空的操作按钮 -->
             <span v-if="card.pending" class="inline-flex items-center gap-1 text-xs text-ink-faint">
-              <span class="w-3 h-3 rounded-full border-2 border-line dark:border-[#2A2A32] border-t-brand animate-spin"></span>
+              <span class="w-3 h-3 rounded-full border-2 border-line dark:border-[#222C3D] border-t-brand animate-spin"></span>
               {{ t('directory_saving') }}
             </span>
             <template v-else>
               <button class="g-btn-secondary h-8 px-3 text-xs" @click="openFileManager(card.path)">{{ t('directory_open') }}</button>
               <button
                 v-if="!isWorkspace(card.path)"
-                class="g-btn-secondary h-8 px-3 text-xs"
-                :disabled="!!workspaceBusy"
-                :title="t('directory_workspace_hint')"
-                @click="setAsWorkspace(card.path)"
-              >{{ t('directory_workspace_set') }}</button>
-              <button
-                v-else
-                class="g-btn-secondary h-8 px-3 text-xs"
-                :disabled="!!workspaceBusy"
-                :title="t('directory_workspace_clear_hint')"
-                @click="clearWorkspace"
-              >{{ t('directory_workspace_clear') }}</button>
-              <button class="g-btn-danger h-8 px-3 text-xs" @click="onRemoveDirClick(card)">{{ t('directory_remove') }}</button>
+                class="g-btn-danger h-8 px-3 text-xs"
+                :title="t('directory_remove')"
+                @click="onRemoveDirClick(card)"
+              >{{ t('directory_remove') }}</button>
             </template>
           </div>
         </div>

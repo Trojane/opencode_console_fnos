@@ -90,7 +90,7 @@ function moveDown(idx: number) {
           role="dialog"
           aria-modal="true"
           :aria-label="t('qc_title')"
-          class="relative w-full max-w-lg h-[90dvh] max-h-full bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card flex flex-col outline-none"
+          class="relative w-full max-w-lg h-[90dvh] max-h-full bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card flex flex-col outline-none"
         >
           <!-- 右上角 X：所有弹窗统一（见 DialogCloseButton.vue）。这里多传 top-3 —— 本弹窗
                是「标题栏式」布局（标题自带一条 px-5 py-3 的头部条、没有 p-6 内边距），X 要
@@ -99,7 +99,7 @@ function moveDown(idx: number) {
           <!-- 顶部：标题 + 新增。
                新增与右上角的 X 同样是「32px 方形的边框图标按钮」（同尺寸、同边框、不填色，
                只是图标不同），右侧留出 pr-14 给绝对定位的 X，避免两个按钮叠在一起。 -->
-          <div class="flex items-center justify-between px-5 py-3 pr-14 border-b border-line dark:border-[#2A2A32] shrink-0">
+          <div class="flex items-center justify-between px-5 py-3 pr-14 border-b border-line dark:border-[#222C3D] shrink-0">
             <h3 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('qc_title') }}</h3>
             <button
               class="g-btn-secondary !h-8 !w-8 !p-0"
@@ -114,24 +114,24 @@ function moveDown(idx: number) {
 
           <!-- 命令卡片列表：弹窗整体高度固定为终端页的 90%，列表占满剩余空间并滚动 -->
           <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3">
-            <div v-if="props.loading" class="text-sm text-ink-soft dark:text-[#8A8A92] text-center py-8">
+            <div v-if="props.loading" class="text-sm text-ink-soft dark:text-[#8A9BB2] text-center py-8">
               {{ t('loading') }}
             </div>
             <!-- 加载失败：**不能**退回「暂无快捷指令」——那会让用户以为自己的指令被删了，
                  转头重建一份，而保存是整表覆盖，会把服务端那份盖掉。所以这里只有失败说明 +
                  重试，列表整块不渲染（那份本地数据不可信，不该允许在它上面增删改）。 -->
             <div v-else-if="props.failed" class="text-center py-8">
-              <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed">{{ t('qc_load_failed') }}</p>
+              <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed">{{ t('qc_load_failed') }}</p>
               <button class="g-btn-secondary mt-3" @click="emit('retry')">{{ t('qc_retry') }}</button>
             </div>
-            <div v-else-if="!props.commands.length" class="text-sm text-ink-soft dark:text-[#8A8A92] text-center py-8">
+            <div v-else-if="!props.commands.length" class="text-sm text-ink-soft dark:text-[#8A9BB2] text-center py-8">
               {{ t('qc_empty') }}
             </div>
             <template v-else>
               <div
                 v-for="(c, idx) in props.commands"
                 :key="c.id"
-                class="group rounded-lg border border-[#E8E8EC] dark:border-[#2A2A32] hover:border-brand/50 dark:hover:border-brand/50 cursor-pointer transition-colors"
+                class="group rounded-lg border border-[#D9E2DF] dark:border-[#222C3D] hover:border-brand/50 dark:hover:border-brand/50 cursor-pointer transition-colors"
                 :title="c.content"
                 @click="emit('run', c)"
               >
@@ -191,7 +191,7 @@ function moveDown(idx: number) {
                     </div>
                   </div>
                   <!-- 命令内容：单行省略，绝不溢出卡片 -->
-                  <p class="mt-1 text-xs font-mono text-ink-soft dark:text-[#A6A6AD] truncate">{{ c.content }}</p>
+                  <p class="mt-1 text-xs font-mono text-ink-soft dark:text-[#A8B6C9] truncate">{{ c.content }}</p>
                 </div>
               </div>
             </template>

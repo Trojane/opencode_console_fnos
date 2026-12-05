@@ -1314,6 +1314,9 @@ type OpencodeBackupStatus struct {
 	TotalBytes int64  `json:"totalBytes"`
 	Files      int    `json:"files"`
 	TotalFiles int    `json:"totalFiles"`
+	// 历史备份统计（扫描备份目录得到，用于目录页卡片）。
+	SnapshotCount int   `json:"snapshotCount"`
+	SnapshotBytes int64 `json:"snapshotBytes"`
 }
 
 // opencodeBackupTracker 跟踪当前这一次 opencode 数据备份（全局单例 + 互斥锁，与 opencodeRestore
@@ -1429,7 +1432,31 @@ func (m *UpdateManager) beginExclusiveOpencodeDataOp() (func(), error) {
 
 // GetOpencodeBackupStatus 返回当前 opencode 数据备份的状态快照。
 func (m *UpdateManager) GetOpencodeBackupStatus() OpencodeBackupStatus {
-	return opencodeBackup.status()
+	st := opencodeBackup.status()
+	st.SnapshotCount, st.SnapshotBytes = m.backupSnapshotStats()
+	return st
+}
+
+// backupSnapshotStats 统计备份目录里已生成的历史压缩包（不含 pending/临时文件）。
+func (m *UpdateManager) backupSnapshotStats() (int, int64) {
+	entries, err := os.ReadDir(m.backupDir())
+	if err != nil {
+		return 0, 0
+	}
+	count := 0
+	var bytes int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "opencode-data-") || !strings.HasSuffix(e.Name(), ".tar.gz") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		count++
+		bytes += info.Size()
+	}
+	return count, bytes
 }
 
 // CancelOpencodeBackup 取消正在进行的 opencode 数据备份（不完整的备份文件会被删除）。

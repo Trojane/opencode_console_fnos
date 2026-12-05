@@ -74,7 +74,7 @@ function showChunkReloadBanner(): void {
     'max-width:calc(100vw - 32px)',
     'padding:10px 14px',
     'border-radius:10px',
-    'background:#111115',
+    'background:#0C1017',
     'color:#fff',
     'font:13px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
     'box-shadow:0 8px 30px rgba(0,0,0,.28)',

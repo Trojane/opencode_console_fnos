@@ -52,6 +52,9 @@ export interface RuntimeInfo {
   // 主目录（资源页）：主目录固定为本应用的 shares 目录，不可切换。
   defaultHomeSemantic: string // 主目录的相对/语义路径，如 /var/apps/Opencode/shares/Opencode
   defaultHomeDir: string // 主目录的实际系统路径（opencode 的 HOME）
+  // 本机局域网 IPv4。通过域名/反代访问时 location.hostname 不是局域网地址，
+  // 「局域网直连」必须用这个字段拼 IP:端口。
+  lanIP?: string
 }
 
 
@@ -227,6 +230,8 @@ export interface OpencodeStatus {
   remoteAtStart?: boolean
   // opencode 启动日志里的 server password（反代用它注入 Basic）；未捕获时为空。
   password?: string
+  // 当前选中的 opencode 版本（配置值）；未安装时为空。
+  version?: string
   locked: boolean
   cpuPercent?: number
   memoryMB?: number
@@ -352,6 +357,10 @@ export interface ServerVersions {
   // 空串 = 未安装（控制台版本行显示「未安装」）
   selected: string
   installed: string[]
+  // 已安装版本目录总占用（字节）；后端统计失败时为 0。
+  installedSizeBytes?: number
+  // 控制台检测到的 Node 运行时版本（如 v24.3.0）。
+  nodeVersion?: string
   versions: OpencodeVersionEntry[]
   latest?: string
   tags?: Record<string, string>
@@ -424,6 +433,9 @@ export interface OpencodeBackupStatus {
   totalBytes: number
   files: number
   totalFiles: number
+  // 历史备份统计（目录页卡片展示）。
+  snapshotCount?: number
+  snapshotBytes?: number
   // error 的界面文案引用（code + 参数），见 uiText()。
   errorRef?: UIRef
 }
@@ -450,8 +462,17 @@ export class ApiError extends Error {
 
 // apiErrorFrom 把响应体转成 ApiError（body 可能是 null / 非 JSON）。
 function apiErrorFrom(data: unknown, status: number): ApiError {
-  const b = (data ?? {}) as { error?: string; msg?: string; code?: string; params?: Record<string, string> }
-  const msg = b.error || b.msg || `HTTP ${status}`
+  const b = (data ?? {}) as { error?: unknown; msg?: string; code?: string; params?: Record<string, string> }
+  const raw = b.error ?? b.msg
+  let msg = `HTTP ${status}`
+  if (typeof raw === 'string') {
+    msg = raw
+  } else if (raw && typeof raw === 'object') {
+    // 有的渠道/网关把 error 返回成对象（如 {code,message,requestId}）。直接把它
+    // 塞进 Error.message 会显示 [object Object]，这里保留状态码和可读 message。
+    const nested = (raw as { message?: unknown }).message
+    msg = nested ? `HTTP ${status}: ${String(nested)}` : `HTTP ${status}: ${JSON.stringify(raw)}`
+  }
   return new ApiError(msg, b.code, b.params)
 }
 

@@ -384,6 +384,11 @@ type ServerVersions struct {
 	Selected string `json:"selected"`
 	// Installed 是本地已安装的版本（版本号降序）。删掉选中版本之外的任何一个都可以。
 	Installed []string `json:"installed"`
+	// InstalledSizeBytes 是本地已安装版本目录的总占用（字节）。概览页展示用；
+	// 统计失败时保持 0，前端显示「—」。
+	InstalledSizeBytes int64 `json:"installedSizeBytes"`
+	// NodeVersion 是控制台检测到的 Node 运行时版本（如 v24.3.0）。未安装/探测失败时为空。
+	NodeVersion string `json:"nodeVersion,omitempty"`
 	// Versions 是可选版本列表（镜像源 + 本地独有版本，版本号降序，已过滤 0.1.7-alpha.1 之前）。
 	//
 	// **已截断**：只含最新 opencodeRecentVersions 个，再并上「正在使用」与「本地已安装」
@@ -484,6 +489,43 @@ func (m *ServerManager) installedVersions() []string {
 	}
 	sort.Slice(out, func(i, j int) bool { return compareVersion(out[i], out[j]) > 0 })
 	return out
+}
+
+// dirSizeBytes 统计目录下普通文件的总字节数；读不到的条目直接跳过。
+// 版本目录由 npm 安装，文件数量不大，概览页每次刷新时按需统计即可。
+func dirSizeBytes(root string) int64 {
+	var total int64
+	_ = filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+		if err != nil || info == nil {
+			return nil
+		}
+		if info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+var (
+	nodeVersionOnce  sync.Once
+	nodeVersionValue string
+)
+
+// nodeRuntimeVersion 探测一次 Node 版本并缓存；控制台运行期间 Node 不会换版本。
+func nodeRuntimeVersion() string {
+	nodeVersionOnce.Do(func() {
+		node := findNodeBinary()
+		if node == "" {
+			return
+		}
+		out, err := exec.Command(node, "--version").Output()
+		if err != nil {
+			return
+		}
+		nodeVersionValue = strings.TrimSpace(string(out))
+	})
+	return nodeVersionValue
 }
 
 // selectedVersion 返回当前选中的版本：配置里的版本号必须**确实装着**才算数
@@ -591,15 +633,23 @@ func (m *ServerManager) snapshot() ServerVersions {
 	// 旧版本仍按原顺序留在底部；Latest 用的是全量算出的 m.newest，不受截断影响。
 	versions = limitVersions(versions, opencodeRecentVersions)
 
+	// 概览页「本地已装版本」需要展示数量与占用：这里顺手统计所有已装版本目录。
+	var installedSizeBytes int64
+	for _, v := range installed {
+		installedSizeBytes += dirSizeBytes(m.versionDir(v))
+	}
+
 	return ServerVersions{
-		Selected:  selected,
-		Installed: installed,
-		Versions:  versions,
-		Latest:    newest,
-		Tags:      tags,
-		CheckedAt: checkedAt,
-		Error:     verErr,
-		Install:   install,
+		Selected:           selected,
+		Installed:          installed,
+		InstalledSizeBytes: installedSizeBytes,
+		NodeVersion:        nodeRuntimeVersion(),
+		Versions:           versions,
+		Latest:             newest,
+		Tags:               tags,
+		CheckedAt:          checkedAt,
+		Error:              verErr,
+		Install:            install,
 	}
 }
 

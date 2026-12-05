@@ -13,89 +13,112 @@
 /* Genesis 设计令牌：从 v3 的 tailwind.config.js theme.extend 迁移到 v4 的 @theme。
    变量命名规则：--color-* / --font-* / --shadow-* / --max-width-*。 */
 @theme {
-  /* ===== 颜色 ===== */
-  /* 品牌主色（indigo） */
-  --color-brand: #6366F1;
-  --color-brand-hover: #4F46E5;
-  --color-brand-soft: rgba(99, 102, 241, 0.12);
-  /* 语义色（浅色模式）：base 用于填充、圆点、边框等**非文本**元素，
-     *-ink 用于文字与图标。取值参考 Ant Design error / Apple 增强对比度浅色
-     （red #E9152D、yellow #A16A00、green #008932）与常见 success green
-     （#16A34A），再按下面「10% 色底」那条约束压深约 6%；整体仍比上一版
-     （#CC0000 / #C2410C / #0B7A3B）更亮、饱和度更高，放在白底上不发闷。
+  /* ===== Obsidian Telemetry 配色 =====
+     极客仪表盘以「深色观测面板」为默认气质：近黑底 + 冷灰面板 + 翡翠绿信号色。
+     浅色模式保留同一套语义，只把品牌绿压深到白底可读的 #15803D。
+     绿色实心底上的前景用 --color-brand-fg（深色下是近黑绿），不要写 text-white：
+     #22C55E 配白字只有 2.2:1。 */
 
-     白底对比度：success-ink 5.09、warning-ink 5.22、danger-ink 5.36；
-     三个 base 分别为 3.30 / 4.59 / 4.08，都 ≥ 3:1，适合图标、圆点与色块。
-     实心填充 + 白字的场合（Toast、启动按钮）要用 *-ink，不能直接用 base：
-     base 的 #16A34A / #F5222D 配白字只有 3.3 / 4.1:1。
+  /* 信号色（浅色模式） */
+  --color-brand: #15803D;
+  --color-brand-hover: #166534;
+  --color-brand-2: #059669;
+  --color-brand-soft: rgba(21, 128, 61, 0.11);
+  --color-brand-fg: #FFFFFF;
 
-     文字色还要在**自己的 10% 色底**上过 4.5（状态胶囊 `bg-success/10`、
-     错误提示框 `bg-danger/10` 都是这种组合）。10% 绿底会把对比度从白底的
-     4.54 压到 4.07，所以三个 *-ink 比「刚过白底 AA」的那一档再压深约 6%：
-     现在 success 4.56 / warning 4.60 / danger 4.61，白底则升到 5.0 以上。
-     上一版曾在注释里把 3.7–4.4 当作「为观感刻意接受的边界值」，但那会让 12px
-     的胶囊文字明确低于 WCAG AA —— 这组值在保留色相与亮度的前提下把这一档补上了。
-
-     已知边界（深色主题，本次未动）：`html.dark` 的 danger-ink 仍是 #EF4444，
-     在 `bg-danger/10` 上约 4.36:1、在卡片上 4.79:1；要让深色的错误胶囊也严格
-     过 AA，得另立一个「实心填充用」的亮红（白字压在 #EF4444 上只有 3.76:1），
-     属于另一轮配色调整，别只把 danger-ink 调亮 —— 那会把 Toast 的白字压到 3:1 以下。
-
-     警告的 base 仍是 #A16A00（作边框在白底 4.59:1），ink 单独取深一档的
-     #956200：base 直接当色底上的文字只有 4.05，差一点。两者肉眼几乎同色。 */
+  /* 语义色：base 用于填充/圆点/边框，*-ink 用于文字与图标 */
   --color-success: #16A34A;
-  --color-warning: #A16A00;
-  --color-danger: #F5222D;
-  --color-success-ink: #00802E;
+  --color-warning: #A16207;
+  --color-danger: #DC2626;
+  --color-info: #0369A1;
+  --color-info-soft: rgba(3, 105, 161, 0.10);
+  --color-success-ink: #007A33;
   --color-warning-ink: #956200;
-  --color-danger-ink: #D41227;
-  /* 中性层：背景 / 表面 / 边框 / 文本 */
-  --color-bg: #FAFAFA;
+  --color-danger-ink: #C81E2B;
+
+  /* 中性层：背景 / 表面 / 二级表面 / 边框 / 文本 */
+  --color-bg: #F4F6F8;
   --color-surface: #FFFFFF;
-  --color-line: #E8E8EC;
-  --color-ink: #0A0A0A;
-  --color-ink-soft: #6B6B6B;
-  /* #9C9C9C 在 #FAFAFA 上只有 2.63:1（提示文字/placeholder 也用它）。#737373 ≈ 4.54:1。 */
-  --color-ink-faint: #737373;
+  --color-surface-2: #F8FAFC;
+  --color-surface-hover: #F1F5F9;
+  --color-sidebar: #FFFFFF;
+  --color-line: #D5DDE7;
+  --color-line-strong: #B6C2D1;
+  --color-ink: #0B1220;
+  --color-ink-soft: #334155;
+  --color-ink-faint: #5B6B7F;
+  /* 点阵背景的点色 */
+  --color-grid: rgba(15, 23, 42, 0.05);
+  /* Hero 面板：浅色是干净白卡 + 淡绿描边 */
+  --hero-bg: #FFFFFF;
+  --color-hero-border: #BBF7D0;
 
   /* ===== 字体：全站统一用系统字体 =====
-     不再加载任何 Web 字体（原先正文/展示标题/代码分别是 DM Sans、General Sans、
-     JetBrains Mono 三套外链字体，见 index.html）。原因有两条：
-       1. 三套字体的来源与可用性各不相同 —— 只要其中一套加载失败或字形缺失，浏览器就按
-          字符回退到别的字体，同一个页面里会同时出现好几套字形；
-       2. 外链字体是首屏的额外网络依赖（设备在代理后面或离线时会卡在字体请求上）。
-     现在正文与标题共用系统 UI 字体（--font-sans / --font-display 同一套），代码、路径、
-     日志与终端用系统等宽字体（--font-mono）。三个 token 保留，是因为大量模板在用
-     font-sans / font-display / font-mono 工具类，改 token 即可全站生效。
-     注意：终端里 xterm 的 fontFamily（TerminalView.vue）是 JS 字符串、且用 canvas 量字宽，
-     取不到这里的 CSS 变量，那边手写的是同一套等宽栈 —— 改这里时请一并改那边。 */
+     不加载任何外链 Web 字体：设备在代理后面或离线时不会卡在字体请求上，
+     也不会因为缺字形在同一页里混用几套字体。正文/标题共用系统 UI 字体，
+     代码、路径、日志、遥测标签与终端用系统等宽字体。
+     注意：终端里 xterm 的 fontFamily（TerminalView.vue）是 JS 字符串、
+     取不到 CSS 变量，那边手写的是同一套等宽栈 —— 改这里时请一并改那边。 */
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
     'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   --font-display: var(--font-sans);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono',
     'Noto Sans Mono CJK SC', 'PingFang SC', 'Microsoft YaHei', 'WenQuanYi Micro Hei', monospace;
 
+  /* ===== 几何：锐利的仪表盘圆角（卡片 8px / 次级 6px / 控件 5px） ===== */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.3125rem;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.625rem;
+
   /* ===== 阴影 ===== */
-  --shadow-card: 0 8px 30px rgba(0, 0, 0, 0.08);
-  --shadow-glow: 0 4px 12px rgba(99, 102, 241, 0.35);
-  --shadow-pop: 0 10px 40px rgba(0, 0, 0, 0.12);
+  --shadow-card: none;
+  --shadow-glow: none;
+  --shadow-pop: 0 16px 48px rgba(8, 17, 15, 0.14);
 
   /* ===== 宽度 ===== */
   --max-width-content: 1280px;
 }
 
-/* 深色主题的 token 覆盖：同一批类名（text-ink-faint / text-success-ink …）在两种主题下
-   各自满足对比度，调用处不用再逐条写 dark: 变体。深色背景是 #16161B（卡片）/ #0B0B0F（页面），
-   这里的亮色值在两者上都在 5:1 以上。三个 base 也在这里换回原来的亮色 —— 浅色那组是为
-   白底挑的深值，直接套到深底上会发闷；深色主题的观感与上一版完全一致。 */
+/* 深色主题的 token 覆盖：与浅色模式共用同一批类名，调用处不用逐条写 dark:。
+   深色底：页面 #090B10、卡片 #11151E、二级面板 #161C28、边框 #222C3D。
+   文本与语义色在这三者上都保持 4.5:1 以上；品牌绿改用更亮的 #22C55E，
+   实心绿底上的文字用 --color-brand-fg（#052E16）。 */
 html.dark {
-  --color-ink-faint: #8A8A92;
+  --color-brand: #22C55E;
+  --color-brand-hover: #16A34A;
+  --color-brand-2: #10B981;
+  --color-brand-soft: rgba(34, 197, 94, 0.14);
+  --color-brand-fg: #052E16;
+
   --color-success: #10B981;
   --color-warning: #F59E0B;
   --color-danger: #EF4444;
-  --color-success-ink: #10B981;
-  --color-warning-ink: #F59E0B;
-  --color-danger-ink: #EF4444;
+  --color-info: #38BDF8;
+  --color-info-soft: rgba(56, 189, 248, 0.14);
+  --color-success-ink: #34D399;
+  --color-warning-ink: #FBBF24;
+  --color-danger-ink: #F87171;
+
+  --color-bg: #090B10;
+  --color-surface: #11151E;
+  --color-surface-2: #161C28;
+  --color-surface-hover: #1D2534;
+  --color-sidebar: #0C0F16;
+  --color-line: #222C3D;
+  --color-line-strong: #334155;
+  --color-ink: #F8FAFC;
+  --color-ink-soft: #CBD5E1;
+  --color-ink-faint: #8A9BB2;
+  --color-grid: rgba(148, 163, 184, 0.075);
+  /* Hero 面板：从冷灰蓝到近黑的纵向渐变，配一条偏蓝的描边 */
+  --hero-bg: linear-gradient(180deg, #131A26, #10151E);
+  --color-hero-border: #25364A;
+
+  --shadow-card: none;
+  --shadow-glow: none;
+  --shadow-pop: 0 20px 56px rgba(0, 0, 0, 0.55);
 }
 
 /* 移动端底部导航的占用高度 = 内容高度 3.5rem + iOS 底部安全区（Home Indicator）。
@@ -107,7 +130,7 @@ html.dark {
    视口高度）；键盘收起时前者为 0px、后者被移除。滚动过程不会改动它们，底栏因此始终
    贴底不动。 */
 :root {
-  --bottom-nav-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  --bottom-nav-h: calc(3.75rem + env(safe-area-inset-bottom, 0px));
   --kb-inset: 0px;
   --vv-h: 100dvh;
 }
@@ -162,8 +185,12 @@ html {
 
 body {
   font-family: var(--font-sans);
-  background-color: #FAFAFA;
-  color: #0A0A0A;
+  background-color: var(--color-bg);
+  color: var(--color-ink);
+  /* Obsidian Telemetry：22px 点阵画布，浅色是极淡的墨绿点，深色是冷灰点 */
+  background-image: radial-gradient(circle at 1px 1px, var(--color-grid) 1px, transparent 0);
+  background-size: 22px 22px;
+  background-attachment: fixed;
   font-size: 15px;
   line-height: 1.5;
 }
@@ -203,15 +230,15 @@ h1, h2, h3, h4 {
 
 /* 暗色模式基础背景 */
 .dark body {
-  background-color: #0B0B0F;
-  color: #EDEDF0;
+  background-color: #090B10;
+  color: #F8FAFC;
 }
 
 /* 焦点环：3px 品牌色淡环 */
 *:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
-  border-radius: 6px;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.30);
+  border-radius: 4px;
 }
 
 /* 终端容器（xterm 挂载点）：只负责铺满外框，尺寸全部交给 xterm 自己管理。
@@ -312,14 +339,79 @@ html, body {
 
 /* ===== 可复用组件类 ===== */
 @layer components {
-  /* 卡片：白色表面、1px 细边框、12px 圆角、悬浮上移 + 轻投影 */
+  /* 卡片：8px 锐利圆角 + 1px 结构线，平铺无投影（与预览主题 2 一致） */
   .g-card {
-    @apply bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32]
-      rounded-xl transition-all duration-200;
+    @apply bg-surface border border-line rounded-xl transition-colors duration-200;
   }
   .g-card-hover:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 30px rgba(0,0,0,0.08);
+    border-color: var(--color-line-strong);
+  }
+
+  /* Hero 面板：概览页顶部全宽容纳「状态 + 操作 + KPI」 */
+  .g-hero {
+    background-image: var(--hero-bg);
+    border-color: var(--color-hero-border);
+  }
+  /* KPI 小面板：2 列，数值用等宽字体 */
+  .g-kpi {
+    @apply rounded-[6px] border border-line bg-surface px-3 py-3 min-w-0;
+  }
+  /* 卡片头图标：32×32 淡绿方块 */
+  .g-card-icon {
+    @apply w-8 h-8 flex-shrink-0 rounded-md bg-brand-soft text-brand flex items-center justify-center;
+  }
+
+  /* 键值行：与预览的 kv-list 一致（surface-2 底、细边框、右对齐等宽值） */
+  .g-kv-list {
+    @apply flex flex-col gap-2.5;
+  }
+  .g-kv-row {
+    @apply flex items-center justify-between gap-2.5 rounded-md border border-line bg-surface-2 px-[11px] py-[9px];
+  }
+  .g-kv-key {
+    @apply text-xs text-ink-faint whitespace-nowrap;
+  }
+  .g-kv-val {
+    @apply flex min-w-0 items-center gap-1.5 text-right text-[13px] font-medium text-ink;
+    overflow-wrap: anywhere;
+  }
+  .g-kv-btn {
+    @apply inline-flex h-8 min-w-9 shrink-0 items-center justify-center rounded-md border border-line bg-surface px-2 text-ink-soft transition-colors hover:bg-surface-hover hover:text-ink;
+  }
+
+  /* 胶囊 badge：与预览的 .badge 一致 */
+  .g-badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[11.5px] font-semibold whitespace-nowrap;
+  }
+  .g-badge-ok {
+    background: color-mix(in srgb, var(--color-success) 12%, transparent);
+    color: var(--color-success-ink);
+  }
+  .g-badge-warn {
+    background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+    color: var(--color-warning-ink);
+  }
+  .g-badge-bad {
+    background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+    color: var(--color-danger-ink);
+  }
+  .g-badge-info {
+    background: var(--color-info-soft);
+    color: var(--color-info);
+  }
+  .g-badge-accent {
+    @apply bg-brand-soft text-brand;
+  }
+  .g-badge-neutral {
+    @apply border border-line bg-surface-2 text-ink-faint;
+  }
+
+  /* 柔和主按钮：预览的 .btn.soft */
+  .g-btn-soft {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md bg-brand-soft font-medium text-brand transition;
+  }
+  .g-btn-soft:hover:not(:disabled) {
+    filter: brightness(0.96);
   }
 
   /* 自适应卡片栅格（概览 / 设置 / 目录 / 插件页共用）：
@@ -392,36 +484,39 @@ html, body {
     }
   }
 
-  /* 主按钮：indigo 填充、白字、6px 圆角、悬浮辉光 + 上移 1px */
+  /* 主按钮：品牌绿渐变、深色前景、5px 圆角。
+     深色主题的绿是 #22C55E，白字只有 2.2:1，必须用 --color-brand-fg。 */
   .g-btn-primary {
-    @apply inline-flex items-center justify-center gap-2 bg-brand hover:bg-brand-hover
-      text-white font-medium rounded-md px-4 h-10 text-sm
+    @apply inline-flex items-center justify-center gap-2 bg-surface
+      text-brand-fg font-semibold rounded-md px-4 h-10 text-sm
       disabled:opacity-50 disabled:cursor-not-allowed
       transition-all duration-150;
+    background-image: linear-gradient(135deg, var(--color-brand), var(--color-brand-2));
   }
   .g-btn-primary:hover:not(:disabled) {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(99,102,241,0.35);
+    filter: brightness(1.06);
   }
 
   /* 次按钮：透明 + 1px 边框 */
   .g-btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 bg-transparent
-      border border-[#E8E8EC] dark:border-[#2A2A32] text-ink dark:text-[#EDEDF0]
+    @apply inline-flex items-center justify-center gap-2 bg-surface
+      border border-line text-ink
       font-medium rounded-md px-4 h-10 text-sm
-      hover:bg-black/5 dark:hover:bg-white/5
+      hover:bg-surface-hover
       disabled:opacity-50 disabled:cursor-not-allowed
-      transition-all duration-150;
+      transition-colors duration-150;
   }
+
+  /* 工具栏小按钮也走「平铺面板」气质 */
   .g-btn-secondary:hover:not(:disabled) {
-    transform: translateY(-1px);
+    border-color: var(--color-line-strong);
   }
 
   /* 幽灵按钮：无边框无底色 */
   .g-btn-ghost {
     @apply inline-flex items-center justify-center gap-2 text-ink-soft
       font-medium rounded-md px-3 h-9 text-sm
-      hover:text-ink hover:bg-black/5 dark:text-[#A6A6AD] dark:hover:text-white dark:hover:bg-white/5
+      hover:text-ink hover:bg-black/5 dark:text-[#A8B6C9] dark:hover:text-white dark:hover:bg-white/5
       transition-colors duration-150;
   }
 
@@ -429,15 +524,15 @@ html, body {
      按钮的轮廓因此更清楚；深色下 *-ink 就是亮红（见 html.dark），与原来的
      border-danger 完全一致，深色主题的观感不变。 */
   .g-btn-danger {
-    @apply inline-flex items-center justify-center gap-2 bg-transparent
-      border border-danger-ink text-danger-ink
+    @apply inline-flex items-center justify-center gap-2 bg-danger/10
+      border border-danger/25 text-danger-ink
       font-medium rounded-md px-4 h-10 text-sm
-      hover:bg-danger/10
+      hover:bg-danger/15
       disabled:opacity-50 disabled:cursor-not-allowed
       transition-all duration-150;
   }
   .g-btn-danger:hover:not(:disabled) {
-    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
   }
 
   /* 警告按钮：橙字橙框（同危险按钮结构，仅颜色不同）。边框用 --color-warning：
@@ -452,18 +547,18 @@ html, body {
       transition-all duration-150;
   }
   .g-btn-warning:hover:not(:disabled) {
-    transform: translateY(-1px);
+    border-color: var(--color-warning-ink);
   }
 
   /* 输入框 */
   .g-input {
-    @apply w-full bg-surface border border-[#E8E8EC] dark:border-[#2A2A32] dark:bg-[#16161B]
-      rounded-md px-3.5 py-2.5 text-sm text-ink dark:text-[#EDEDF0] placeholder:text-ink-faint
+    @apply w-full bg-surface border border-line
+      rounded-md px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-faint
       outline-none transition-all duration-150;
   }
   .g-input:focus {
-    border-color: #6366F1;
-    box-shadow: 0 0 0 3px rgba(99,102,241,0.12);
+    border-color: var(--color-brand);
+    box-shadow: 0 0 0 3px var(--color-brand-soft);
   }
   .g-input:disabled {
     opacity: 0.5;
@@ -487,10 +582,10 @@ html, body {
   /* 标签 chip：胶囊形状 */
   .g-chip {
     @apply inline-flex items-center gap-1 rounded-full bg-black/5 dark:bg-white/10
-      text-ink-soft dark:text-[#B0B0B8] px-3 py-1 text-xs font-medium whitespace-nowrap;
+      text-ink-soft dark:text-[#CBD5E1] px-3 py-1 text-xs font-medium whitespace-nowrap;
   }
   .g-chip-active {
-    @apply bg-brand text-white;
+    @apply bg-brand text-brand-fg;
   }
 
   /* 状态 chip：胶囊 + 语义色 */
@@ -510,9 +605,9 @@ html, body {
 
      弹窗**正文只分两档**（别在 text-xs / text-sm 之外再自创第三档，也别把正文写小一号）：
        - 主要信息（状态行、说明句、正文段落、更新内容）：text-sm + text-ink-soft
-         dark:text-[#A6A6AD]（多行正文配 leading-relaxed）；
+         dark:text-[#A8B6C9]（多行正文配 leading-relaxed）；
        - 次要信息（版本号/字节数等元信息、小标题、标签）：text-xs + text-ink-faint
-         dark:text-[#8A8A92]。
+         dark:text-[#8A9BB2]。
      错误/提示框仍用 text-xs + 语义色底与边框（见 ServerVersionsDialog）。
      踩过的坑：更新弹窗把 release 正文写在 text-xs 容器里（"紧凑"），同一屏里版本行却是
      text-sm，于是正文比元信息还小 —— 它现在和其它弹窗的正文同档（见 UpdateSection.vue）。
@@ -533,7 +628,7 @@ html, body {
   }
   .g-dialog-close {
     @apply absolute right-3 top-6 inline-flex items-center justify-center w-8 h-8 rounded-md
-      bg-transparent text-ink-soft dark:text-[#A6A6AD]
+      bg-transparent text-ink-soft dark:text-[#A8B6C9]
       hover:text-ink dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5
       disabled:opacity-40 disabled:cursor-not-allowed transition-colors;
   }
@@ -562,31 +657,137 @@ html, body {
    且 .dark 变体是自己写的，不依赖 utilities 层的生成顺序。
    类名由 LogView 的行着色逻辑给出（见 LEVEL_CLASS / DSH_CLASS）。 */
 .log-viewer {
-  background-color: #f7f8fa;
-  color: #33373d;
+  background-color: #F4F8F6;
+  color: #22302B;
 }
 .dark .log-viewer {
-  background-color: #0f1115;
-  color: #d6dce4;
+  background-color: #05070B;
+  color: #C7D3E1;
 }
 .log-line-warn {
   /* 浅色语义色统一取 *-ink（见 @theme），别在这里再写一份十六进制 */
   color: var(--color-warning-ink);
 }
 .dark .log-line-warn {
-  color: #fbbf24;
+  color: var(--color-warning-ink);
 }
 .log-line-error {
-  color: #dc2626;
+  color: var(--color-danger-ink);
 }
 .dark .log-line-error {
-  color: #f87171;
+  color: var(--color-danger-ink);
 }
 .log-line-opencode {
-  color: #a16207;
+  color: var(--color-warning-ink);
 }
 .dark .log-line-opencode {
-  color: #facc15;
+  color: var(--color-warning-ink);
+}
+
+/* ===== Obsidian Telemetry 视觉工具 =====
+   点阵画布、等宽过线标签与呼吸状态点。只做表现，不携带业务语义。 */
+.telemetry-shell {
+  background-image: radial-gradient(circle at 1px 1px, var(--color-grid) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+.t-overline {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-ink-faint);
+}
+.t-live-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.t-live-dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-success);
+  animation: t-live-pulse 2s ease-out infinite;
+}
+@keyframes t-live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(34, 197, 94, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-live-dot::before {
+    animation: none;
+  }
+}
+
+/* 滚动条与选区也走仪表盘配色 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-line);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ink-faint);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::selection {
+  background: var(--color-brand-soft);
+  color: var(--color-ink);
+}
+
+/* ===== 手机端按钮高度：与预览主题 2 的 .btn 42px / .btn.sm 36px 对齐 ===== */
+@media (max-width: 767px) {
+  /* 手机端 kv 行改上下排列：长 URL 不再在字符中间被掰断。 */
+  .g-kv-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .g-kv-key {
+    font-size: 11.5px;
+  }
+  .g-kv-val {
+    justify-content: flex-start;
+    text-align: left;
+    flex-wrap: wrap;
+  }
+  .g-btn-primary,
+  .g-btn-secondary,
+  .g-btn-danger,
+  .g-btn-warning,
+  .g-btn-soft {
+    min-height: 42px;
+  }
+  .g-btn-primary.h-8,
+  .g-btn-secondary.h-8,
+  .g-btn-danger.h-8,
+  .g-btn-warning.h-8,
+  .g-btn-soft.h-8,
+  .g-btn-primary.\!h-8,
+  .g-btn-secondary.\!h-8,
+  .g-btn-danger.\!h-8,
+  .g-btn-warning.\!h-8,
+  .g-btn-soft.\!h-8 {
+    min-height: 36px;
+  }
 }
 
 /* ===== 全局文本选择策略 =====

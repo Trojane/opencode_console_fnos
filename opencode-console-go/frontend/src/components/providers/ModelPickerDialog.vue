@@ -91,11 +91,11 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
           role="dialog"
           aria-modal="true"
           :aria-label="t('prov_picker_title')"
-          class="relative w-full max-w-lg max-h-[88dvh] flex flex-col bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-5 outline-none"
+          class="relative w-full max-w-lg max-h-[88dvh] flex flex-col bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-5 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
           <h3 class="g-dialog-title">{{ t('prov_picker_title') }}</h3>
-          <p class="mt-1 text-xs text-ink-faint dark:text-[#8A8A92]">
+          <p class="mt-1 text-xs text-ink-faint dark:text-[#8A9BB2]">
             {{ t('prov_picker_desc', { n: models.length }) }}
           </p>
 
@@ -112,8 +112,8 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
             </button>
           </div>
 
-          <div class="mt-3 flex-1 min-h-0 overflow-y-auto rounded-lg border border-line dark:border-[#2A2A32] divide-y divide-line dark:divide-[#2A2A32]">
-            <p v-if="filtered.length === 0" class="px-3 py-6 text-center text-xs text-ink-faint dark:text-[#8A8A92]">
+          <div class="mt-3 flex-1 min-h-0 overflow-y-auto rounded-lg border border-line dark:border-[#222C3D] divide-y divide-line dark:divide-[#222C3D]">
+            <p v-if="filtered.length === 0" class="px-3 py-6 text-center text-xs text-ink-faint dark:text-[#8A9BB2]">
               {{ t('prov_picker_empty') }}
             </p>
             <label
@@ -132,8 +132,8 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
                 @change="toggle(m.id)"
               />
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-sm text-ink dark:text-[#EDEDF0]">{{ m.id }}</span>
-                <span v-if="m.name && m.name !== m.id" class="block truncate text-xs text-ink-faint dark:text-[#8A8A92]">
+                <span class="block truncate text-sm text-ink dark:text-[#F8FAFC]">{{ m.id }}</span>
+                <span v-if="m.name && m.name !== m.id" class="block truncate text-xs text-ink-faint dark:text-[#8A9BB2]">
                   {{ m.name }}
                 </span>
               </span>

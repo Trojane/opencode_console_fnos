@@ -56,7 +56,7 @@ function reloadPage() {
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="w-6 h-6 text-brand" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
     </div>
     <p class="text-sm font-medium text-ink dark:text-white">这个页面加载失败了</p>
-    <p class="text-xs text-ink-soft dark:text-[#A6A6AD] mt-1 max-w-md break-all">{{ renderError }}</p>
+    <p class="text-xs text-ink-soft dark:text-[#A8B6C9] mt-1 max-w-md break-all">{{ renderError }}</p>
     <button class="g-btn-secondary h-8 px-3 text-xs mt-4" @click="reloadPage">重新加载</button>
   </div>
 

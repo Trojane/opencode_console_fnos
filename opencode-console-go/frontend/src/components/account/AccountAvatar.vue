@@ -48,7 +48,7 @@ const ICON: Record<string, string> = {
       BOX[size],
       signedIn
         ? 'bg-brand/10 text-brand ring-1 ring-brand/30'
-        : 'bg-black/[0.08] text-ink-faint dark:bg-white/10 dark:text-[#8A8A92]'
+        : 'bg-black/[0.08] text-ink-faint dark:bg-white/10 dark:text-[#8A9BB2]'
     ]"
   >
     <img

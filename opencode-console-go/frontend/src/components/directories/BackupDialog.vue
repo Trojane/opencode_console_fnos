@@ -97,14 +97,14 @@ async function confirmBackup() {
           role="dialog"
           aria-modal="true"
           :aria-label="t('confirm_backup_title')"
-          class="relative w-full max-w-sm bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-sm bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
           <h3 class="g-dialog-title mb-3">{{ t('confirm_backup_title') }}</h3>
 
           <!-- 进行中：进度条 + 进度文案。总量未知时用不确定进度条（不伪造百分比）。 -->
           <div v-if="backupRunning" class="py-2">
-            <div class="flex items-center justify-between text-sm text-ink-soft dark:text-[#A6A6AD] mb-1">
+            <div class="flex items-center justify-between text-sm text-ink-soft dark:text-[#A8B6C9] mb-1">
               <span>{{ t('backup_running') }}</span>
               <span v-if="backupTotalKnown">{{ backupPercent }}%</span>
             </div>
@@ -115,11 +115,11 @@ async function confirmBackup() {
                 :style="backupTotalKnown ? { width: backupPercent + '%' } : {}"
               ></div>
             </div>
-            <div class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">
+            <div class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1">
               {{ t('backup_progress_size', { done: formatBytes(backupStatus?.bytes || 0), total: formatBytes(backupStatus?.totalBytes || 0) }) }}
               · {{ t('backup_progress_files', { done: backupStatus?.files || 0, total: backupStatus?.totalFiles || 0 }) }}
             </div>
-            <p class="text-sm text-ink-soft dark:text-[#A6A6AD] mt-3 leading-relaxed">{{ t('backup_keep_hint') }}</p>
+            <p class="text-sm text-ink-soft dark:text-[#A8B6C9] mt-3 leading-relaxed">{{ t('backup_keep_hint') }}</p>
             <p v-if="backupCancelling" class="text-xs text-danger-ink mt-1">{{ t('backup_cancelling') }}</p>
           </div>
 
@@ -130,10 +130,10 @@ async function confirmBackup() {
 
           <!-- 已结束：结论（成功 / 已取消 / 失败） -->
           <div v-else-if="backupStatus" class="py-2">
-            <p class="text-sm leading-relaxed whitespace-pre-line break-words" :class="backupStatus.ok ? 'text-ink dark:text-white' : 'text-ink-soft dark:text-[#A6A6AD]'">
+            <p class="text-sm leading-relaxed whitespace-pre-line break-words" :class="backupStatus.ok ? 'text-ink dark:text-white' : 'text-ink-soft dark:text-[#A8B6C9]'">
               {{ backupResultText }}
             </p>
-            <p v-if="backupStatus.ok" class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">
+            <p v-if="backupStatus.ok" class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1">
               {{ t('restore_size') }}: {{ formatBytes(backupStatus.size || 0) }}
             </p>
           </div>
@@ -141,12 +141,12 @@ async function confirmBackup() {
           <!-- 启动失败：直接给原因。不再重复「确认备份」那段话，否则看起来像什么都没发生。 -->
           <div v-else-if="backupLastError" class="py-2">
             <p class="text-sm font-medium text-danger-ink mb-2">{{ t('directory_backup_failed') }}</p>
-            <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed whitespace-pre-line break-words">{{ backupLastError }}</p>
+            <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed whitespace-pre-line break-words">{{ backupLastError }}</p>
           </div>
 
           <!-- 未开始：确认 -->
           <div v-else>
-            <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed whitespace-pre-line">{{ t('confirm_backup_msg') }}</p>
+            <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed whitespace-pre-line">{{ t('confirm_backup_msg') }}</p>
           </div>
 
           <div class="g-dialog-actions">

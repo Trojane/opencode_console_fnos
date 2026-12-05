@@ -160,24 +160,24 @@ onBeforeUnmount(() => {
           role="dialog"
           aria-modal="true"
           :aria-label="t('confirm_restore_title')"
-          class="relative w-full max-w-lg bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-lg bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" :disabled="restoreBusy" @close="close" />
           <h3 class="g-dialog-title mb-2">{{ t('confirm_restore_title') }}</h3>
 
           <div v-if="restoreBusy" class="py-8 text-center">
             <div class="inline-block animate-spin h-6 w-6 border-2 border-danger border-t-transparent rounded-full mb-2"></div>
-            <div class="text-sm text-ink-soft dark:text-[#A6A6AD]">{{ t('restore_running') }}</div>
+            <div class="text-sm text-ink-soft dark:text-[#A8B6C9]">{{ t('restore_running') }}</div>
           </div>
 
           <template v-else>
             <div v-if="restoreError" class="mb-3 rounded-lg bg-danger/10 dark:bg-[#EF4444]/10 border border-danger/30 dark:border-[#EF4444]/30 px-3 py-2 text-xs text-danger-ink break-words">{{ restoreError }}</div>
 
-            <div v-if="opencodeBackups.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
+            <div v-if="opencodeBackups.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A9BB2]">
               {{ t('restore_empty') }}
             </div>
 
-            <div v-else class="border border-[#E8E8EC] dark:border-[#2A2A32] rounded-lg divide-y divide-[#E8E8EC] dark:divide-[#2A2A32] max-h-64 overflow-auto">
+            <div v-else class="border border-[#D9E2DF] dark:border-[#222C3D] rounded-lg divide-y divide-[#D9E2DF] dark:divide-[#222C3D] max-h-64 overflow-auto">
               <label
                 v-for="b in opencodeBackups"
                 :key="b.name"
@@ -192,14 +192,14 @@ onBeforeUnmount(() => {
                   @change="selectRestore(b.name)"
                 />
                 <div class="flex-1 min-w-0">
-                  <div class="text-sm font-mono text-ink dark:text-[#EDEDF0] truncate">{{ b.name }}</div>
-                  <div class="text-xs text-ink-faint dark:text-[#8A8A92]">
+                  <div class="text-sm font-mono text-ink dark:text-[#F8FAFC] truncate">{{ b.name }}</div>
+                  <div class="text-xs text-ink-faint dark:text-[#8A9BB2]">
                     {{ t('restore_date') }}: {{ formatDateTime(b.modified) }} · {{ t('restore_size') }}: {{ formatBytes(b.size) }}
                   </div>
                 </div>
                 <button
                   type="button"
-                  class="flex-shrink-0 text-ink-soft dark:text-[#A6A6AD] hover:text-danger-ink transition-colors"
+                  class="flex-shrink-0 text-ink-soft dark:text-[#A8B6C9] hover:text-danger-ink transition-colors"
                   :title="t('restore_delete')"
                   @click.prevent="openRestoreDelete(b.name)"
                 >
@@ -240,11 +240,11 @@ onBeforeUnmount(() => {
           role="dialog"
           aria-modal="true"
           :aria-label="t('confirm_restore_title')"
-          class="relative w-full max-w-sm bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-sm bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="confirmRestoreVisible = false" />
           <h3 class="g-dialog-title mb-3">{{ t('confirm_restore_title') }}</h3>
-          <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed mb-6 whitespace-pre-line">{{ t('confirm_restore_msg', { name: selectedRestore || '' }) }}</p>
+          <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed mb-6 whitespace-pre-line">{{ t('confirm_restore_msg', { name: selectedRestore || '' }) }}</p>
           <div class="g-dialog-actions">
             <button class="g-btn-secondary" @click="confirmRestoreVisible = false">{{ t('confirm_cancel') }}</button>
             <button class="g-btn-danger" @click="doRestore">{{ t('confirm_ok') }}</button>
@@ -272,11 +272,11 @@ onBeforeUnmount(() => {
           role="dialog"
           aria-modal="true"
           :aria-label="t('restore_delete_confirm_title')"
-          class="relative w-full max-w-sm bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-sm bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="restoreDeleteName = null" />
           <h3 class="g-dialog-title mb-3">{{ t('restore_delete_confirm_title') }}</h3>
-          <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed mb-6 whitespace-pre-line">{{ t('restore_delete_confirm_msg', { name: restoreDeleteName || '' }) }}</p>
+          <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed mb-6 whitespace-pre-line">{{ t('restore_delete_confirm_msg', { name: restoreDeleteName || '' }) }}</p>
           <div class="g-dialog-actions">
             <button class="g-btn-secondary" @click="restoreDeleteName = null">{{ t('confirm_cancel') }}</button>
             <button class="g-btn-danger" @click="doRestoreDelete">{{ t('restore_delete') }}</button>

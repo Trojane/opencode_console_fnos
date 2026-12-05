@@ -21,9 +21,9 @@ describe('i18n', () => {
       code: 'msg_install_from_mirror',
       params: { mirror: 'aliyun', pkg: 'opencode', version: '0.2.2' }
     }
-    expect(uiText('', ref)).toBe('正在从 阿里云 下载 opencode@0.2.2')
+    expect(uiText('', ref)).toBe('正在从 阿里云镜像 下载 opencode@0.2.2')
     setLocale('en')
-    expect(uiText('', ref)).toBe('Downloading opencode@0.2.2 from Aliyun')
+    expect(uiText('', ref)).toBe('Downloading opencode@0.2.2 from Aliyun mirror')
   })
 
   it('falls back to the backend original text when code is unknown', () => {

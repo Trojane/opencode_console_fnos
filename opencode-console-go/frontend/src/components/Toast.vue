@@ -4,13 +4,12 @@ import { computed } from 'vue'
 
 const toast = useToastStore()
 
-const typeClass = computed(() => {
-  // 实心色底 + 白字：用 *-ink（浅色下比 base 更深，白字稳过 4.5:1）；
-  // 深色下 *-ink 与 base 同值，观感不变。
+const typeAccent = computed(() => {
+  // 面板式提示：左侧 4px 语义色信号条 + 同色图标，不再整块实心填充。
   switch (toast.type) {
-    case 'success': return 'bg-success-ink'
-    case 'error': return 'bg-danger-ink'
-    default: return 'bg-brand'
+    case 'success': return 'var(--color-success-ink)'
+    case 'error': return 'var(--color-danger-ink)'
+    default: return 'var(--color-brand)'
   }
 })
 
@@ -40,18 +39,18 @@ const typeIcon = computed(() => {
     >
       <div
         v-if="toast.visible"
-        class="fixed top-5 left-1/2 -translate-x-1/2 z-[100] w-auto max-w-[calc(100vw-2rem)] sm:max-w-sm shadow-card rounded-xl pointer-events-auto flex items-start p-3 sm:p-4 text-white"
-        :class="typeClass"
+        class="fixed top-5 left-1/2 -translate-x-1/2 z-[100] w-auto max-w-[calc(100vw-2rem)] sm:max-w-sm shadow-pop rounded-md pointer-events-auto flex items-start p-3 sm:p-4 bg-surface dark:bg-[#11151E] border border-line dark:border-[#222C3D] border-l-4 text-ink dark:text-[#F8FAFC]"
+        :style="{ borderLeftColor: typeAccent }"
         role="alert"
       >
-        <span class="mr-3 mt-0.5 flex-shrink-0 w-4 h-4 inline-block" v-html="typeIcon"></span>
+        <span class="mr-3 mt-0.5 flex-shrink-0 w-4 h-4 inline-block" :style="{ color: typeAccent }" v-html="typeIcon"></span>
         <!-- 长错误里常有无空格的路径 / 英文标识（/vol2/@appdata/...），只加 break-words
              不会生效：flex 子项的 min-width:auto 取的是「最长单词」的 min-content。
              必须 min-w-0 让它可以收缩，再用 overflow-wrap:anywhere 允许在任意字符处断行。 -->
         <span class="flex-1 min-w-0 text-sm font-medium break-words [overflow-wrap:anywhere]">{{ toast.message }}</span>
         <button
           @click="toast.hide"
-          class="ml-3 flex-shrink-0 text-white/80 hover:text-white focus:outline-none"
+          class="ml-3 flex-shrink-0 text-ink-faint hover:text-ink dark:hover:text-white focus:outline-none"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 sm:h-5 sm:w-5" viewBox="0 0 20 20" fill="currentColor">
             <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />

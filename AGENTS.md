@@ -149,17 +149,16 @@
 
 ## 4. 版本号规则
 
-`a.b.c`：
+版本格式 `a.b.c-x`：`-x` 只用于本地打包，推送到远程时去掉。
 
 | 场景 | 变化 |
 | --- | --- |
-| 每次提交（修 bug、小调整） | `c + 1` |
-| 每次把 `dev` 合入 `main` | `b + 1`，`c` 归零 |
+| 本地打包（测试/验证） | 只把构建序号 `x + 1`，例如 `1.1.5-1 → 1.1.5-2`；`manifest` 的 `version` 保持 `a.b.c` |
+| 推送到远程非 `main` 分支 | 去掉 `-x`，版本改为 `a.b.c`，且 `c + 1`，例如 `1.1.5 → 1.1.6` |
+| 推送到 `main` 分支 | 不再按 `c + 1`，改为 `b + 1`、`c = 0`，例如 `1.1.6 → 1.2.0` |
 | 大版本 | `a + 1`，只由维护者决定，代理不得自行升 |
 
-新增功能也按「每次提交 c+1」走；只有合入 `main` 时才抬 `b`。
-
-合入 `main` 前先运行 `python tools/bump_version.py --message "..."`：脚本按 `a.(b+1).0` 改 `opencode-console-fpk/manifest` 的 `version` 与 `changelog`，并拒绝已存在的 `v<version>` tag。提交后先推 Gitea `origin/dev`，再推 GitHub `github/dev`，最后 fast-forward `main` 并推送；`release.yml` 会校验这次 main 推送确实抬了 `b` 且 `c=0`。
+本地打包不因为修 bug 而抬 `c`；`c` 只在推送远程非 main 分支时增加。合入 `main` 前先运行 `python tools/bump_version.py --message "..."`：脚本按 `a.(b+1).0` 改 `opencode-console-fpk/manifest` 的 `version` 与 `changelog`，并拒绝已存在的 `v<version>` tag。提交后先推 Gitea `origin/dev`，再推 GitHub `github/dev`，最后 fast-forward `main` 并推送；`release.yml` 会校验这次 main 推送确实抬了 `b` 且 `c=0`。
 
 ---
 

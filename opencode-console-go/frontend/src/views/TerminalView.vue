@@ -24,53 +24,53 @@ const toast = useToastStore()
 const { isDark } = useTheme() // 终端配色跟随控制台浅色/深色切换
 
 // ---------- xterm 主题配色（随控制台主题切换） ----------
-// 深色模式：黑底 #1A1A1A 背景、#4EC9B0 绿字（经典绿色终端风）
+// 深色模式：Obsidian Telemetry 终端 —— #05070B 深空底 + 翡翠绿光标 / ANSI 绿
 const DARK_PALETTE = {
-  background: '#1A1A1A',
-  foreground: '#4EC9B0',
-  cursor: '#4EC9B0',
-  cursorAccent: '#1A1A1A',
-  selectionBackground: 'rgba(78, 201, 176, 0.35)',
-  black: '#4d4d4d',
-  red: '#ff5555',
-  green: '#4EC9B0',
-  yellow: '#ffdd33',
-  blue: '#5555ff',
-  magenta: '#ff55ff',
-  cyan: '#55ffff',
-  white: '#bbbbbb',
-  brightBlack: '#878787',
-  brightRed: '#ff7777',
-  brightGreen: '#66ff88',
-  brightYellow: '#ffee66',
-  brightBlue: '#7777ff',
-  brightMagenta: '#ff88ff',
-  brightCyan: '#88ffff',
-  brightWhite: '#ffffff'
+  background: '#05070B',
+  foreground: '#C7D3E1',
+  cursor: '#22C55E',
+  cursorAccent: '#05070B',
+  selectionBackground: 'rgba(34, 197, 94, 0.30)',
+  black: '#4B5A6B',
+  red: '#F87171',
+  green: '#22C55E',
+  yellow: '#FBBF24',
+  blue: '#38BDF8',
+  magenta: '#C084FC',
+  cyan: '#22D3EE',
+  white: '#C7D3E1',
+  brightBlack: '#8A9BB2',
+  brightRed: '#FCA5A5',
+  brightGreen: '#4ADE80',
+  brightYellow: '#FDE68A',
+  brightBlue: '#7DD3FC',
+  brightMagenta: '#D8B4FE',
+  brightCyan: '#67E8F9',
+  brightWhite: '#F8FAFC'
 }
-// 浅色模式：温和的米白背景 + 黑字
+// 浅色模式：冷白底 + 深墨绿字，与仪表盘浅色主题同源
 const LIGHT_PALETTE = {
-  background: '#faf5e9',
-  foreground: '#1a1814',
-  cursor: '#1a1814',
-  cursorAccent: '#faf5e9',
-  selectionBackground: 'rgba(181, 141, 63, 0.35)',
-  black: '#37352f',
-  red: '#c14a3a',
-  green: '#4d7f38',
-  yellow: '#a5711f',
-  blue: '#3b6ea5',
-  magenta: '#8f4f9e',
-  cyan: '#2e7d78',
-  white: '#665f52',
-  brightBlack: '#8a8377',
-  brightRed: '#d96a55',
-  brightGreen: '#5c9444',
-  brightYellow: '#c08a2e',
-  brightBlue: '#4f82bd',
-  brightMagenta: '#a862b5',
-  brightCyan: '#3d918b',
-  brightWhite: '#948c7d'
+  background: '#F4F8F6',
+  foreground: '#08110F',
+  cursor: '#15803D',
+  cursorAccent: '#F4F8F6',
+  selectionBackground: 'rgba(21, 128, 61, 0.22)',
+  black: '#22302B',
+  red: '#C81E2B',
+  green: '#15803D',
+  yellow: '#956200',
+  blue: '#1D4ED8',
+  magenta: '#7E22CE',
+  cyan: '#0E7490',
+  white: '#5F726B',
+  brightBlack: '#5F726B',
+  brightRed: '#DC2626',
+  brightGreen: '#166534',
+  brightYellow: '#A16207',
+  brightBlue: '#2563EB',
+  brightMagenta: '#9333EA',
+  brightCyan: '#0891B2',
+  brightWhite: '#08110F'
 }
 
 const el = ref<HTMLElement | null>(null)
@@ -511,12 +511,12 @@ onMounted(() => {
     const sel = term?.getSelection()
     if (!sel || !sel.trim() || sel === lastAutoCopied) return
     lastAutoCopied = sel
-    copyText(sel)
     const now = Date.now()
-    if (now - lastAutoCopyToastAt > 1200) {
-      lastAutoCopyToastAt = now
-      showToast('' + t('term_copied') + '')
-    }
+    const shouldToast = now - lastAutoCopyToastAt > 1200
+    if (shouldToast) lastAutoCopyToastAt = now
+    void copyText(sel).then((ok) => {
+      if (ok && shouldToast) showToast('' + t('term_copied') + '')
+    })
   })
 })
 
@@ -764,10 +764,10 @@ function showToast(msg: string) {
          Logs 的外壳都是 `px-4 sm:px-8 max-w-6xl mx-auto`）—— 标题栏与终端卡片因此与它们
          左右边缘对齐、宽屏下同样居中限宽；纵向留白仍是「顶部 12px（sm 16px）+ gap-3」，
          各页标题栏因此贴在同一高度上。 -->
-    <div class="flex flex-col gap-3 px-4 sm:px-8 pt-3 sm:pt-4 pb-3 sm:pb-4 max-w-6xl mx-auto w-full flex-1 min-h-0">
+    <div class="flex flex-col gap-3 px-3.5 sm:px-6 pt-3.5 sm:pt-4 pb-3 sm:pb-4 max-w-[1120px] mx-auto w-full flex-1 min-h-0">
       <!-- 工具栏（与其他子页面一致的卡片式标题栏；标题栏按钮统一样式：
            小一号字号 + 细边框 + 不填充底色） -->
-      <PageHeader :title="t('terminal_title')" :icon="icons.terminal">
+      <PageHeader :title="t('terminal_title')" :subtitle="t('page_sub_terminal')" :icon="icons.terminal">
         <button class="g-btn-secondary h-8 px-3 text-xs" :title="t('term_quick_cmds')" @click="openQuickCmds">{{ t('term_quick_cmds') }}</button>
         <button class="g-btn-secondary h-8 px-3 text-xs" :title="t('term_paste')" @click="pasteClipboard">{{ t('term_paste') }}</button>
         <button class="g-btn-secondary h-8 px-3 text-xs" @click="reconnect">{{ t('term_reconnect') }}</button>

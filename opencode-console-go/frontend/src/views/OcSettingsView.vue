@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -30,6 +30,42 @@ const remotePending = ref(false)
 
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
+// 页面切走时 ViewSwitcher 会销毁非终端页；把最近一次配对结果放进 sessionStorage，
+// 回来时（或同一次会话内刷新后）还能看到同一个二维码，而不是重新生成。
+const PAIR_CACHE_KEY = 'oc-pair-cache'
+function savePairCache(p: PairResult) {
+  try {
+    const expiresAt = Date.now() + Math.max(0, p.expiresIn || 0) * 1000
+    sessionStorage.setItem(PAIR_CACHE_KEY, JSON.stringify({ pair: p, expiresAt }))
+  } catch {
+    // sessionStorage 不可用（隐私模式/配额）时不影响配对本身。
+  }
+}
+function clearPairCache() {
+  try {
+    sessionStorage.removeItem(PAIR_CACHE_KEY)
+  } catch {
+    // ignore
+  }
+}
+function restorePairCache() {
+  try {
+    const raw = sessionStorage.getItem(PAIR_CACHE_KEY)
+    if (!raw) return
+    const cached = JSON.parse(raw) as { pair?: PairResult; expiresAt?: number }
+    if (!cached?.pair?.qr) {
+      clearPairCache()
+      return
+    }
+    pair.value = cached.pair
+    pairStep.value = 'idle'
+    const left = Math.max(0, Math.floor(((cached.expiresAt || 0) - Date.now()) / 1000))
+    if (left > 0) startTicker(left)
+    else remaining.value = 0
+  } catch {
+    clearPairCache()
+  }
+}
 // 一键配对的阶段：idle=没在跑；restart=正在开远程访问/重启 opencode；
 // prepare=只发码、不重启；tunnel=码已申请、正在等公网隧道地址（此时不出二维码，
 // 与桌面端点「Pair a device」后的「Setting up remote access…」一致）。
@@ -69,13 +105,56 @@ function onProvidersChanged(p: ProvidersPayload) {
 
 // 页面被 KeepAlive 缓存：从别的页签切回来时补拉一次，否则卡片会停在
 // 「尚未配置」或旧的供应商数量上。
-onActivated(() => {
+onActivated(async () => {
   void loadProviders()
+  // 从概览/目录切回来时，opencode 可能已经被启动或重启过；补拉一次状态，
+  // 必要时启动隧道地址轮询，避免页面停在旧的「未运行/建立中」。
+  await settings.load()
+  startRemotePoll()
 })
 
 const running = computed(() => settings.status?.running === true)
 const remoteTunnel = computed(() => settings.config.remoteTunnel === true)
 const tunnelURL = computed(() => settings.status?.tunnelURL || '')
+// 隧道由 opencode 以 --service 模式启动后自己建立，控制台只负责开关和轮询地址。
+// 因此「没安装/没启动」和「进程启动时没带 --service」都不能叫「正在建立隧道」。
+const remoteStateText = computed(() => {
+  if (!remoteTunnel.value) return ''
+  if (tunnelURL.value) return t('oc_remote_ready')
+  if (!running.value) return t('oc_remote_waiting_start')
+  if (settings.status?.remoteAtStart !== true) return t('oc_remote_waiting_restart')
+  return t('oc_remote_building')
+})
+
+// 隧道地址是 opencode 进程启动后异步出现的；如果用户先开远程访问、再启动
+// opencode（或从别的页启动），本页不会自己收到通知，容易一直停在「建立中」。
+// 这里在远程访问开启且还没有地址时轮询状态，地址一出现立即更新。
+let remotePoll: number | undefined
+let remotePollBusy = false
+function stopRemotePoll() {
+  if (remotePoll) {
+    window.clearInterval(remotePoll)
+    remotePoll = undefined
+  }
+}
+function startRemotePoll() {
+  if (remotePoll || !remoteTunnel.value || tunnelURL.value) return
+  remotePoll = window.setInterval(async () => {
+    if (remotePollBusy) return
+    remotePollBusy = true
+    try {
+      await settings.load()
+    } finally {
+      remotePollBusy = false
+    }
+    if (!remoteTunnel.value || tunnelURL.value) stopRemotePoll()
+  }, 3000)
+}
+watch([remoteTunnel, tunnelURL, running], () => {
+  if (!remoteTunnel.value || tunnelURL.value) stopRemotePoll()
+  else startRemotePoll()
+})
+onDeactivated(stopRemotePoll)
 
 // 这次点「生成 / 重新生成」是否真的会重启 opencode：
 //   公网访问还没开 → pairQuick 会先打开它，需要重启（进程带 --service 重新起）；
@@ -86,19 +165,6 @@ const tunnelURL = computed(() => settings.status?.tunnelURL || '')
 const pairNeedsRestart = computed(
   () => running.value && (!remoteTunnel.value || settings.status?.remoteAtStart !== true)
 )
-
-// 网关自检页地址（/app/<应用>/opencode/_diag）：与 opencode 同源同前缀，
-// 用来判断远程访问打不开是「普通请求不通」还是「长连接被中间层缓冲」。
-const diagURL = computed(() => {
-  const base = settings.runtime?.fnosEntryURL || settings.runtime?.consoleOpencodeURL || ''
-  if (!base) return ''
-  return base.replace(/\/+$/, '') + '/_diag'
-})
-
-function openDiag() {
-  if (!diagURL.value) return
-  window.open(diagURL.value, '_blank', 'noopener')
-}
 
 // 后端保证 links 是数组；这里再兜一层 —— 任何原因拿到 null 时，模板里的 .length
 // 会直接抛错并让整页变白（页面级兜底见 ViewSwitcher 的 onErrorCaptured）。
@@ -198,7 +264,7 @@ async function applyRemote(on: boolean) {
       // restartOpencode() 自带「已重启」提示，并在远程开启时轮询隧道地址。
       await restartOpencode()
     } else {
-      toast.show(on ? t('oc_remote_on_toast') : t('oc_remote_off_toast'), 'success')
+      toast.show(on ? t('oc_remote_on_saved') : t('oc_remote_off_toast'), 'success')
       await settings.load()
     }
   } catch (err) {
@@ -258,6 +324,7 @@ async function runPair() {
     } else {
       pair.value = res
       pairStep.value = 'idle'
+      savePairCache(res)
       if (res.urls.length) toast.show(t('oc_pair_ready'), 'success')
     }
   } catch (e) {
@@ -291,6 +358,7 @@ function startPairPoll(code: string) {
       const res = await api.pairStatus(code)
       if (res.tunnelURL || res.urls.length) {
         pair.value = res
+        savePairCache(res)
         pendingCode.value = ''
         pairStep.value = 'idle'
         // 远程访问状态卡读的是 settings.status.tunnelURL，不是 pair.tunnelURL。
@@ -324,138 +392,140 @@ watch(remoteTunnel, (on) => {
   pair.value = null
   pairStep.value = 'idle'
   remaining.value = 0
+  clearPairCache()
 })
 
 async function copy(text: string) {
-  try {
-    await copyText(text)
-    toast.show(t('oc_copied'), 'success')
-  } catch {
-    toast.show(t('common_op_failed'), 'error')
-  }
+  if (!text) return
+  const ok = await copyText(text)
+  toast.show(ok ? t('oc_copied') : t('common_op_failed'), ok ? 'success' : 'error')
 }
 
 function goto(view: 'directory' | 'settings') {
   router.replace({ path: '/', query: { view } })
 }
 
-onMounted(refresh)
+onMounted(async () => {
+  restorePairCache()
+  await refresh()
+  startRemotePoll()
+  if (!remoteTunnel.value) {
+    pair.value = null
+    pairStep.value = 'idle'
+    remaining.value = 0
+    clearPairCache()
+  }
+})
 onBeforeUnmount(() => {
   if (ticker) window.clearInterval(ticker)
   stopPairPoll()
+  stopRemotePoll()
 })
 </script>
 
 <template>
-  <div class="pt-3 sm:pt-4 pb-8 sm:pb-12 px-4 sm:px-8 max-w-6xl mx-auto">
-    <PageHeader sticky class="mb-3" :title="t('nav_oc_settings')" :icon="icons.opencode" />
+  <div class="pt-3.5 sm:pt-4 pb-8 sm:pb-12 px-3.5 sm:px-6 max-w-[1120px] mx-auto">
+    <PageHeader sticky class="mb-3" :title="t('oc_settings_title')" :subtitle="t('page_sub_ocsettings')" :icon="icons.opencode" />
 
     <div class="g-card-grid g-card-grid-2 g-fade-in">
       <!-- ① 配对：版式对齐 OpenCode 桌面端 Settings → Pairing ——
            一段说明 +「配对设备」（一次性配对码）与「远程访问」（常驻开关）两行。 -->
       <section class="g-card p-5 col-span-full flex flex-col">
-        <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_pair_title') }}</h2>
-        <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_pair_desc') }}</p>
+        <div class="flex items-center gap-2.5 mb-3.5">
+          <span class="g-card-icon"><span class="w-4 h-4 inline-block" v-html="icons.phone"></span></span>
+          <div class="min-w-0 flex-1">
+            <h2 class="font-display text-[15px] font-semibold text-ink dark:text-white">{{ t('oc_pair_title') }}</h2>
+            <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('oc_pair_desc') }}</p>
+          </div>
+          <span v-if="pair && pairStep !== 'tunnel'" class="g-badge g-badge-accent font-mono shrink-0">{{ remainingText }}</span>
+        </div>
 
         <!-- 配对设备：一次性配对码（5 分钟）。二维码与链接在下面单独一块，没有码时只占一行。 -->
-        <div class="mt-4 pt-4 border-t border-line dark:border-[#2A2A32] flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <h3 class="text-sm font-semibold text-ink dark:text-white">{{ t('oc_pair_device_title') }}</h3>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 max-w-2xl">{{ t('oc_pair_device_desc') }}</p>
-            <p
-              v-if="pairBusyText"
-              class="text-xs text-brand mt-1.5 flex items-center gap-1.5"
-            >
-              <span class="w-3 h-3 rounded-full border-2 border-brand/30 border-t-brand animate-spin"></span>
-              {{ pairBusyText }}
-            </p>
-          </div>
-          <button class="g-btn-primary h-9 px-4 text-xs flex-shrink-0" :disabled="pairing" @click="pairNow">
-            <span
-              v-if="pairing"
-              class="w-3 h-3 rounded-full border-2 border-white/40 border-t-white animate-spin"
-            ></span>
-            {{ pair ? t('oc_pair_again') : t('oc_pair_btn') }}
-          </button>
-        </div>
-
-        <!-- 等隧道：与桌面端点「Pair a device」后的状态一致 —— 居中转圈，隧道就绪前
-             不给二维码（先给局域网码会让人以为「再点一次才出公网」）。 -->
-        <div
-          v-if="pairStep === 'tunnel'"
-          class="mt-5 rounded-xl border border-line dark:border-[#2A2A32] bg-black/[0.02] dark:bg-white/[0.03] px-6 py-10 flex flex-col items-center text-center"
-        >
-          <span class="w-7 h-7 rounded-full border-2 border-brand/25 border-t-brand animate-spin"></span>
-          <p class="mt-3 text-sm font-medium text-ink dark:text-white">{{ t('oc_pair_setup_title') }}</p>
-          <p class="mt-1 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('oc_pair_setup_hint') }}</p>
-        </div>
-
-        <div v-if="pair && pairStep !== 'tunnel'" class="mt-5 flex flex-wrap items-start gap-6">
-          <div v-if="pair.qr" class="shrink-0">
+        <div class="mt-2 flex flex-wrap items-start gap-6">
+          <div v-if="pair?.qr && pairStep !== 'tunnel'" class="shrink-0">
             <img
               :src="pair.qr"
               :alt="t('oc_pair_title')"
-              class="w-[180px] h-[180px] rounded-xl border border-line dark:border-[#2A2A32] bg-white p-2"
+              class="h-auto w-[180px] max-w-full rounded-xl border border-line bg-white p-2 dark:border-[#222C3D] sm:h-[180px] sm:w-[180px]"
             >
           </div>
-          <div class="flex-1 min-w-[240px] flex flex-col gap-3">
-            <div>
-              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD]">{{ t('oc_pair_code') }}</div>
-              <div class="font-mono text-base font-semibold text-ink dark:text-white break-all mt-0.5">{{ pair.code }}</div>
-              <div class="text-[11px] mt-1" :class="remaining > 0 ? 'text-ink-faint dark:text-[#8A8A92]' : 'text-warning-ink'">
-                {{ remainingText }}
+
+          <div class="flex min-w-[240px] flex-1 flex-col gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div>
+                <div class="text-[11px] text-ink-soft dark:text-[#A8B6C9]">{{ t('oc_pair_code') }}</div>
+                <div class="mt-0.5 break-all font-mono text-[26px] font-bold leading-none tracking-[0.16em] text-brand">
+                  {{ pair?.code || '— — —' }}
+                </div>
+              </div>
+              <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="pairing" @click="pairNow">
+                <span v-if="pairing" class="mr-1 inline-block h-3 w-3 animate-spin rounded-full border-2 border-brand/30 border-t-brand"></span>
+                {{ pair ? t('oc_pair_again') : t('oc_pair_btn') }}
+              </button>
+            </div>
+
+            <div v-if="pair" class="text-[11px]" :class="remaining > 0 ? 'text-ink-faint' : 'text-warning-ink'">
+              {{ remainingText }}
+            </div>
+
+            <p v-if="pairBusyText" class="flex items-center gap-1.5 text-xs text-brand">
+              <span class="h-3 w-3 animate-spin rounded-full border-2 border-brand/30 border-t-brand"></span>
+              {{ pairBusyText }}
+            </p>
+
+            <div v-if="pairLinks.length" class="g-kv-list">
+              <div v-for="link in pairLinks" :key="link" class="g-kv-row">
+                <span class="g-kv-key">{{ link.includes('.opentunnel.') ? t('oc_pair_public') : t('oc_pair_links') }}</span>
+                <span class="g-kv-val">
+                  <span class="truncate font-mono text-[11px]">{{ link }}</span>
+                  <button class="g-kv-btn" :aria-label="t('oc_copy')" @click="copy(link)">
+                    <span class="inline-block h-4 w-4" v-html="icons.copy"></span>
+                  </button>
+                </span>
               </div>
             </div>
 
-            <div v-if="pairLinks.length">
-              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-1">{{ t('oc_pair_links') }}</div>
-              <div v-for="link in pairLinks" :key="link" class="flex items-center gap-2 mb-1">
-                <span
-                  v-if="link.includes('.opentunnel.')"
-                  class="px-1.5 py-0.5 rounded text-[10px] bg-brand/10 text-brand flex-shrink-0"
-                >{{ t('oc_pair_public') }}</span>
-                <code class="flex-1 min-w-0 truncate font-mono text-xs text-ink dark:text-[#EDEDF0]">{{ link }}</code>
-                <button class="g-btn-secondary h-7 px-2 text-[11px]" @click="copy(link)">{{ t('oc_copy') }}</button>
-              </div>
-            </div>
-
-            <div v-if="pair.warning" class="rounded-lg border border-warning/40 bg-warning/[0.06] px-3 py-2.5">
+            <div v-if="pair?.warning" class="rounded-lg border border-warning/40 bg-warning/[0.06] px-3 py-2.5">
               <p class="text-xs text-warning-ink leading-relaxed">{{ pair.warning }}</p>
               <button
                 v-if="pair.tunnelPending"
-                class="g-btn-secondary h-8 px-3 text-xs mt-2"
+                class="g-btn-secondary mt-2 h-8 px-3 text-xs"
                 :disabled="pairing"
                 @click="pairNow"
               >
                 {{ t('oc_pair_again') }}
               </button>
             </div>
+
+            <div v-if="pairStep === 'tunnel'" class="flex flex-col items-center rounded-lg border border-line px-6 py-6 text-center">
+              <span class="h-7 w-7 animate-spin rounded-full border-2 border-brand/25 border-t-brand"></span>
+              <p class="mt-3 text-sm font-medium text-ink dark:text-white">{{ t('oc_pair_setup_title') }}</p>
+              <p class="mt-1 text-xs text-ink-faint dark:text-[#8A9BB2]">{{ t('oc_pair_setup_hint') }}</p>
+            </div>
           </div>
         </div>
-
-        <p v-else-if="pairStep !== 'tunnel'" class="mt-4 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('oc_pair_empty') }}</p>
 
         <!-- 远程访问：常驻开关（service.json 的 remote），与桌面端一致 —— 切换即保存
              并重启 opencode（确认后），没有「先改再点重启」这一步。关掉后已配对的
              设备会断开，直到重新配对。 -->
-        <div class="mt-4 pt-4 border-t border-line dark:border-[#2A2A32] flex flex-wrap items-start justify-between gap-3">
+        <div class="mt-3 rounded-md border border-line bg-surface-2 px-3 py-2.5 flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0 flex-1">
             <h3 class="text-sm font-semibold text-ink dark:text-white">{{ t('oc_remote_title') }}</h3>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1 max-w-2xl">{{ t('oc_remote_desc') }}</p>
+            <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1 max-w-2xl">{{ t('oc_remote_desc') }}</p>
 
             <!-- 远程访问开着时只留一行状态 + 隧道地址（桌面端这里没有额外说明文字）；
                 关闭时不放任何灰底提示块 —— 「开启会暴露公网」这类内容已经写在开关的
                 确认弹窗里，常驻三行只会把卡片撑长。 -->
             <div
               v-if="remoteTunnel"
-              class="mt-3 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5 text-xs leading-relaxed"
+              class="mt-3 text-xs leading-relaxed"
             >
-              <p class="flex items-center gap-1.5 text-ink-soft dark:text-[#A6A6AD]">
+              <p class="flex items-center gap-1.5 text-ink-soft dark:text-[#A8B6C9]">
                 <span class="w-2 h-2 rounded-full" :class="tunnelURL ? 'bg-[#12B76A]' : 'bg-[#EF9F27]'"></span>
-                {{ tunnelURL ? t('oc_remote_ready') : t('oc_remote_building') }}
+                {{ remoteStateText }}
               </p>
               <div v-if="tunnelURL" class="mt-1 flex items-center gap-2">
-                <code class="flex-1 min-w-0 truncate font-mono text-[11px] text-ink dark:text-[#EDEDF0]">{{ tunnelURL }}</code>
+                <code class="flex-1 min-w-0 truncate font-mono text-[11px] text-ink dark:text-[#F8FAFC]">{{ tunnelURL }}</code>
                 <button class="g-btn-secondary h-7 px-2 text-[11px]" @click="copy(tunnelURL)">{{ t('oc_copy') }}</button>
               </div>
             </div>
@@ -469,7 +539,7 @@ onBeforeUnmount(() => {
               :aria-label="t('oc_remote_title')"
               @change="onRemoteToggle"
             >
-            <span class="w-11 h-6 bg-[#E8E8EC] dark:bg-[#2A2A32] rounded-full peer peer-checked:bg-brand transition-colors"></span>
+            <span class="w-11 h-6 bg-[#D9E2DF] dark:bg-[#222C3D] rounded-full peer peer-checked:bg-brand transition-colors"></span>
             <span class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></span>
           </label>
         </div>
@@ -479,10 +549,11 @@ onBeforeUnmount(() => {
       <!-- ④ 模型供应商：控制台自带功能。
            卡片只给「有几个 / 要不要重启」，增删改都在弹窗里（一份 JSON 的编辑面比卡片大）。 -->
       <section class="g-card g-card-hover p-5 flex flex-col">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('prov_card_title') }}</h2>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('prov_card_desc') }}</p>
+        <div class="flex items-start gap-2.5 mb-3.5">
+          <span class="g-card-icon"><span class="w-4 h-4 inline-block" v-html="icons.cpu"></span></span>
+          <div class="min-w-0 flex-1">
+            <h2 class="font-display text-[15px] font-semibold text-ink dark:text-white">{{ t('prov_card_title') }}</h2>
+            <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('prov_card_desc') }}</p>
           </div>
           <span
             v-if="providersRestart"
@@ -490,19 +561,25 @@ onBeforeUnmount(() => {
           >{{ t('prov_card_restart') }}</span>
         </div>
 
-        <div class="mt-4 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-          <p class="text-xs leading-relaxed" :class="providerCount ? 'text-ink-soft dark:text-[#A6A6AD]' : 'text-ink-faint dark:text-[#8A8A92]'">
-            {{ providerCount ? t('prov_card_count', { p: providerCount, m: providerModelCount }) : t('prov_card_empty') }}
-          </p>
-          <p
-            v-if="providersPayload?.path"
-            class="mt-1 text-[11px] font-mono text-ink-faint dark:text-[#8A8A92] truncate"
-            :title="providersPayload.path"
-          >{{ providersPayload.path }}</p>
+        <div class="my-3 flex flex-wrap gap-2.5">
+          <div class="min-w-[110px] flex-1 rounded-md border border-line bg-surface-2 px-[13px] py-[11px]">
+            <div class="text-[11.5px] text-ink-faint">{{ t('prov_pill_providers') }}</div>
+            <div class="mt-0.5 font-mono text-[19px] font-bold text-ink">{{ providerCount }}</div>
+          </div>
+          <div class="min-w-[110px] flex-1 rounded-md border border-line bg-surface-2 px-[13px] py-[11px]">
+            <div class="text-[11.5px] text-ink-faint">{{ t('prov_pill_models') }}</div>
+            <div class="mt-0.5 font-mono text-[19px] font-bold text-ink">{{ providerModelCount }}</div>
+          </div>
         </div>
 
-        <div class="mt-auto pt-4 flex flex-wrap items-center gap-2">
-          <button class="g-btn-secondary h-8 px-3 text-xs" @click="providersOpen = true">{{ t('prov_card_manage') }}</button>
+        <div
+          v-if="providersPayload?.path"
+          class="mb-3 break-all rounded-md border border-line bg-surface-2 px-2.5 py-[7px] font-mono text-xs text-ink-soft dark:text-[#A8B6C9]"
+          :title="providersPayload.path"
+        >{{ providersPayload.path }}</div>
+
+        <div class="mt-auto flex flex-wrap items-center gap-2 pt-1">
+          <button class="g-btn-soft h-8 px-3 text-xs" @click="providersOpen = true">{{ t('prov_card_manage') }}</button>
           <button v-if="providersRestart" class="g-btn-secondary h-8 px-3 text-xs" :disabled="restarting" @click="restartOpencode">
             {{ t('oc_apply_restart') }}
           </button>
@@ -511,31 +588,25 @@ onBeforeUnmount(() => {
 
       <!-- ⑤ 工作目录 -->
       <section class="g-card g-card-hover p-5 flex flex-col">
-        <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_workdir') }}</h2>
-        <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_workdir_desc') }}</p>
-        <div class="mt-3 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-          <div
-            class="font-mono text-xs break-all"
-            :class="ws?.effective ? 'text-ink dark:text-[#EDEDF0]' : 'text-warning-ink'"
-          >
-            {{ ws?.effective || t('oc_workdir_unset') }}
+        <div class="flex items-start gap-2.5 mb-3.5">
+          <span class="g-card-icon"><span class="w-4 h-4 inline-block" v-html="icons.folder"></span></span>
+          <div class="min-w-0">
+            <h2 class="font-display text-[15px] font-semibold text-ink dark:text-white">{{ t('oc_workdir') }}</h2>
+            <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('oc_workdir_desc') }}</p>
           </div>
-          <div v-if="ws?.restartRequired" class="text-[11px] text-warning-ink mt-1">{{ t('oc_workdir_pending') }}</div>
         </div>
-        <p class="mt-auto pt-4 text-[11px] text-ink-faint dark:text-[#8A8A92]">
-          {{ t('oc_workdir_default_hint') }}
-        </p>
+        <div class="mb-3 break-all rounded-md border border-line bg-surface-2 px-2.5 py-[7px] font-mono text-xs text-ink-soft dark:text-[#A8B6C9]">
+          <span :class="ws?.effective ? '' : 'text-warning-ink'">{{ ws?.effective || t('oc_workdir_unset') }}</span>
+          <span v-if="ws?.restartRequired" class="ml-2 text-warning-ink">· {{ t('oc_workdir_pending') }}</span>
+        </div>
+        <p class="mb-3.5 text-xs text-ink-faint dark:text-[#8A9BB2]">{{ t('oc_workdir_auth_desc') }}</p>
+        <div class="mt-auto flex flex-wrap gap-2">
+          <button class="g-btn-secondary h-8 px-3 text-xs" @click="goto('directory')">{{ t('oc_workdir_manage') }}</button>
+          <button class="g-btn-secondary h-8 px-3 text-xs" @click="goto('settings')">{{ t('oc_more_go') }}</button>
+        </div>
       </section>
 
-      <!-- ⑥ 更多设置：与工作目录并排，凑满两列 -->
-      <section class="g-card g-card-hover p-5 flex flex-col">
-        <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('oc_more') }}</h2>
-        <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('oc_more_desc') }}</p>
-        <div class="mt-auto pt-4 flex flex-wrap gap-2">
-          <button class="g-btn-secondary h-8 px-3 text-xs" @click="goto('settings')">{{ t('oc_more_go') }}</button>
-          <button v-if="diagURL" class="g-btn-secondary h-8 px-3 text-xs" @click="openDiag">{{ t('oc_diag') }}</button>
-        </div>
-      </section>
+      <!-- 不再保留预览中不存在的「更多设置」卡片：端口/内存/镜像源统一在控制台设置页。 -->
     </div>
 
     <!-- 一键配对首次开启远程访问前的确认：会暴露到公网并重启 opencode，

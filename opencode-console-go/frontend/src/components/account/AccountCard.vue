@@ -25,7 +25,7 @@ const BALANCE_COLORS: Record<BalanceLevel, string> = {
   high: 'text-success-ink dark:text-[#10B981]',
   mid: 'text-warning-ink dark:text-[#F59E0B]',
   low: 'text-danger-ink',
-  unknown: 'text-ink dark:text-[#EDEDF0]'
+  unknown: 'text-ink dark:text-[#F8FAFC]'
 }
 const balanceColor = computed(() => BALANCE_COLORS[balanceLevel(account.status?.balance)])
 
@@ -73,7 +73,7 @@ onMounted(() => {
     <div class="flex items-start justify-between gap-3 mb-4">
       <div class="min-w-0">
         <h2 class="font-display text-base font-semibold text-ink dark:text-white">{{ t('account_title') }}</h2>
-        <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('account_card_desc') }}</p>
+        <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('account_card_desc') }}</p>
       </div>
       <!-- 唯一的登录/添加入口：未登录且库里没有账号时是「登录」，否则是「添加账号」 -->
       <button
@@ -84,7 +84,7 @@ onMounted(() => {
     </div>
 
     <!-- 首屏还没拿到快照：与其它卡片一致，用一行占位而不是闪一下「未登录」 -->
-    <div v-if="initialLoading" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
+    <div v-if="initialLoading" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A9BB2]">
       {{ t('loading') }}
     </div>
 
@@ -105,10 +105,10 @@ onMounted(() => {
       <div v-if="account.signedIn && !account.unavailable" class="flex items-center gap-3">
         <AccountAvatar size="lg" signed-in :avatar-url="account.status?.avatarUrl" />
         <div class="min-w-0 flex-1">
-          <div class="text-sm font-semibold text-ink dark:text-[#EDEDF0] truncate">
+          <div class="text-sm font-semibold text-ink dark:text-[#F8FAFC] truncate">
             {{ account.status?.name || t('account_signed_in') }}
           </div>
-          <div v-if="account.status?.contact" class="text-xs text-ink-faint dark:text-[#8A8A92] truncate">
+          <div v-if="account.status?.contact" class="text-xs text-ink-faint dark:text-[#8A9BB2] truncate">
             {{ account.status.contact }}
           </div>
           <!-- 余额无条件显示（0 也显示成 ¥0.00）；平台没给余额时退到「—」——
@@ -131,25 +131,25 @@ onMounted(() => {
       <div v-else-if="!account.unavailable" class="flex items-center gap-3">
         <AccountAvatar size="lg" />
         <div class="min-w-0 flex-1">
-          <div class="text-sm font-semibold text-ink dark:text-[#EDEDF0]">{{ t('account_signed_out') }}</div>
-          <p class="mt-0.5 text-xs text-ink-faint dark:text-[#8A8A92] leading-relaxed">
+          <div class="text-sm font-semibold text-ink dark:text-[#F8FAFC]">{{ t('account_signed_out') }}</div>
+          <p class="mt-0.5 text-xs text-ink-faint dark:text-[#8A9BB2] leading-relaxed">
             {{ t('account_signed_out_desc') }}
           </p>
         </div>
       </div>
 
       <!-- 账号列表：多账号的切换/移除都在这里（当前生效的那条只显示「使用中」） -->
-      <div v-if="account.accounts.length" class="mt-4 pt-4 border-t border-[#E8E8EC] dark:border-[#2A2A32]">
+      <div v-if="account.accounts.length" class="mt-4 pt-4 border-t border-[#D9E2DF] dark:border-[#222C3D]">
         <div class="flex items-center justify-between gap-2 mb-1">
-          <div class="text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('account_list_title') }}</div>
+          <div class="text-xs text-ink-faint dark:text-[#8A9BB2]">{{ t('account_list_title') }}</div>
           <button
             v-if="account.signedIn"
-            class="text-xs text-ink-soft dark:text-[#A6A6AD] hover:text-danger-ink transition-colors"
+            class="text-xs text-ink-soft dark:text-[#A8B6C9] hover:text-danger-ink transition-colors"
             :disabled="account.confirmBusy"
             @click="logoutVisible = true"
           >{{ t('account_logout') }}</button>
         </div>
-        <div class="divide-y divide-[#E8E8EC] dark:divide-[#2A2A32]">
+        <div class="divide-y divide-[#D9E2DF] dark:divide-[#222C3D]">
           <AccountListItem
             v-for="a in account.accounts"
             :key="a.id"

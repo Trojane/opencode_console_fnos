@@ -5,12 +5,77 @@ import { useTheme } from '@/composables/useTheme'
 import { useI18n } from '@/composables/useI18n'
 import { useKeyboardInset } from '@/composables/useKeyboardInset'
 import Toast from '@/components/Toast.vue'
+import AboutDialog from '@/components/AboutDialog.vue'
+import WorkspaceSetupGate from '@/components/WorkspaceSetupGate.vue'
 import router from './router'
 import { icons } from '@/utils/icons'
+import { storeToRefs } from 'pinia'
+import { useSettingsStore } from '@/stores/settings'
+import { api } from '@/serverapi'
 
 const route = useRoute()
 const { t, locale, setLocale } = useI18n()
 const { themeMode, cycleTheme } = useTheme() // 初始化/跟随系统主题 + 侧边栏主题切换
+
+// 侧栏/移动头部的服务状态：概览页的 SSE 会持续更新 store，其它页面靠这一次快照。
+const settingsStore = useSettingsStore()
+const { status } = storeToRefs(settingsStore)
+const running = computed(() => status.value?.running !== false)
+const proxyPort = computed(() => status.value?.proxyPort ?? '—')
+const appVersion = __APP_VERSION__
+const aboutVisible = ref(false)
+// 首次安装必须先选工作目录；之后配置锁定，不再提供修改/删除入口。
+const workspaceChecked = ref(false)
+const workspaceReady = ref(false)
+
+async function checkWorkspaceSetup() {
+  try {
+    const ws = await api.workspace()
+    workspaceReady.value = !!ws.path
+  } catch {
+    // 读不到状态时不挡住整个控制台，避免后端短暂不可用时连日志都看不了。
+    workspaceReady.value = true
+  } finally {
+    workspaceChecked.value = true
+  }
+}
+
+function onWorkspaceReady() {
+  // 首次选择后整页重载，让概览/目录/OpenCode 设置都拿到新的工作目录状态。
+  window.location.reload()
+}
+// 顶栏遥测：是否有新版本；由 App 首次拉取 + UpdateSection 检查后通过事件同步。
+const hasUpdate = ref(false)
+const nowMs = ref(Date.now())
+let telemetryTimer: number | null = null
+
+async function loadUpdateBadge() {
+  try {
+    const s = await api.updateStatus()
+    hasUpdate.value = !!s.opencode?.hasUpdate
+  } catch {
+    /* 顶栏提示失败不影响主界面 */
+  }
+}
+
+// 「运行时间」用 startedAt 在本机累计，避免只靠 SSE 快照导致停在同一秒。
+const uptimeLabel = computed(() => {
+  if (!status.value?.running || !status.value.startedAt) return '—'
+  const started = Date.parse(status.value.startedAt)
+  if (!Number.isFinite(started)) return '—'
+  const sec = Math.max(0, Math.floor((nowMs.value - started) / 1000))
+  const days = Math.floor(sec / 86400)
+  const hours = Math.floor((sec % 86400) / 3600)
+  const mins = Math.floor((sec % 3600) / 60)
+  if (locale.value === 'zh') {
+    if (days) return `${days} 天 ${hours} 小时`
+    if (hours) return `${hours} 小时 ${mins} 分`
+    return `${mins} 分`
+  }
+  if (days) return `${days}d ${hours}h`
+  if (hours) return `${hours}h ${mins}m`
+  return `${mins}m`
+})
 // 控制台插件：决定侧边栏显示哪些页签（例如供应商插件出现「模型供应商」入口）。
 // 「目录」页签自 2.3.14 起是控制台自带能力，不再由插件门控（见下方 nav）。
 
@@ -18,58 +83,29 @@ const { themeMode, cycleTheme } = useTheme() // 初始化/跟随系统主题 + �
 // 否则固定底栏会停在键盘背后（见 composable 内的说明）。
 useKeyboardInset()
 
-// 侧边栏折叠状态。localStorage 在隐私模式 / 被禁用的 WebView 里连读都会抛错：
-// 这里必须兜住，否则 setup 阶段直接抛异常，整个控制台白屏（主题与语言已各自兜过）。
-function readSidebarCollapsed(): boolean {
-  try {
-    return localStorage.getItem('sidebar-collapsed') === 'true'
-  } catch {
-    return false
-  }
-}
-const collapsed = ref(readSidebarCollapsed())
-watch(collapsed, (val) => {
-  try {
-    localStorage.setItem('sidebar-collapsed', String(val))
-  } catch {
-    /* 隐私模式：本次会话内仍然生效 */
-  }
-})
-
-const toggleCollapse = () => {
-  collapsed.value = !collapsed.value
-}
-
 // 导航项：label 用 i18n 翻译。用 as const 固定 icon 为字面量联合类型，
 // 模板里 icons[item.icon] 才能被 vue-tsc 正确推导（否则 icon 退化为 string）。
+// 顺序与预览主题 2 一致：概览 / OpenCode / 目录 / 日志 / 设置。
 const allNav = [
   { name: 'overview', labelKey: 'nav_overview', icon: 'overview' },
   // OpenCode 服务本身的设置（端口 / 局域网直连 / 工作目录 / 配对设备），
   // 与控制台的「设置」（主题、语言、鉴权、镜像源…）分开，避免两类东西混在一页。
-  { name: 'ocsettings', labelKey: 'nav_oc_settings', icon: 'opencode' },
-  { name: 'settings', labelKey: 'nav_settings', icon: 'settings' },
+  { name: 'ocsettings', labelKey: 'nav_oc_settings', icon: 'settings' },
   { name: 'directory', labelKey: 'nav_directory', icon: 'folder' },
-  { name: 'terminal', labelKey: 'nav_terminal', icon: 'terminal' },
-  { name: 'logs', labelKey: 'nav_logs', icon: 'logs' }
+  { name: 'logs', labelKey: 'nav_logs', icon: 'terminal' },
+  { name: 'settings', labelKey: 'nav_settings', icon: 'sliders' }
 ] as const
 
-// 终端功能可在编译期整体剔除（TERMINAL=0，见 vite.config.ts）：入口一并消失，
-// 产物里也没有终端页/xterm。其余页面不在这次构建里时照旧。
-//
-// 「目录」页签以前由控制台插件（features.directories）门控，现在目录页是控制台自身的
-// 功能（授权共享目录、备份/恢复、添加目录、设为 opencode 工作目录），恒常显示。
-const nav = computed(() =>
-  allNav.filter((item) => {
-    if (item.name === 'terminal' && !__TERMINAL_ENABLED__) return false
-    return true
-  })
-)
+// 极客仪表盘先隐藏终端入口；页面与编译期开关都保留，后续要恢复只需把 terminal
+// 加回 allNav。目录页是控制台自带能力（授权共享目录、备份/恢复、添加目录、
+// 设为 opencode 工作目录），恒常显示。
+const nav = allNav
 
 // 当前子页面：优先 URL 查询参数，否则固定为概览页。
 // 「打开时的默认页面」设置已移除：控制台打开就是概览，页面切换只走 ?view=。
 const current = computed(() => {
   const q = typeof route.query.view === 'string' ? route.query.view : ''
-  if (q && nav.value.some((n) => n.name === q)) return q
+  if (q && nav.some((n) => n.name === q)) return q
   return 'overview'
 })
 
@@ -77,7 +113,7 @@ const current = computed(() => {
 watch(
   [current, () => locale.value],
   () => {
-    const item = nav.value.find((n) => n.name === current.value)
+    const item = nav.find((n) => n.name === current.value)
     document.title = item ? t(item.labelKey) : ''
   },
   { immediate: true }
@@ -126,8 +162,29 @@ const languageTitle = computed(() => t(locale.value === 'zh' ? 'lang_zh' : 'lang
 
 // 阻止浏览器后退/滑动返回切换子页面
 onMounted(() => {
+  void checkWorkspaceSetup()
   // 打开时一律先到概览页；带 ?view= 的直达链接由 current/applyDefaultView 保留。
   router.isReady().then(applyDefaultView, () => {})
+
+  // 侧栏状态点需要一份初始快照；概览页的 SSE 到达后会继续覆盖它。
+  if (!status.value) {
+    api.opencodeStatus().then((s) => { status.value = s }).catch(() => {})
+  }
+  // 顶栏「有新版本」：首次拉一次，之后由 UpdateSection 检查/加载后广播事件更新。
+  void loadUpdateBadge()
+  const onUpdateStatus = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ hasUpdate?: boolean }>).detail
+    if (typeof detail?.hasUpdate === 'boolean') hasUpdate.value = detail.hasUpdate
+  }
+  window.addEventListener('opencode-update-status', onUpdateStatus)
+  telemetryTimer = window.setInterval(() => { nowMs.value = Date.now() }, 30_000)
+  onBeforeUnmount(() => {
+    window.removeEventListener('opencode-update-status', onUpdateStatus)
+    if (telemetryTimer !== null) {
+      window.clearInterval(telemetryTimer)
+      telemetryTimer = null
+    }
+  })
 
   // 用 replace 切换子页面，URL 始终保持在 / 路径下；兜底处理浏览器后退/手势，
   // 若触发 popstate 则把当前子页面重新压回，阻断切页
@@ -159,97 +216,73 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-bg dark:bg-[#0B0B0F] text-ink dark:text-[#EDEDF0] transition-colors">
+  <div class="min-h-screen telemetry-shell bg-bg dark:bg-[#090B10] text-ink dark:text-[#F8FAFC] transition-colors">
     <Toast />
+    <WorkspaceSetupGate
+      v-if="workspaceChecked && !workspaceReady"
+      @done="onWorkspaceReady"
+    />
     <!-- ===== 桌面端：左侧边栏 (md 及以上) =====
-         浮动圆角面板（与页面留出边距），宽度在 w-16 / w-60 之间过渡折叠。
-         折叠动效统一走「图标不动、文字用 max-w + opacity 收起」：
-         直接 v-if 掉文字会让宽度骤变、文字闪现，这里改用可过渡的最大宽度。
-         上边距刻意是 16px（mt-4，不是 my-3）：子页面外壳用 `pt-3 sm:pt-4`，
-         桌面端顶栏卡片距视口顶 16px，侧栏只在 md+ 出现、读到的正是 pt-4 ——
-         两边取同一个值，两块卡片的顶边才齐平（12px 会差 4px，肉眼一眼能看出）。 -->
-    <aside
-      class="hidden md:flex fixed inset-y-0 left-0 mt-4 mb-3 ml-3 bg-surface dark:bg-[#111115] border border-line dark:border-[#2A2A32] rounded-2xl shadow-card flex-col z-10 overflow-hidden transition-all duration-300"
-      :class="collapsed ? 'w-16' : 'w-60'">
-
-      <!-- 顶部：Logo + 标题（整行可点击折叠/展开），右侧箭头仅在展开时出现 -->
-      <div class="flex items-center gap-1 px-2 h-14 shrink-0 border-b border-line dark:border-[#2A2A32]">
-        <button
-          @click="toggleCollapse"
-          class="flex items-center min-w-0 flex-1 rounded-xl py-2 transition-all duration-300 hover:bg-black/5 dark:hover:bg-white/5 group"
-          :class="collapsed ? 'justify-center px-1' : 'justify-start px-1.5'"
-          :title="collapsed ? t('sidebar_expand') : t('sidebar_collapse')"
-        >
-          <!-- 「展开/折叠」按钮的图标：控制台品牌图标（icons.opencode，圆角方块里的终端提示符）。
-               不再使用 opencode 官方鲸鱼 Logo —— 飞牛应用中心里这是「OpenCode 控制台」，
-               与上游 opencode 本体区分开。 -->
-          <span
-            class="w-8 h-8 rounded-xl bg-brand/10 flex items-center justify-center shrink-0 transition-transform duration-500 group-hover:scale-110"
-          >
-            <span class="w-6 h-6 inline-block text-brand" v-html="icons.opencode"></span>
-          </span>
-          <span
-            class="font-display text-sm font-semibold whitespace-nowrap overflow-hidden text-ink dark:text-white transition-all duration-300 ease-in-out"
-            :class="collapsed ? 'opacity-0 max-w-0 ml-0' : 'opacity-100 max-w-[8rem] ml-2.5'"
-          >OpenCode</span>
-        </button>
-        <button
-          v-if="!collapsed"
-          @click="toggleCollapse"
-          class="w-7 h-7 shrink-0 rounded-lg flex items-center justify-center text-ink-soft dark:text-[#A6A6AD] hover:text-ink dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-all"
-          :title="t('sidebar_collapse')"
-          v-html="icons.chevronLeft"
-        ></button>
+         完全照预览主题 2：244px 固定宽度、贴顶贴底、右侧 1px 分隔线，不做折叠。 -->
+    <aside class="hidden md:flex fixed inset-y-0 left-0 w-[244px] bg-sidebar border-r border-line flex-col z-10 overflow-hidden px-3 pt-4 pb-3.5">
+      <!-- 品牌：36px 渐变方块 + 标题 + 版本副标题 -->
+      <div class="flex items-center gap-2.5 px-0.5 pt-1.5 pb-4 shrink-0">
+        <span class="w-9 h-9 rounded-md bg-[linear-gradient(135deg,var(--color-brand),var(--color-brand-2))] text-brand-fg flex items-center justify-center shrink-0">
+          <span class="w-5 h-5 inline-block" v-html="icons.terminal"></span>
+        </span>
+        <span class="min-w-0 flex flex-col items-start whitespace-nowrap">
+          <span class="font-display text-[15px] font-bold leading-tight text-ink">OpenCode 控制台</span>
+          <span class="text-[11.5px] leading-tight text-ink-faint mt-0.5">v{{ appVersion }} · fnOS</span>
+        </span>
       </div>
 
-      <!-- 导航链接：展开时左对齐 + 悬停右移，折叠时图标居中 + 悬停放大 -->
-      <nav class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 p-2">
+      <!-- 导航：激活项淡绿底 + 左侧 3px 竖条，顺序照预览 -->
+      <nav class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1">
         <button v-for="item in nav" :key="item.name" @click="navigate(item.name)"
-          class="w-full flex items-center rounded-xl text-sm font-medium transition-all duration-300 active:scale-95"
-          :class="[
-            current === item.name
-              ? 'bg-brand text-white shadow-glow font-semibold'
-              : 'text-ink-soft dark:text-[#A6A6AD] hover:bg-black/5 dark:hover:bg-white/5 hover:text-ink dark:hover:text-white',
-            collapsed ? 'px-2.5 py-2 justify-center hover:scale-105' : 'px-3.5 py-2.5 justify-start hover:translate-x-1'
-          ]" :title="t(item.labelKey)" :aria-label="t(item.labelKey)">
+          class="relative w-full min-h-[42px] flex items-center gap-[11px] rounded-md px-3 py-2.5 text-[13.5px] font-medium transition-colors"
+          :class="current === item.name
+            ? 'bg-brand-soft text-brand font-semibold'
+            : 'text-ink-soft hover:bg-surface-hover hover:text-ink'"
+          :title="t(item.labelKey)" :aria-label="t(item.labelKey)">
+          <span v-if="current === item.name" class="absolute left-0 top-2 bottom-2 w-[3px] rounded-[2px] bg-brand"></span>
           <span class="w-5 h-5 flex-shrink-0 inline-block" v-html="icons[item.icon]"></span>
-          <span
-            class="whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out"
-            :class="collapsed ? 'opacity-0 max-w-0 ml-0' : 'opacity-100 max-w-[8rem] ml-3'"
-          >{{ t(item.labelKey) }}</span>
+          <span class="whitespace-nowrap">{{ t(item.labelKey) }}</span>
         </button>
       </nav>
 
-      <!-- 底部：主题 / 语言（展开时左右并排，折叠时上下堆叠；文字同样用 max-w 过渡收起）。
-           按钮上直接显示当前选择：浅色 / 深色 / 跟随系统，中文 / English（title 同值）。 -->
-      <div class="border-t border-line dark:border-[#2A2A32] p-2 shrink-0">
-        <div class="flex w-full transition-all duration-300"
-          :class="collapsed ? 'flex-col items-center gap-1.5' : 'flex-row gap-2'">
+      <!-- 底部：服务状态卡 + 外观 / 语言 / 关于 -->
+      <div class="mt-3 pt-3 border-t border-line flex flex-col gap-2 shrink-0">
+        <div class="flex items-center justify-between gap-2 rounded-md border border-line bg-surface-2 px-[11px] py-[9px] text-xs">
+          <span class="inline-flex items-center gap-1.5 text-ink-soft min-w-0">
+            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="running ? 'bg-success' : 'bg-danger'"></span>
+            <span class="truncate">{{ running ? t('sidebar_status_running') : t('sidebar_status_stopped') }}</span>
+          </span>
+          <span class="font-mono text-[10px] text-ink-faint shrink-0">:{{ proxyPort }}</span>
+        </div>
+        <div class="flex gap-1.5">
           <button
-            class="flex items-center justify-center rounded-xl bg-black/[0.03] dark:bg-white/[0.06] text-ink-soft dark:text-[#A6A6AD] hover:text-ink dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-all duration-300 active:scale-95 group overflow-hidden"
-            :class="collapsed ? 'w-10 h-10' : 'flex-1 h-10 px-2.5'"
-            :title="themeTitle"
-            @click="cycleTheme">
-            <span class="w-5 h-5 flex-shrink-0 inline-block transition-transform duration-300 group-hover:scale-110 group-hover:rotate-12" v-html="themeIcon"></span>
-            <span
-              class="text-xs font-medium whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out"
-              :class="collapsed ? 'opacity-0 max-w-0 ml-0' : 'opacity-100 max-w-[5rem] ml-2'"
-            >{{ themeTitle }}</span>
+            class="flex-1 h-8 flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            :title="themeTitle" @click="cycleTheme">
+            <span class="w-4 h-4 flex-shrink-0 inline-block" v-html="themeIcon"></span>
+            <span>{{ t('sidebar_theme') }}</span>
           </button>
           <button
-            class="flex items-center justify-center rounded-xl bg-black/[0.03] dark:bg-white/[0.06] text-ink-soft dark:text-[#A6A6AD] hover:text-ink dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-all duration-300 active:scale-95 group overflow-hidden"
-            :class="collapsed ? 'w-10 h-10' : 'flex-1 h-10 px-2.5'"
-            :title="languageTitle"
-            @click="cycleLanguage">
-            <span class="w-5 h-5 flex-shrink-0 inline-block transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-12" v-html="icons.globe"></span>
-            <span
-              class="text-xs font-medium whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out"
-              :class="collapsed ? 'opacity-0 max-w-0 ml-0' : 'opacity-100 max-w-[5rem] ml-2'"
-            >{{ languageTitle }}</span>
+            class="flex-1 h-8 flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            :title="languageTitle" @click="cycleLanguage">
+            <span class="w-4 h-4 flex-shrink-0 inline-block" v-html="icons.globe"></span>
+            <span>{{ t('sidebar_language') }}</span>
+          </button>
+          <button
+            class="flex-1 h-8 flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            :title="t('about_title')" @click="aboutVisible = true">
+            <span class="w-4 h-4 flex-shrink-0 inline-block" v-html="icons.info"></span>
+            <span>{{ t('sidebar_about') }}</span>
           </button>
         </div>
       </div>
     </aside>
+
+    <AboutDialog v-model:visible="aboutVisible" />
 
     <!-- ===== 移动端：底部导航栏 (小于 md) =====
          每项是「图标 + 下方标签」的竖排：标签固定 12px（text-xs），24px 图标 + 2px 间隙
@@ -268,14 +301,14 @@ onMounted(() => {
          一旦拿视口量当偏移量，底栏就会上下乱窜。键盘弹起时整条底栏由 style.css 的
          html[data-kb] 规则隐去，终端页改为贴合键盘（功能键栏落在键盘顶边）。 -->
     <nav
-      class="mobile-bottom-nav flex md:hidden fixed bottom-0 left-0 right-0 bg-surface dark:bg-[#111115] border-t border-line dark:border-[#2A2A32] items-center justify-center z-10 gap-1 sm:gap-[18px]"
-      style="height: var(--bottom-nav-h); padding-left: calc(env(safe-area-inset-left) + 0.25rem); padding-right: calc(env(safe-area-inset-right) + 0.25rem); padding-bottom: env(safe-area-inset-bottom);">
+      class="mobile-bottom-nav flex md:hidden fixed bottom-0 left-0 right-0 bg-sidebar/95 backdrop-blur-md border-t border-line items-stretch justify-around z-10 gap-1"
+      style="height: var(--bottom-nav-h); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));">
       <button v-for="item in nav" :key="item.name" @click="navigate(item.name)"
-        class="flex flex-auto min-w-0 h-12 flex-col items-center justify-center gap-0.5 rounded-lg transition-all duration-200 active:scale-90 cursor-pointer"
-        :class="current === item.name ? 'text-brand scale-105' : 'text-ink-soft dark:text-[#A6A6AD] hover:bg-black/5 dark:hover:bg-white/5'"
+        class="relative flex flex-1 min-w-0 min-h-12 flex-col items-center justify-center gap-[3px] rounded-md text-[11px] font-medium transition-colors active:scale-90 cursor-pointer"
+        :class="current === item.name ? 'text-brand font-semibold' : 'text-ink-faint hover:bg-surface-hover'"
         :title="t(item.labelKey)" :aria-label="t(item.labelKey)">
         <span class="w-6 h-6 inline-block shrink-0" v-html="icons[item.icon]"></span>
-        <span class="w-full text-center text-xs tracking-tight truncate">{{ t(item.labelKey) }}</span>
+        <span class="w-full text-center tracking-tight truncate">{{ t(item.labelKey) }}</span>
       </button>
     </nav>
 
@@ -295,9 +328,50 @@ onMounted(() => {
          折叠 5.5rem，与 aside 的 w-60 / w-16 严格对应，两侧必须同步改。 -->
     <main
       data-scroll-lock
-      class="pl-0 h-[calc(100dvh_-_var(--bottom-nav-h))] overflow-y-auto pb-[var(--kb-inset,0px)] md:h-auto md:overflow-visible md:pb-0 transition-all duration-300"
-      :class="collapsed ? 'md:pl-[5.5rem]' : 'md:pl-[16.5rem]'"
+      class="pl-0 h-[calc(100dvh_-_var(--bottom-nav-h))] overflow-y-auto pb-[var(--kb-inset,0px)] md:h-auto md:overflow-visible md:pb-0 md:pl-[244px]"
     >
+      <!-- 移动端品牌头：与预览主题 2 的 .mobile-header 对应 -->
+      <header class="md:hidden sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line bg-sidebar/95 px-4 py-2.5 backdrop-blur-md">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-[30px] h-[30px] rounded-md bg-[linear-gradient(135deg,var(--color-brand),var(--color-brand-2))] text-brand-fg flex items-center justify-center shrink-0">
+            <span class="w-4 h-4 inline-block" v-html="icons.terminal"></span>
+          </span>
+          <div class="min-w-0">
+            <div class="text-[14.5px] font-bold leading-tight text-ink truncate">OpenCode 控制台</div>
+            <div class="flex items-center gap-1.5 text-[11px] text-ink-faint leading-tight">
+              <span class="w-1.5 h-1.5 rounded-full" :class="running ? 'bg-success' : 'bg-danger'"></span>
+              <span class="truncate">{{ running ? t('oc_running') : t('oc_stopped') }}</span>
+              <span class="font-mono">· v{{ appVersion }}</span>
+            </div>
+          </div>
+        </div>
+        <button
+          class="h-8 shrink-0 rounded-md bg-[linear-gradient(135deg,var(--color-brand),var(--color-brand-2))] px-3 text-xs font-semibold text-brand-fg active:scale-95"
+          @click="navigate('overview')"
+        >{{ t('mobile_enter') }}</button>
+      </header>
+
+      <!-- 全局遥测条：只属于极客仪表盘主题，桌面端常驻在内容区顶部 -->
+      <div class="hidden md:flex items-center gap-4 border-b border-line bg-surface px-6 lg:px-8 py-1.5 font-mono text-[11px] text-ink-faint">
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap" :class="status ? (status.running ? 'text-success-ink' : 'text-danger-ink') : ''">
+          <span class="t-live-dot" :class="status && !status.running ? '!bg-danger' : ''"></span>
+          {{ status ? (status.running ? t('oc_running') : t('oc_stopped')) : '—' }}
+        </span>
+        <span class="h-3 w-px bg-line shrink-0 hidden lg:block"></span>
+        <span class="whitespace-nowrap hidden lg:inline">opencode <span class="text-ink-soft">v{{ status?.version || '—' }}</span></span>
+        <span class="h-3 w-px bg-line shrink-0 hidden lg:block"></span>
+        <span class="whitespace-nowrap hidden lg:inline">{{ t('opencode_uptime') }} <span class="text-ink-soft">{{ uptimeLabel }}</span></span>
+        <button
+          v-if="hasUpdate"
+          class="g-badge g-badge-warn shrink-0"
+          :title="t('update_available')"
+          @click="navigate('overview')"
+        >{{ t('update_available') }}</button>
+        <span class="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap text-success-ink">
+          <span class="t-live-dot"></span>{{ t('telemetry_live') }} · 2s
+        </span>
+      </div>
+
       <KeepAlive>
         <RouterView />
       </KeepAlive>

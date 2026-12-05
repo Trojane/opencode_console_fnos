@@ -105,10 +105,10 @@ async function cancel() {
   close()
 }
 
-function copyAuthorizeLink() {
+async function copyAuthorizeLink() {
   if (!account.authorizeUrl) return
-  copyText(account.authorizeUrl)
-  toast.show(t('account_link_copied'), 'success')
+  const ok = await copyText(account.authorizeUrl)
+  toast.show(ok ? t('account_link_copied') : t('common_op_failed'), ok ? 'success' : 'error')
 }
 
 function openAuthorizePage() {
@@ -144,18 +144,18 @@ function selectAll(e: FocusEvent) {
           role="dialog"
           aria-modal="true"
           :aria-label="t('account_add_dialog_title')"
-          class="relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
           <h3 class="g-dialog-title mb-2">{{ t('account_add_dialog_title') }}</h3>
-          <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed">
+          <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed">
             {{ t('account_desc') }}
           </p>
 
           <!-- 申请链接中：通常只闪一下；失败时改用下面的错误 + 重试 -->
           <div
             v-if="starting"
-            class="mt-5 flex items-center gap-2 text-sm text-ink-soft dark:text-[#A6A6AD]"
+            class="mt-5 flex items-center gap-2 text-sm text-ink-soft dark:text-[#A8B6C9]"
           >
             <span class="inline-block animate-spin h-5 w-5 border-2 border-brand border-t-transparent rounded-full"></span>
             {{ t('account_login_starting') }}
@@ -174,7 +174,7 @@ function selectAll(e: FocusEvent) {
               >1</span>
               <div class="min-w-0 flex-1">
                 <div class="text-sm font-medium text-ink dark:text-white">{{ t('account_step_authorize') }}</div>
-                <p class="mt-0.5 text-xs text-ink-faint dark:text-[#8A8A92] leading-relaxed">
+                <p class="mt-0.5 text-xs text-ink-faint dark:text-[#8A9BB2] leading-relaxed">
                   {{ t('account_step_authorize_hint') }}
                 </p>
                 <!-- 不要用带 !important 的 !text-xs：触屏设备上它会压过 style.css 里
@@ -204,7 +204,7 @@ function selectAll(e: FocusEvent) {
               >2</span>
               <div class="min-w-0 flex-1">
                 <div class="text-sm font-medium text-ink dark:text-white">{{ t('account_step_callback') }}</div>
-                <p class="mt-0.5 text-xs text-ink-faint dark:text-[#8A8A92] leading-relaxed">
+                <p class="mt-0.5 text-xs text-ink-faint dark:text-[#8A9BB2] leading-relaxed">
                   {{ t('account_step_callback_hint') }}
                 </p>
                 <input
@@ -221,7 +221,7 @@ function selectAll(e: FocusEvent) {
               </div>
             </section>
 
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] leading-relaxed">
+            <p class="text-xs text-ink-faint dark:text-[#8A9BB2] leading-relaxed">
               {{ t('account_login_tip') }}
             </p>
           </div>

@@ -22,7 +22,7 @@ const emit = defineEmits<{ (e: 'check'): void }>()
 <template>
   <button
     type="button"
-    class="flex-shrink-0 text-ink-soft dark:text-[#A6A6AD] hover:text-brand dark:hover:text-brand transition-colors disabled:opacity-50"
+    class="flex-shrink-0 text-ink-soft dark:text-[#A8B6C9] hover:text-brand dark:hover:text-brand transition-colors disabled:opacity-50"
     :title="label"
     :aria-label="label"
     :disabled="checking"

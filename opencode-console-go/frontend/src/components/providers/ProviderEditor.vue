@@ -190,6 +190,41 @@ function tokenText(v: number): string {
   return String(v)
 }
 
+// 把后端/渠道返回的原始错误压成用户能看懂的一句话：优先识别 HTTP 状态与
+// JSON body 里的 error.message，避免把 requestId、整段 JSON 直接甩到 toast 上。
+function friendlyFetchError(e: unknown): string {
+  const raw = uiErrText(e, t('prov_fetch_failed'))
+  const status = Number(raw.match(/HTTP\s*(\d{3})/i)?.[1] || 0)
+  let detail = ''
+  const body = raw.match(/\{[\s\S]*\}/)?.[0]
+  if (body) {
+    try {
+      const parsed = JSON.parse(body) as { error?: { message?: string } | string; message?: string }
+      detail =
+        (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
+        parsed.message ||
+        ''
+    } catch {
+      // 不是完整 JSON：继续用原始文本判断。
+    }
+  }
+  const text = `${detail} ${raw}`.toLowerCase()
+  if (status === 401 || /unauthorized|missing api token|invalid[^\n]*(?:token|key)|api key[^\n]*(?:missing|invalid)/.test(text)) {
+    return t('prov_fetch_auth')
+  }
+  if (status === 403 || /forbidden/.test(text)) return t('prov_fetch_forbidden')
+  if (status === 404 || /not found/.test(text)) return t('prov_fetch_notfound')
+  if (status === 429 || /too many requests|rate limit/.test(text)) return t('prov_fetch_rate')
+  if (status >= 500) return t('prov_fetch_server', { status: String(status) })
+  if (status === 400) return t('prov_fetch_bad')
+  if (/timeout|timed out|time out|deadline exceeded/.test(text)) return t('prov_fetch_timeout')
+  if (detail && !/^\s*$/.test(detail)) {
+    return detail.length > 140 ? `${t('prov_fetch_failed')}：${detail.slice(0, 140)}…` : detail
+  }
+  if (raw.length > 140) return `${t('prov_fetch_failed')}：${raw.slice(0, 140)}…`
+  return raw
+}
+
 // ===== 拉取可用模型 =====
 async function fetchModels() {
   if (fetching.value) return
@@ -212,7 +247,7 @@ async function fetchModels() {
     fetched.value = res.models || []
     pickerVisible.value = true
   } catch (e) {
-    toast.show(uiErrText(e, t('prov_fetch_failed')), 'error', 6000)
+    toast.show(friendlyFetchError(e), 'error', 6000)
   } finally {
     fetching.value = false
   }
@@ -243,7 +278,7 @@ function submit() {
         <span class="w-3.5 h-3.5 inline-block align-[-2px]" v-html="icons.chevronLeft"></span>
         {{ t('prov_back') }}
       </button>
-      <span class="text-sm font-medium text-ink-soft dark:text-[#A6A6AD] truncate">
+      <span class="text-sm font-medium text-ink-soft dark:text-[#A8B6C9] truncate">
         {{ isNew ? t('prov_new') : draft.name || draft.id }}
       </span>
     </div>
@@ -253,27 +288,27 @@ function submit() {
       <section>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label class="block text-xs text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('prov_id') }}</label>
+            <label class="block text-xs text-ink-soft dark:text-[#A8B6C9] mb-1.5">{{ t('prov_id') }}</label>
             <input v-model.trim="draft.id" type="text" autocomplete="off" class="g-input font-mono" :placeholder="t('prov_id_ph')" />
-            <p class="text-[11px] text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('prov_id_hint') }}</p>
+            <p class="text-[11px] text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('prov_id_hint') }}</p>
           </div>
           <div>
-            <label class="block text-xs text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('prov_name') }}</label>
+            <label class="block text-xs text-ink-soft dark:text-[#A8B6C9] mb-1.5">{{ t('prov_name') }}</label>
             <input v-model.trim="draft.name" type="text" autocomplete="off" class="g-input" :placeholder="t('prov_name_ph')" />
           </div>
           <div class="sm:col-span-2">
-            <label class="block text-xs text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('prov_baseurl') }}</label>
+            <label class="block text-xs text-ink-soft dark:text-[#A8B6C9] mb-1.5">{{ t('prov_baseurl') }}</label>
             <input v-model.trim="draft.baseURL" type="url" autocomplete="off" class="g-input font-mono" :placeholder="t('prov_baseurl_ph')" />
           </div>
           <div>
-            <label class="block text-xs text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('prov_protocol') }}</label>
+            <label class="block text-xs text-ink-soft dark:text-[#A8B6C9] mb-1.5">{{ t('prov_protocol') }}</label>
             <select v-model="draft.protocol" class="g-input" :disabled="draft.protocol === 'custom'">
               <option v-for="opt in protocolOptions" :key="opt.value" :value="opt.value">{{ t(opt.key) }}</option>
             </select>
-            <p class="text-[11px] text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('prov_protocol_hint') }}</p>
+            <p class="text-[11px] text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('prov_protocol_hint') }}</p>
           </div>
           <div>
-            <label class="block text-xs text-ink-soft dark:text-[#A6A6AD] mb-1.5">{{ t('prov_apikey') }}</label>
+            <label class="block text-xs text-ink-soft dark:text-[#A8B6C9] mb-1.5">{{ t('prov_apikey') }}</label>
             <div class="relative">
               <input
                 v-model="draft.apiKey"
@@ -284,21 +319,21 @@ function submit() {
               />
               <button
                 type="button"
-                class="absolute right-1 top-1/2 -translate-y-1/2 h-7 px-2 text-[11px] rounded-md text-ink-soft dark:text-[#A6A6AD] hover:bg-black/5 dark:hover:bg-white/10"
+                class="absolute right-1 top-1/2 -translate-y-1/2 h-7 px-2 text-[11px] rounded-md text-ink-soft dark:text-[#A8B6C9] hover:bg-black/5 dark:hover:bg-white/10"
                 @click="apiKeyVisible = !apiKeyVisible"
               >{{ apiKeyVisible ? t('prov_apikey_hide') : t('prov_apikey_show') }}</button>
             </div>
-            <p class="text-[11px] text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('prov_apikey_hint') }}</p>
+            <p class="text-[11px] text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('prov_apikey_hint') }}</p>
           </div>
         </div>
       </section>
 
       <!-- 模型目录 -->
-      <section class="border-t border-line dark:border-[#2A2A32] pt-4">
+      <section class="border-t border-line dark:border-[#222C3D] pt-4">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="min-w-0">
             <h4 class="text-sm font-semibold text-ink dark:text-white">{{ t('prov_models') }}</h4>
-            <p class="text-[11px] text-ink-faint dark:text-[#8A8A92] mt-0.5">{{ modelCountText }}</p>
+            <p class="text-[11px] text-ink-faint dark:text-[#8A9BB2] mt-0.5">{{ modelCountText }}</p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="fetching" @click="fetchModels">
@@ -309,7 +344,7 @@ function submit() {
           </div>
         </div>
 
-        <p v-if="modelCount === 0" class="mt-3 rounded-lg border border-dashed border-line dark:border-[#2A2A32] px-3 py-4 text-center text-xs text-ink-faint dark:text-[#8A8A92]">
+        <p v-if="modelCount === 0" class="mt-3 rounded-lg border border-dashed border-line dark:border-[#222C3D] px-3 py-4 text-center text-xs text-ink-faint dark:text-[#8A9BB2]">
           {{ t('prov_models_empty') }}
         </p>
 
@@ -317,7 +352,7 @@ function submit() {
           <div
             v-for="(m, i) in draft.models"
             :key="i"
-            class="rounded-xl border border-line dark:border-[#2A2A32] overflow-hidden"
+            class="rounded-xl border border-line dark:border-[#222C3D] overflow-hidden"
           >
             <!-- 折叠头：模型 id + 摘要 -->
             <div class="flex items-center gap-2 px-3 py-2 bg-black/[0.015] dark:bg-white/[0.02]">
@@ -328,8 +363,8 @@ function submit() {
                   v-html="icons.chevronRight"
                 ></span>
                 <span class="min-w-0">
-                  <span class="block truncate text-sm font-medium text-ink dark:text-[#EDEDF0]">{{ m.id || t('prov_model_untitled') }}</span>
-                  <span class="block truncate text-[11px] text-ink-faint dark:text-[#8A8A92]">{{ modelSummary(m) || t('prov_model_no_meta') }}</span>
+                  <span class="block truncate text-sm font-medium text-ink dark:text-[#F8FAFC]">{{ m.id || t('prov_model_untitled') }}</span>
+                  <span class="block truncate text-[11px] text-ink-faint dark:text-[#8A9BB2]">{{ modelSummary(m) || t('prov_model_no_meta') }}</span>
                 </span>
               </button>
               <button
@@ -344,31 +379,31 @@ function submit() {
             <div v-if="isExpanded(i)" class="px-3 pb-3 pt-2 flex flex-col gap-3">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-1">{{ t('prov_model_id') }}</label>
+                  <label class="block text-[11px] text-ink-soft dark:text-[#A8B6C9] mb-1">{{ t('prov_model_id') }}</label>
                   <input v-model.trim="m.id" type="text" autocomplete="off" class="g-input font-mono !text-xs" :placeholder="t('prov_model_id_ph')" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-1">{{ t('prov_model_name') }}</label>
+                  <label class="block text-[11px] text-ink-soft dark:text-[#A8B6C9] mb-1">{{ t('prov_model_name') }}</label>
                   <input v-model.trim="m.name" type="text" autocomplete="off" class="g-input !text-xs" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-1">{{ t('prov_model_ctx') }}</label>
+                  <label class="block text-[11px] text-ink-soft dark:text-[#A8B6C9] mb-1">{{ t('prov_model_ctx') }}</label>
                   <input v-model.number="m.context" type="number" min="0" autocomplete="off" class="g-input !text-xs" placeholder="200000" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-1">{{ t('prov_model_out') }}</label>
+                  <label class="block text-[11px] text-ink-soft dark:text-[#A8B6C9] mb-1">{{ t('prov_model_out') }}</label>
                   <input v-model.number="m.maxOutput" type="number" min="0" autocomplete="off" class="g-input !text-xs" placeholder="64000" />
                 </div>
               </div>
 
               <div>
-                <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-1">{{ t('prov_model_inputs') }}</div>
+                <div class="text-[11px] text-ink-soft dark:text-[#A8B6C9] mb-1">{{ t('prov_model_inputs') }}</div>
                 <div class="flex items-center gap-4">
-                  <label class="flex items-center gap-1.5 text-xs text-ink dark:text-[#EDEDF0]">
+                  <label class="flex items-center gap-1.5 text-xs text-ink dark:text-[#F8FAFC]">
                     <input type="checkbox" :checked="hasInput(m, 'text')" disabled />
                     {{ t('prov_input_text') }}
                   </label>
-                  <label class="flex items-center gap-1.5 text-xs text-ink dark:text-[#EDEDF0] cursor-pointer">
+                  <label class="flex items-center gap-1.5 text-xs text-ink dark:text-[#F8FAFC] cursor-pointer">
                     <input type="checkbox" :checked="hasInput(m, 'image')" @change="toggleInput(m, 'image')" />
                     {{ t('prov_input_image') }}
                   </label>
@@ -377,15 +412,15 @@ function submit() {
 
               <div>
                 <div class="flex items-center justify-between gap-2">
-                  <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD]">{{ t('prov_reasoning') }}</div>
+                  <div class="text-[11px] text-ink-soft dark:text-[#A8B6C9]">{{ t('prov_reasoning') }}</div>
                   <label class="relative inline-flex items-center cursor-pointer select-none">
                     <input type="checkbox" class="sr-only peer" v-model="m.reasoning" :aria-label="t('prov_reasoning')" />
-                    <span class="w-9 h-5 bg-[#E8E8EC] dark:bg-[#2A2A32] rounded-full peer-checked:bg-brand transition-colors"></span>
+                    <span class="w-9 h-5 bg-[#D9E2DF] dark:bg-[#222C3D] rounded-full peer-checked:bg-brand transition-colors"></span>
                     <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
                   </label>
                 </div>
                 <div v-if="m.reasoning" class="mt-2">
-                  <div class="grid grid-cols-[6.5rem_minmax(0,1fr)_1.75rem] gap-2 items-center mb-1 text-[11px] text-ink-faint dark:text-[#8A8A92]">
+                  <div class="grid grid-cols-[6.5rem_minmax(0,1fr)_1.75rem] gap-2 items-center mb-1 text-[11px] text-ink-faint dark:text-[#8A9BB2]">
                     <span>{{ t('prov_tier_level') }}</span>
                     <span>{{ t('prov_tier_value') }}</span>
                     <span></span>
@@ -415,24 +450,24 @@ function submit() {
                     :disabled="!canAddTier(m)"
                     @click="addTier(m)"
                   >＋ {{ t('prov_tier_add') }}</button>
-                  <p class="text-[11px] text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('prov_tier_hint') }}</p>
+                  <p class="text-[11px] text-ink-faint dark:text-[#8A9BB2] mt-1">{{ t('prov_tier_hint') }}</p>
                 </div>
               </div>
 
               <!-- 价格 -->
               <div class="rounded-lg bg-black/[0.025] dark:bg-white/[0.04] px-3 py-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="text-[11px] font-medium text-ink-soft dark:text-[#A6A6AD]">{{ t('prov_price_title') }}</div>
+                  <div class="text-[11px] font-medium text-ink-soft dark:text-[#A8B6C9]">{{ t('prov_price_title') }}</div>
                   <div class="flex items-center gap-2">
                     <select v-model="m.pricing.currency" class="g-input !h-7 !py-0 !text-[11px] !w-auto">
                       <option value="USD">USD · {{ t('prov_currency_usd') }}</option>
                       <option value="CNY">CNY · {{ t('prov_currency_cny') }}</option>
                     </select>
-                    <label class="flex items-center gap-1 text-[11px] text-ink-soft dark:text-[#A6A6AD]">
+                    <label class="flex items-center gap-1 text-[11px] text-ink-soft dark:text-[#A8B6C9]">
                       {{ t('prov_price_multiplier') }}
                       <input v-model.number="m.pricing.multiplier" type="number" min="0.01" step="0.1" class="g-input !h-7 !py-0 !text-[11px] w-16" />
                     </label>
-                    <label v-if="m.pricing.currency === 'CNY'" class="flex items-center gap-1 text-[11px] text-ink-soft dark:text-[#A6A6AD]">
+                    <label v-if="m.pricing.currency === 'CNY'" class="flex items-center gap-1 text-[11px] text-ink-soft dark:text-[#A8B6C9]">
                       {{ t('prov_price_rate') }}
                       <input v-model.number="m.pricing.rate" type="number" min="0.01" step="0.01" class="g-input !h-7 !py-0 !text-[11px] w-16" />
                     </label>
@@ -440,19 +475,19 @@ function submit() {
                 </div>
                 <div class="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label class="block">
-                    <span class="block text-[11px] text-ink-faint dark:text-[#8A8A92] mb-0.5">{{ t('prov_price_input') }}</span>
+                    <span class="block text-[11px] text-ink-faint dark:text-[#8A9BB2] mb-0.5">{{ t('prov_price_input') }}</span>
                     <input v-model.number="m.pricing.input" type="number" min="0" step="0.001" autocomplete="off" class="g-input !h-8 !text-xs" placeholder="0" />
                   </label>
                   <label class="block">
-                    <span class="block text-[11px] text-ink-faint dark:text-[#8A8A92] mb-0.5">{{ t('prov_price_cache_read') }}</span>
+                    <span class="block text-[11px] text-ink-faint dark:text-[#8A9BB2] mb-0.5">{{ t('prov_price_cache_read') }}</span>
                     <input v-model.number="m.pricing.cacheRead" type="number" min="0" step="0.001" autocomplete="off" class="g-input !h-8 !text-xs" placeholder="0" />
                   </label>
                   <label class="block">
-                    <span class="block text-[11px] text-ink-faint dark:text-[#8A8A92] mb-0.5">{{ t('prov_price_output') }}</span>
+                    <span class="block text-[11px] text-ink-faint dark:text-[#8A9BB2] mb-0.5">{{ t('prov_price_output') }}</span>
                     <input v-model.number="m.pricing.output" type="number" min="0" step="0.001" autocomplete="off" class="g-input !h-8 !text-xs" placeholder="0" />
                   </label>
                 </div>
-                <p class="mt-2 text-[11px] text-ink-faint dark:text-[#8A8A92]">
+                <p class="mt-2 text-[11px] text-ink-faint dark:text-[#8A9BB2]">
                   {{ t('prov_price_effective', {
                     input: priceText(effectiveOf(m.pricing).input),
                     cache: priceText(effectiveOf(m.pricing).cacheRead),

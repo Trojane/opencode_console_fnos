@@ -73,7 +73,7 @@ const html = computed(() => renderMarkdown(props.source, { dropHtml: props.dropH
   margin: 0.2em 0;
 }
 .markdown-text :deep(li > input[type='checkbox']) {
-  accent-color: #6366f1;
+  accent-color: #15803D;
   margin-right: 0.3em;
 }
 
@@ -99,7 +99,7 @@ const html = computed(() => renderMarkdown(props.source, { dropHtml: props.dropH
 
 /* 链接：品牌色 + 下划线，与全局链接交互一致 */
 .markdown-text :deep(a) {
-  color: #6366f1;
+  color: #15803D;
   text-decoration: underline;
   text-underline-offset: 2px;
   word-break: break-all;

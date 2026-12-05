@@ -262,9 +262,13 @@ const RAW_CLASS = 'log-line-opencode'
 
 const levelOn = ref<Record<LogLevel, boolean>>({ INFO: true, WARN: true, ERROR: true, RAW: true })
 const sourceOn = ref<Record<LogCategory, boolean>>({ console: true, selfcheck: true, opencode: true })
+const allLevelsOn = computed(() => LEVELS.every((lv) => levelOn.value[lv]))
 
 function toggleLevel(lv: LogLevel) {
   levelOn.value = { ...levelOn.value, [lv]: !levelOn.value[lv] }
+}
+function enableAllLevels() {
+  levelOn.value = { INFO: true, WARN: true, ERROR: true, RAW: true }
 }
 function toggleSource(src: LogCategory) {
   sourceOn.value = { ...sourceOn.value, [src]: !sourceOn.value[src] }
@@ -504,18 +508,18 @@ onBeforeUnmount(() => {
        同终端页的 gap-3；标题栏本身各页都是同一张 min-h-14 卡片）；底部维持紧凑的
        pb-4/sm:pb-6，把高度尽量留给日志。横向内缩与限宽 `px-4 sm:px-8 max-w-6xl mx-auto`
        同样与终端页及其他子页面一致（本页的滚动条因此不贴窗口边）。 -->
-  <div class="log-page flex flex-col gap-3 px-4 sm:px-8 pt-3 sm:pt-4 pb-4 sm:pb-6 max-w-6xl mx-auto w-full h-[calc(100dvh_-_var(--bottom-nav-h))] md:h-[100dvh]">
+  <div class="log-page flex flex-col gap-3 px-3.5 sm:px-6 pt-3.5 sm:pt-4 pb-4 sm:pb-6 max-w-[1120px] mx-auto w-full h-[calc(100dvh_-_var(--bottom-nav-h))] md:h-[100dvh]">
     <!-- 页头（图标 + 标题 + 来源切换 + 导出日志；标题栏按钮统一样式：小一号字号 + 细边框 + 不填充底色） -->
-    <PageHeader :title="t('logs_title')" :icon="icons.logs" @title-click="onTitleClick">
-      <div class="flex items-center gap-1 mr-1">
+    <PageHeader :title="t('logs_title')" :subtitle="t('page_sub_logs')" :icon="icons.logs" @title-click="onTitleClick">
+      <div class="flex items-center rounded-md border border-line bg-surface-2 p-0.5 mr-1">
         <button
-          class="g-btn-ghost h-8 px-2 text-xs"
-          :class="logSource === 'runtime' ? 'text-brand' : ''"
+          class="h-7 rounded px-2.5 text-xs transition-colors"
+          :class="logSource === 'runtime' ? 'bg-surface text-ink dark:text-white shadow-sm' : 'text-ink-faint hover:text-ink'"
           @click="switchLogSource('runtime')"
         >{{ t('log_runtime') }}</button>
         <button
-          class="g-btn-ghost h-8 px-2 text-xs"
-          :class="logSource === 'ops' ? 'text-brand' : ''"
+          class="h-7 rounded px-2.5 text-xs transition-colors"
+          :class="logSource === 'ops' ? 'bg-surface text-ink dark:text-white shadow-sm' : 'text-ink-faint hover:text-ink'"
           @click="switchLogSource('ops')"
         >{{ t('log_operations') }}</button>
       </div>
@@ -528,17 +532,20 @@ onBeforeUnmount(() => {
       <button class="g-btn-secondary h-8 px-3 text-xs" @click="exportLog">{{ t('log_export') }}</button>
     </PageHeader>
 
-    <div v-if="error && !logContent" class="g-card p-8 text-center text-ink-soft dark:text-[#A6A6AD] text-sm">
+    <div v-if="error && !logContent" class="g-card p-8 text-center text-ink-soft dark:text-[#A8B6C9] text-sm">
       {{ error }}
     </div>
 
     <div v-else class="g-card flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div class="flex items-center justify-between gap-3 px-4 py-2.5 bg-surface dark:bg-[#111115] border-b border-line dark:border-[#2A2A32] shrink-0">
-        <span class="font-mono text-xs text-ink-soft dark:text-[#A6A6AD] truncate">{{ !logPath || fileMissing ? t('log_no_file') : logPath }}</span>
-        <div class="flex items-center gap-1 flex-shrink-0">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-line px-4 py-3 shrink-0">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <span class="g-badge g-badge-neutral max-w-full truncate font-mono">{{ !logPath || fileMissing ? t('log_no_file') : logPath }}</span>
+          <span class="g-badge g-badge-ok">{{ t('log_retention_badge') }}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
           <select
             v-model="selectedArchive"
-            class="h-7 max-w-[11rem] rounded-md border border-line dark:border-[#2A2A32] bg-transparent px-1.5 text-[11px] text-ink-soft dark:text-[#A6A6AD]"
+            class="g-input h-8 max-w-[12rem] !py-0 px-2 text-[12px]"
             :disabled="archiveBusy || logArchives.length === 0"
             :title="t('log_archive_hint')"
           >
@@ -546,7 +553,7 @@ onBeforeUnmount(() => {
             <option v-for="a in logArchives" :key="a.name" :value="a.name">{{ a.name }}</option>
           </select>
           <button
-            class="g-btn-ghost text-xs"
+            class="g-btn-secondary h-8 px-2.5 text-xs"
             :disabled="!selectedArchive"
             @click="downloadArchive"
           >{{ t('log_archive_download') }}</button>
@@ -557,46 +564,53 @@ onBeforeUnmount(() => {
             @click="showAll"
           >{{ t('log_show_all') }}</button>
           <button class="g-btn-ghost text-xs" @click="clearView">{{ t('log_clear_view') }}</button>
-          <button
-            @click="toggleStickToBottom()"
-            class="g-btn-ghost text-xs"
-            :title="stickToBottom ? t('log_pause_scroll') : t('log_resume_scroll')"
-          >
-            {{ stickToBottom ? t('log_auto_scroll_on') : t('log_auto_scroll_off') }}
-          </button>
         </div>
       </div>
       <!-- 运行日志：级别 × 分类两组独立开关。按钮上的数字是当前内容里的条数，
            方便直接看出「有没有 ERROR」，不用先切到全量再翻。
            操作日志是 JSONL，不做筛选，给一行说明。 -->
-      <div v-if="logSource === 'runtime'" class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 border-b border-line dark:border-[#2A2A32] shrink-0">
-        <div class="flex items-center gap-1 flex-wrap">
-          <span class="text-[11px] text-ink-faint dark:text-[#8A8A92] mr-1">{{ t('log_level') }}</span>
+      <div v-if="logSource === 'runtime'" class="flex flex-col gap-2 border-b border-line px-4 py-2.5 shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            class="rounded-full border px-2.5 h-6 text-[11px] font-mono transition-colors"
+            :class="allLevelsOn ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-faint'"
+            @click="enableAllLevels"
+          >{{ t('log_all') }}</button>
           <button
             v-for="lv in LEVELS"
             :key="lv"
-            class="px-2 h-6 rounded-md text-[11px] font-mono border transition-colors"
+            class="rounded-full border px-2.5 h-6 text-[11px] font-mono transition-colors"
             :class="levelOn[lv]
-              ? 'border-brand/50 bg-brand/10 text-brand'
-              : 'border-line dark:border-[#2A2A32] text-ink-faint dark:text-[#8A8A92] line-through'"
+              ? 'border-brand bg-brand-soft text-brand'
+              : 'border-line text-ink-faint line-through'"
             @click="toggleLevel(lv)"
           >{{ lv === 'RAW' ? t('log_level_raw') : lv }} {{ logLines.counts[lv] }}</button>
+          <label class="ml-auto inline-flex items-center gap-1.5 text-[11px] text-ink-faint cursor-pointer select-none">
+            <span>{{ t('log_auto_scroll') }}</span>
+            <span class="relative inline-flex items-center">
+              <input type="checkbox" class="sr-only peer" :checked="stickToBottom" @change="toggleStickToBottom()">
+              <span class="w-9 h-5 rounded-full bg-line peer-checked:bg-brand transition-colors"></span>
+              <span class="absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white transition-transform peer-checked:translate-x-4"></span>
+            </span>
+          </label>
         </div>
-        <div class="flex items-center gap-1 flex-wrap">
-          <span class="text-[11px] text-ink-faint dark:text-[#8A8A92] mr-1">{{ t('log_source') }}</span>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-[11px] text-ink-faint mr-1">{{ t('log_source') }}</span>
           <button
             v-for="src in SOURCES"
             :key="src"
-            class="px-2 h-6 rounded-md text-[11px] border transition-colors"
+            class="rounded-full border px-2.5 h-6 text-[11px] transition-colors"
             :class="sourceOn[src]
-              ? 'border-brand/50 bg-brand/10 text-brand'
-              : 'border-line dark:border-[#2A2A32] text-ink-faint dark:text-[#8A8A92] line-through'"
+              ? 'border-brand bg-brand-soft text-brand'
+              : 'border-line text-ink-faint line-through'"
             @click="toggleSource(src)"
           >{{ t(SOURCE_LABEL[src]) }} {{ logLines.sourceCounts[src] }}</button>
         </div>
       </div>
-      <div v-else class="px-4 py-2 border-b border-line dark:border-[#2A2A32] shrink-0 text-[11px] text-ink-faint dark:text-[#8A8A92]">
-        {{ t('log_ops_hint') }}
+      <div v-else class="px-4 py-3 border-b border-line shrink-0">
+        <div class="rounded-md border border-info/30 bg-info-soft px-3 py-2 text-[11.5px] leading-relaxed text-info">
+          {{ t('log_ops_hint') }}
+        </div>
       </div>
       <!-- 日志内容（只有这一块允许拖选复制；上面的日志路径与「自动滚动」状态刻意不放）。
            逐行着色：等级见 logLines；opencode 子进程输出固定黄色。

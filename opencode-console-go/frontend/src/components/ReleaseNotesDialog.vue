@@ -70,7 +70,7 @@ const hasBody = computed(() => body.value !== '')
           role="dialog"
           aria-modal="true"
           :aria-label="`${t('release_notes_title')} ${version}`"
-          class="relative w-full max-w-lg bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-lg bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="emit('close')" />
           <!-- 标题行只放「更新日志 + 版本号」：右侧留出 X 的位置由 .g-dialog-title 自带的 pr-11 负责 -->
@@ -82,26 +82,26 @@ const hasBody = computed(() => body.value !== '')
           <!-- 拉取中 -->
           <div v-if="loading" class="py-6 flex items-center justify-center gap-3">
             <span class="inline-block animate-spin h-5 w-5 border-2 border-brand border-t-transparent rounded-full"></span>
-            <span class="text-sm text-ink-soft dark:text-[#A6A6AD]">{{ t('release_notes_loading') }}</span>
+            <span class="text-sm text-ink-soft dark:text-[#A8B6C9]">{{ t('release_notes_loading') }}</span>
           </div>
 
           <!-- 这次没取到（断网 / 限流）：可关掉弹窗重试 -->
           <div
             v-else-if="available === false"
-            class="rounded-lg bg-black/5 dark:bg-white/5 border border-line dark:border-[#2A2A32] px-3 py-2 text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed select-text"
+            class="rounded-lg bg-black/5 dark:bg-white/5 border border-line dark:border-[#222C3D] px-3 py-2 text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed select-text"
           >{{ errorText || t('release_notes_unavailable') }}</div>
 
           <!-- 取到了但该版本没有日志正文 -->
           <div
             v-else-if="!hasBody"
-            class="rounded-lg bg-black/5 dark:bg-white/5 border border-line dark:border-[#2A2A32] px-3 py-2 text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed select-text"
+            class="rounded-lg bg-black/5 dark:bg-white/5 border border-line dark:border-[#222C3D] px-3 py-2 text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed select-text"
           >{{ t('release_notes_empty') }}</div>
 
           <!-- 正文：Markdown 渲染；超长滚动、不撑破弹窗。
                可选中复制（更新日志常要拿去搜/贴）——全局 user-select:none，这里显式放开。 -->
           <div
             v-else
-            class="rounded-lg bg-black/5 dark:bg-white/5 border border-line dark:border-[#2A2A32] px-4 py-3 text-sm text-ink-soft dark:text-[#A6A6AD] max-h-[60vh] overflow-y-auto select-text"
+            class="rounded-lg bg-black/5 dark:bg-white/5 border border-line dark:border-[#222C3D] px-4 py-3 text-sm text-ink-soft dark:text-[#A8B6C9] max-h-[60vh] overflow-y-auto select-text"
           >
             <MarkdownText :source="body" />
           </div>

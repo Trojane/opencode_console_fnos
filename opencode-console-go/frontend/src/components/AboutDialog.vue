@@ -19,6 +19,7 @@ const panel = ref<HTMLElement | null>(null)
 useDialogA11y(() => props.visible, panel, { onClose: close })
 
 // 特性介绍按类别分组，条目为简短词组，对应 useI18n 里的 about_group_* / about_feature_* 键。
+// 只列当前页面真正能用的功能：账号、账号库、Web 终端等已从界面移除，不再写进介绍。
 const aboutFeatureGroups = [
   {
     title: 'about_group_runtime',
@@ -31,12 +32,8 @@ const aboutFeatureGroups = [
   },
   {
     title: 'about_group_access',
-    // 账号与「凭据/快捷指令加密存储」都归在这里：它们解决的正是「谁拿着这台设备上的凭据」
-    // （账号见 components/account/AccountCard.vue / backend/account.go，加密见 backend/secret.go 的威胁模型）。
     features: [
       'about_feature_auth',
-      'about_feature_account',
-      'about_feature_secrets',
       'about_feature_proxy',
       'about_feature_dirs',
     ],
@@ -44,17 +41,11 @@ const aboutFeatureGroups = [
   {
     title: 'about_group_tools',
     features: [
-          // 终端功能可在编译期整体剔除（TERMINAL=0）：介绍里也不再列它。
-      ...(__TERMINAL_ENABLED__ ? (['about_feature_terminal'] as const) : []),
       'about_feature_logs',
       'about_feature_console',
     ],
   },
 ] as const
-
-function openGithubUser(user: string) {
-  window.open(`https://github.com/${user}`, '_blank', 'noopener')
-}
 
 function close() {
   emit('update:visible', false)
@@ -80,7 +71,7 @@ function close() {
           role="dialog"
           aria-modal="true"
           :aria-label="t('about_title')"
-          class="relative w-full max-w-md bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-md bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="close" />
           <!-- 标题 + 本仓库的 GitHub 裸图标（紧靠标题；右侧留出 X 的位置） -->
@@ -93,11 +84,11 @@ function close() {
           <div class="mb-5">
             <div class="text-sm font-medium text-ink dark:text-white mb-2.5">{{ t('about_features') }}</div>
             <div v-for="g in aboutFeatureGroups" :key="g.title" class="mb-3 last:mb-0">
-              <div class="text-xs font-medium text-ink-faint dark:text-[#8A8A92] mb-1.5">{{ t(g.title) }}</div>
+              <div class="text-xs font-medium text-ink-faint dark:text-[#8A9BB2] mb-1.5">{{ t(g.title) }}</div>
               <ul class="grid grid-cols-2 gap-x-3 gap-y-1.5">
                 <li v-for="f in g.features" :key="f" class="flex items-start gap-1.5">
                   <svg class="mt-0.5 w-3 h-3 text-brand shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-                  <span class="text-xs text-ink-soft dark:text-[#A6A6AD] leading-snug">{{ t(f) }}</span>
+                  <span class="text-xs text-ink-soft dark:text-[#A8B6C9] leading-snug">{{ t(f) }}</span>
                 </li>
               </ul>
             </div>
@@ -106,8 +97,8 @@ function close() {
           <!-- 鸣谢 -->
           <div>
             <div class="text-sm font-medium text-ink dark:text-white mb-2">{{ t('about_credits') }}</div>
-            <p class="text-xs text-ink-soft dark:text-[#A6A6AD] leading-relaxed">
-              {{ t('about_credits_pre') }}<button class="inline text-brand hover:underline" @click="openGithubUser('yuexps')">yuexps</button>{{ t('about_credits_suf') }}
+            <p class="text-xs text-ink-soft dark:text-[#A8B6C9] leading-relaxed">
+              {{ t('about_credits_text') }}
             </p>
           </div>
 

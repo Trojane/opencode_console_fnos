@@ -12,8 +12,8 @@
     html, body {
       height: 100%;
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-      background: #fafafa;
-      color: #0a0a0a;
+      background: #F2F6F4;
+      color: #08110F;
       -webkit-font-smoothing: antialiased;
     }
 
@@ -28,10 +28,10 @@
     .card {
       width: 100%;
       max-width: 360px;
-      background: #ffffff;
-      border: 1px solid #e8e8ec;
-      border-radius: 16px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.08);
+      background: #FFFFFF;
+      border: 1px solid #D9E2DF;
+      border-radius: 12px;
+      box-shadow: 0 20px 60px rgba(8, 17, 15, 0.10);
       padding: 48px 32px 40px;
       text-align: center;
       animation: cardIn 0.35s ease-out both;
@@ -47,8 +47,8 @@
       width: 64px;
       height: 64px;
       margin: 0 auto 24px;
-      border-radius: 9999px;
-      background: #6366f1;
+      border-radius: 10px;
+      background: #15803D;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -76,7 +76,7 @@
       font-size: 22px;
       font-weight: 600;
       letter-spacing: -0.02em;
-      color: #0a0a0a;
+      color: #08110F;
       margin-bottom: 8px;
     }
 
@@ -84,7 +84,7 @@
     p {
       font-size: 15px;
       line-height: 1.5;
-      color: #6b6b6b;
+      color: #46574F;
     }
 
     /* 加载中的小圆点动画（极短暂，关闭前一闪而过） */
@@ -98,7 +98,7 @@
       width: 6px;
       height: 6px;
       border-radius: 9999px;
-      background: #6366f1;
+      background: #15803D;
       animation: blink 1s infinite ease-in-out;
     }
     .dots span:nth-child(2) { animation-delay: 0.2s; }
@@ -107,6 +107,16 @@
     @keyframes blink {
       0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); }
       40% { opacity: 1; transform: scale(1); }
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html, body { background: #090B10; color: #F8FAFC; }
+      .card { background: #11151E; border-color: #222C3D; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+      .icon-wrap { background: #22C55E; }
+      .icon-wrap svg { stroke: #052E16; }
+      h1 { color: #F8FAFC; }
+      p { color: #C3CFDD; }
+      .dots span { background: #22C55E; }
     }
   </style>
 </head>

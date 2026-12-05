@@ -3,7 +3,7 @@ import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'v
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toast'
-import { api, sseUrl, type Visitor, type OpencodeStatus } from '@/serverapi'
+import { api, sseUrl, type Visitor, type OpencodeStatus, type WorkspaceInfo } from '@/serverapi'
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 import { useEventStream } from '@/composables/useEventStream'
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock'
@@ -13,6 +13,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import ConnectionCard from '@/components/overview/ConnectionCard.vue'
 import VisitorsCard from '@/components/overview/VisitorsCard.vue'
 import { isFnosApp } from '@/utils/fnosApp'
+import { trimAppReady } from '@/utils/trimApp'
 import { icons } from '@/utils/icons'
 
 defineOptions({ name: 'OverviewView' })
@@ -139,16 +140,81 @@ const visitors = ref<Visitor[]>([])
 const visitorsLoading = ref(false)
 const deleting = ref<string | null>(null)
 
+// Hero 的 cwd/运行目录：单独取一次，失败时保留「—」，不影响主状态流。
+const workspace = ref<WorkspaceInfo | null>(null)
+async function loadWorkspace() {
+  try {
+    workspace.value = await api.workspace()
+  } catch {
+    /* 只影响一行展示，不弹错 */
+  }
+}
+const cwdLabel = computed(() => workspace.value?.effective || '—')
+
 // opencode 是否在运行：状态未知（status 尚未拉到）时按「运行中」渲染，与旧版按钮逻辑一致
 // （旧版只在 running === false 时显示「启动」）。
 const running = computed(() => status.value?.running !== false)
+// 资源指标只有在拿到明确的 running=true 时才可信：服务停止/状态未知时后端会回 0，
+// 直接显示「0.0% / 0 MB + 正常」会让人误以为在采样。
+const statsActive = computed(() => status.value?.running === true)
+
+// CPU / 内存 sparkline：保留最近 24 个 SSE 采样点（后端每 2 秒推一帧）。
+// 预览里的曲线不是装饰，必须随真实资源变化；服务停止或数值为 0 时用平线。
+const SPARK_SAMPLES = 24
+const cpuHistory = ref<number[]>([])
+const memHistory = ref<number[]>([])
+
+function pushSpark(history: number[], value?: number) {
+  const v = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0
+  history.push(v)
+  if (history.length > SPARK_SAMPLES) history.splice(0, history.length - SPARK_SAMPLES)
+}
+
+function resetSpark() {
+  cpuHistory.value = []
+  memHistory.value = []
+}
+
+// 把历史点铺满 120×26 的视口；不足 24 点时用最早值补齐，避免刚进页面只画一个点。
+function sparkPoints(history: number[], floor: number): string {
+  const width = 120
+  const height = 26
+  const pad = 3
+  const values = history.length ? history.slice(-SPARK_SAMPLES) : []
+  while (values.length < SPARK_SAMPLES) values.unshift(values[0] ?? 0)
+  const maxValue = Math.max(floor, ...values, 1) * 1.15
+  const step = width / (SPARK_SAMPLES - 1)
+  return values
+    .map((v, i) => {
+      const x = (i * step).toFixed(1)
+      const y = (height - pad - (v / maxValue) * (height - pad * 2)).toFixed(1)
+      return `${x},${y}`
+    })
+    .join(' ')
+}
+
+const cpuSpark = computed(() => sparkPoints(cpuHistory.value, 10))
+const memSpark = computed(() => sparkPoints(memHistory.value, 256))
+
+// 停止后立刻拉平，不必等下一帧 SSE。
+watch(statsActive, (active) => {
+  if (!active) resetSpark()
+})
 
 // 「标签页进入」在桌面浏览器上直接开端口直连地址（opencode 挂在反代根路径，
 // 走网关子路径时它的绝对资源路径会 404）。飞牛 App 内仍走网关 iframe。
+//
+// 注意：通过域名/反代访问时 location.hostname 是域名，不是局域网地址；
+// 必须用后端探测的本机 lanIP，否则「局域网直连」会显示成域名:端口。
+function isIPv4Host(host: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+}
 const directEntry = computed(() => {
   const port = status.value?.proxyPort
   if (!port) return ''
-  return `http://${location.hostname || '127.0.0.1'}:${port}/`
+  const host = runtime.value?.lanIP || (isIPv4Host(location.hostname) ? location.hostname : '')
+  if (!host) return ''
+  return `http://${host}:${port}/`
 })
 
 // 停止/重启的二次确认弹窗：无论是否忙碌，每次点击都先弹窗确认
@@ -165,9 +231,43 @@ function openLifecycleConfirm(action: 'stop' | 'restart') {
   lifecycleDialogVisible.value = true
 }
 
+// 与目录页「在文件管理打开」一致：飞牛 App 内调用宿主文件管理器；普通浏览器明确提示。
+async function openCwdInFileManager() {
+  const path = workspace.value?.effective
+  if (!path) return
+  const sdk = await trimAppReady()
+  if (!sdk) {
+    toast.show(t('directory_host_bridge_lost'), 'error')
+    return
+  }
+  if (sdk.isStandaloneWeb) {
+    toast.show(t('directory_open_requires_app'), 'info', 5000)
+    return
+  }
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('timeout')), 15_000)
+      sdk.openFileManager(path).then(
+        () => { window.clearTimeout(timer); resolve() },
+        (err) => { window.clearTimeout(timer); reject(err) }
+      )
+    })
+  } catch (err) {
+    const msg = err instanceof Error && err.message === 'timeout'
+      ? t('directory_open_timeout')
+      : uiErrText(err)
+    toast.show(t('directory_open_failed', { msg }), 'error')
+  }
+}
+
 async function executeLifecycle(action: 'stop' | 'restart') {
-  if (action === 'stop') await store.stopOpencode()
-  else await store.restartOpencode()
+  if (action === 'stop') {
+    await store.stopOpencode()
+    await loadWorkspace()
+  } else {
+    const ok = await store.restartOpencode()
+    if (ok) await loadWorkspace()
+  }
 }
 
 function onLifecycleConfirm() {
@@ -259,16 +359,9 @@ watch(() => status.value, (cur) => adoptStatus(cur, false), { immediate: true })
 
 // CPU 占用阈值颜色：0-20% 绿 / 20-50% 橙 / 50% 以上红；未知用黑色（—）
 function cpuColor(v?: number): string {
-  if (v === undefined || v === null || isNaN(v)) return 'text-ink dark:text-[#EDEDF0]'
+  if (v === undefined || v === null || isNaN(v)) return 'text-ink dark:text-[#F8FAFC]'
   if (v < 20) return 'text-success-ink dark:text-[#10B981]'
   if (v < 50) return 'text-warning-ink dark:text-[#F59E0B]'
-  return 'text-danger-ink'
-}
-// 内存阈值颜色：<500MB 绿 / 500-1000MB 橙 / 1000MB 以上红；未知用黑色（—）
-function memColor(v?: number): string {
-  if (v === undefined || v === null || isNaN(v)) return 'text-ink dark:text-[#EDEDF0]'
-  if (v < 500) return 'text-success-ink dark:text-[#10B981]'
-  if (v < 1000) return 'text-warning-ink dark:text-[#F59E0B]'
   return 'text-danger-ink'
 }
 
@@ -303,6 +396,13 @@ const statusStream = useEventStream(
       const s = data as OpencodeStatus
       // 先按「推送」采纳计时基准（进入页面后的第一拍就是靠它纠正过期快照的），再写入 store
       adoptStatus(s, true)
+      // 资源曲线只用真实运行数据；停止/未知时清空为平线。
+      if (s.running === true) {
+        pushSpark(cpuHistory.value, s.cpuPercent)
+        pushSpark(memHistory.value, s.memoryMB)
+      } else {
+        resetSpark()
+      }
       status.value = s
     }
   },
@@ -327,6 +427,7 @@ async function removeVisitor(id: string) {
 onMounted(() => {
   store.load()
   loadVisitorsOnEnter()
+  void loadWorkspace()
   statusStream.start()
   // 运行时间的本机秒表（见上面的 uptimeSeconds）：只在页面存活期间走，卸载时清掉
   uptimeTimer = window.setInterval(() => {
@@ -335,7 +436,17 @@ onMounted(() => {
   window.addEventListener('popstate', onEntryPopState)
 })
 
-onActivated(loadVisitorsOnEnter)
+onActivated(() => {
+  loadVisitorsOnEnter()
+  // 从目录页切回时工作目录可能刚改过，重新取一次才能显示/清除「需重启」提示。
+  void loadWorkspace()
+})
+
+// 后端重启完成后 running 会从 false 变回 true；此时再取一次 workspace，
+// 让「工作目录已变更，重启后生效」提示立即消失（SSE 可能比工作目录快照先到）。
+watch(() => status.value?.running, (now, prev) => {
+  if (now === true && prev === false) void loadWorkspace()
+})
 
 onBeforeUnmount(() => {
   if (uptimeTimer !== null) {
@@ -347,85 +458,127 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pt-3 sm:pt-4 pb-8 sm:pb-12 px-4 sm:px-8 max-w-6xl mx-auto">
-    <!-- 页头（图标 + 标题 + 右侧操作，统一卡片式标题栏） -->
-    <PageHeader sticky class="mb-3" :title="t('overview_title')" :icon="icons.overview">
-      <!-- 拿不到网关入口（非网关部署）时不显示，避免给出指向站点根的错地址 -->
-      <button
-        v-if="fnosEntry || directEntry"
-        class="g-btn-secondary h-8 px-3 text-xs"
-        @click="openOpencodeEntry"
-      >{{ t('opencode_enter') }}</button>
+  <div class="pt-3.5 sm:pt-4 pb-8 sm:pb-12 px-3.5 sm:px-6 max-w-[1120px] mx-auto">
+    <!-- 普通页头：大标题 + 副标题 + 右侧操作（桌面端显示，照预览） -->
+    <PageHeader class="mb-4" :title="t('overview_title')" :subtitle="t('page_sub_overview')">
+      <RouterLink
+        to="/?view=logs"
+        class="hidden sm:inline-flex g-btn-secondary h-[38px] px-3 text-[13px] items-center"
+      >{{ t('overview_view_logs') }}</RouterLink>
     </PageHeader>
 
-    <!-- 卡片两列独立堆叠：左列「服务信息 → 连接信息」，右列「部署版本 → 登录列表」。
-         用列容器而不是 Grid 行，右列才不会因为左列某张卡变高而在下方留出空白；
-         窄屏（<768px）回到单列，并按 order 保持「服务 → 版本 → 连接 → 登录」顺序（见 style.css）。 -->
-    <div class="g-card-cols g-fade-in">
-      <div class="g-card-col">
-        <!-- ① opencode 服务信息与启停（「标签页进入」在页头顶栏右侧，不在卡片里） -->
-        <section class="g-card g-card-hover p-5 flex flex-col ov-card-opencode">
-          <div class="mb-4">
-            <h2 class="font-display text-base font-semibold text-ink dark:text-white">OpenCode</h2>
-            <p class="text-xs text-ink-faint dark:text-[#8A8A92] mt-1">{{ t('overview_opencode_desc') }}</p>
+    <!-- 工作目录变更后需重启才生效 -->
+    <div
+      v-if="workspace?.restartRequired"
+      class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning-ink"
+    >
+      <span>{{ t('cwd_restart_notice') }}</span>
+      <button class="g-btn-warning h-7 px-2.5 text-[11px]" :disabled="loading" @click="openLifecycleConfirm('restart')">
+        {{ t('cwd_restart_action') }}
+      </button>
+    </div>
+
+    <div class="g-fade-in">
+      <!-- ① Hero：服务状态 / 操作 / 两个实时 KPI（对应预览的 .hero-card） -->
+      <section class="g-card g-hero p-5 mb-4">
+        <div class="grid gap-5 lg:grid-cols-[1.25fr_1fr] lg:items-center">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2 mb-2">
+              <span class="g-badge" :class="running ? 'g-badge-ok' : 'g-badge-bad'">
+                <span class="t-live-dot" :class="running ? '' : '!bg-danger'"></span>
+                {{ running ? t('oc_running') : t('oc_stopped') }}
+              </span>
+              <span class="g-badge g-badge-neutral font-mono">PID {{ fmtPid(status?.pid) }}</span>
+              <span class="g-badge g-badge-accent font-mono">opencode v{{ status?.version || '—' }}</span>
+            </div>
+
+            <h2 class="text-xl font-bold text-ink leading-tight">{{ t('overview_core_service') }}</h2>
+
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-faint mt-2 mb-4 min-w-0">
+              <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span class="w-3.5 h-3.5 inline-block shrink-0" v-html="icons.clock"></span>
+                {{ t('opencode_uptime') }}
+                <strong class="font-mono text-ink font-semibold">{{ fmtUptime(uptimeSeconds) }}</strong>
+              </span>
+              <span class="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  class="w-5 h-5 -m-0.5 p-0.5 shrink-0 rounded text-ink-faint hover:text-brand hover:bg-brand-soft"
+                  :title="t('directory_open')"
+                  :aria-label="t('directory_open')"
+                  @click="openCwdInFileManager"
+                >
+                  <span class="w-3.5 h-3.5 inline-block" v-html="icons.folder"></span>
+                </button>
+                <span class="font-mono text-ink-soft truncate" :title="cwdLabel">{{ cwdLabel }}</span>
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <button
+                v-if="fnosEntry || directEntry"
+                class="g-btn-primary h-[42px] sm:h-[38px] px-2 sm:px-3 text-[12px] sm:text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1 sm:gap-1.5 flex-1 sm:flex-none"
+                @click="openOpencodeEntry"
+              >
+                <span class="w-3.5 h-3.5 inline-block" v-html="icons.externalLink"></span>
+                {{ t('overview_open_workspace') }}
+              </button>
+              <button v-if="!running" class="g-btn-primary h-[42px] sm:h-[38px] px-2 sm:px-3 text-[12px] sm:text-[13px] whitespace-nowrap flex-1 sm:flex-none" :disabled="loading" @click="store.startOpencode()">{{ t('opencode_start') }}</button>
+              <button v-if="running" class="g-btn-secondary h-[42px] sm:h-[38px] px-2 sm:px-3 text-[12px] sm:text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1 sm:gap-1.5 flex-1 sm:flex-none" :disabled="loading" @click="openLifecycleConfirm('restart')">
+                <span class="w-3.5 h-3.5 inline-block" v-html="icons.refresh"></span>
+                {{ t('opencode_restart') }}
+              </button>
+              <button v-if="running" class="g-btn-danger h-[42px] sm:h-[38px] px-2 sm:px-3 text-[12px] sm:text-[13px] whitespace-nowrap flex-1 sm:flex-none" :disabled="loading" @click="openLifecycleConfirm('stop')">{{ t('overview_stop_service') }}</button>
+            </div>
           </div>
 
-          <!-- 进程信息：CPU / 内存 一行两个等宽小面板；PID 与运行时间折到下一行
-               （两列栅格放四个子项：后两个自然换行，并与上面两个等宽、左对齐）。 -->
-          <div class="grid grid-cols-2 gap-3 mb-4">
-            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('cpu_usage') }}</div>
-              <div class="font-mono text-sm font-semibold" :class="cpuColor(status?.cpuPercent)">{{ fmtCpu(status?.cpuPercent) }}</div>
+          <!-- 右侧 KPI：CPU / 内存，各带一条静态 sparkline（实时数值仍来自 SSE） -->
+          <div class="grid grid-cols-2 gap-2.5 min-w-0">
+            <div class="g-kpi">
+              <div class="flex items-center justify-between gap-1 sm:gap-2 text-[10.5px] sm:text-[11.5px] text-ink-faint">
+                <span class="whitespace-nowrap">{{ t('cpu_usage') }}</span>
+                <span class="font-mono whitespace-nowrap" :class="statsActive ? cpuColor(status?.cpuPercent) : ''">{{ statsActive ? t('metric_normal') : t('metric_stopped') }}</span>
+              </div>
+              <div class="font-mono text-xl font-bold leading-tight mt-0.5 text-ink">{{ statsActive ? fmtCpu(status?.cpuPercent) : '—' }}</div>
+              <svg class="w-full h-7 mt-1.5" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true">
+                <polyline :points="cpuSpark"
+                  fill="none" stroke="var(--color-brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </div>
-            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('mem_usage') }}</div>
-              <div class="font-mono text-sm font-semibold" :class="memColor(status?.memoryMB)">{{ fmtMem(status?.memoryMB) }}</div>
-            </div>
-            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('opencode_pid') }}</div>
-              <div class="font-mono text-sm font-semibold text-ink dark:text-[#EDEDF0]">{{ fmtPid(status?.pid) }}</div>
-            </div>
-            <!-- 运行时间：后端只在打开/启停重启时给一次基准，之后由前端自己走表（未运行时「—」） -->
-            <div class="rounded-lg bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2.5">
-              <div class="text-[11px] text-ink-soft dark:text-[#A6A6AD] mb-0.5">{{ t('opencode_uptime') }}</div>
-              <div class="font-mono text-sm font-semibold text-ink dark:text-[#EDEDF0]">{{ fmtUptime(uptimeSeconds) }}</div>
+            <div class="g-kpi">
+              <div class="flex items-center justify-between gap-1 sm:gap-2 text-[10.5px] sm:text-[11.5px] text-ink-faint">
+                <span class="whitespace-nowrap">{{ t('mem_usage') }}</span>
+                <span class="font-mono whitespace-nowrap text-[10px] sm:text-[11.5px]">{{ statsActive ? t('metric_limit', { mb: runtime?.nodeHeapLimitMB ?? '—' }) : t('metric_stopped') }}</span>
+              </div>
+              <div class="font-mono text-xl font-bold leading-tight mt-0.5 text-ink">{{ statsActive ? fmtMem(status?.memoryMB) : '—' }}</div>
+              <svg class="w-full h-7 mt-1.5" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true">
+                <polyline :points="memSpark"
+                  fill="none" stroke="var(--color-success)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </div>
           </div>
+        </div>
+      </section>
 
-          <!-- 启停操作：两列栅格，每个按钮的宽度与小面板一致（整行正好与上面的面板行同宽）。
-               停止时只剩「启动」，仍占第一列 —— 不要改成单列或 flex 撑满，否则按钮会被拉长；
-               「重启」对已停进程无意义，running === false 时隐藏。 -->
-          <div class="grid grid-cols-2 gap-3 mt-auto">
-            <!-- 启动按钮是实心绿底 + 白字：用 success-ink（浅色下 base 的 #16A34A
-                 配白字只有 3.3:1），深色下 success-ink 就是原来的 #10B981。 -->
-            <button v-if="!running" class="g-btn-primary !h-9 !text-sm bg-success-ink hover:bg-success-ink/90" :disabled="loading" @click="store.startOpencode()">{{ t('opencode_start') }}</button>
-            <button v-else class="g-btn-danger !h-9 !text-sm" :disabled="loading" @click="openLifecycleConfirm('stop')">{{ t('opencode_stop') }}</button>
-            <button v-if="running" class="g-btn-warning !h-9 !text-sm" :disabled="loading" @click="openLifecycleConfirm('restart')">{{ t('opencode_restart') }}</button>
-          </div>
-        </section>
-
-        <!-- ③ 连接信息：直连地址 / 用户名 / 服务密码（替代 Opencode 留下的账号卡） -->
+      <!-- ② 连接信息 + 部署版本：桌面两列，移动端单列 -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4 min-w-0">
         <ConnectionCard
-          class="ov-card-connection"
+          class="min-w-0"
           :password="status?.password"
-          :proxy-port="status?.proxyPort"
-          :running="running"
+          :direct-url="directEntry"
+          :gateway-url="fnosEntry"
         />
+        <UpdateSection class="min-w-0" />
       </div>
 
-      <div class="g-card-col">
-        <!-- ② 三个版本：opencode 服务 / 插件市场 / 增强插件（控制台自身只能走 fpk 升级） -->
-        <UpdateSection class="ov-card-version" />
-
-        <!-- ④ 登录列表：卡片自身负责排序、来源标记与「收起只列 2 条」的折叠 -->
-        <VisitorsCard
-          class="ov-card-visitors"
-          :visitors="visitors"
-          :loading="visitorsLoading"
-          :deleting-id="deleting"
-          @remove="removeVisitor"
-        />
-      </div>
+      <!-- ③ 登录列表：全宽 -->
+      <VisitorsCard
+        :visitors="visitors"
+        :loading="visitorsLoading"
+        :deleting-id="deleting"
+        :active-count="visitors.length"
+        @remove="removeVisitor"
+      />
     </div>
 
     <!-- 停止/重启确认弹窗 -->
@@ -437,7 +590,7 @@ onBeforeUnmount(() => {
       danger
       @confirm="onLifecycleConfirm"
     >
-      <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed whitespace-pre-line mb-6">
+      <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed whitespace-pre-line mb-6">
         {{ lifecycleAction === 'restart' ? t('confirm_restart_msg') : t('confirm_stop_msg') }}
       </p>
     </ConfirmDialog>
@@ -445,10 +598,10 @@ onBeforeUnmount(() => {
     <!-- App 内的全屏 opencode 容器：走控制台 WebView 的请求栈，避免新 WebView 的入口凭据缺失。
          按要求不保留顶栏：没有「在浏览器打开」，也没有返回控制台的按钮。 -->
     <Teleport to="body">
-      <div v-if="entryFrameVisible" class="fixed inset-0 z-[200] bg-bg dark:bg-[#0B0B0F]">
+      <div v-if="entryFrameVisible" class="fixed inset-0 z-[200] bg-bg dark:bg-[#090B10]">
         <div v-if="entryFrameError" class="h-full flex items-center justify-center p-6">
           <div class="g-card p-5 w-full max-w-sm text-center">
-            <p class="text-sm text-ink-soft dark:text-[#A6A6AD] leading-relaxed">{{ t('opencode_enter_blocked') }}</p>
+            <p class="text-sm text-ink-soft dark:text-[#A8B6C9] leading-relaxed">{{ t('opencode_enter_blocked') }}</p>
             <div class="flex items-center justify-center gap-2 mt-4">
               <button class="g-btn-secondary" @click="retryEntryFrame">{{ t('opencode_enter_retry') }}</button>
             </div>
@@ -458,7 +611,7 @@ onBeforeUnmount(() => {
           v-else
           :key="entryFrameKey"
           :src="entryFrameUrl"
-          class="w-full h-full border-0 bg-white dark:bg-[#0B0B0F]"
+          class="w-full h-full border-0 bg-white dark:bg-[#090B10]"
           @load="onEntryFrameLoad"
         ></iframe>
       </div>

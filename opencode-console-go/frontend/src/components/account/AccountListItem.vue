@@ -29,11 +29,11 @@ const { t } = useI18n()
     <!-- 库里的每条都是已登录过的账号：头像与品牌色兜底图标都按「已登录」渲染 -->
     <AccountAvatar size="sm" signed-in :avatar-url="account.avatarUrl" />
     <div class="min-w-0 flex-1">
-      <div class="text-sm text-ink dark:text-[#EDEDF0] truncate">{{ label }}</div>
+      <div class="text-sm text-ink dark:text-[#F8FAFC] truncate">{{ label }}</div>
       <!-- 名称与联系方式都有时才补一行：只有一个时它就是上面那行，别重复显示 -->
       <div
         v-if="account.name && account.contact"
-        class="text-xs text-ink-faint dark:text-[#8A8A92] truncate"
+        class="text-xs text-ink-faint dark:text-[#8A9BB2] truncate"
       >
         {{ account.contact }}
       </div>

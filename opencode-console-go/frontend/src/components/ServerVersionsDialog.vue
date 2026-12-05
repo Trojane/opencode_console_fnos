@@ -188,7 +188,7 @@ const {
           role="dialog"
           aria-modal="true"
           :aria-label="t('opencode_ver_dialog_title')"
-          class="relative w-full max-w-lg bg-white dark:bg-[#16161B] border border-[#E8E8EC] dark:border-[#2A2A32] rounded-xl shadow-card p-6 outline-none"
+          class="relative w-full max-w-lg bg-white dark:bg-[#11151E] border border-[#D9E2DF] dark:border-[#222C3D] rounded-xl shadow-card p-6 outline-none"
         >
           <DialogCloseButton :label="t('dialog_close')" @close="emit('close')" />
 
@@ -198,20 +198,20 @@ const {
             <h3 class="g-dialog-title !pr-0">{{ t('opencode_ver_dialog_title') }}</h3>
             <GithubIconLink :href="repoURL(repoSlugs.opencode)" :label="repoSlugs.opencode" />
           </div>
-          <p class="text-xs text-ink-faint dark:text-[#8A8A92] mb-4 leading-relaxed">{{ t('opencode_ver_dialog_desc') }}</p>
-          <p class="text-xs text-ink-faint dark:text-[#8A8A92] -mt-2 mb-4 leading-relaxed">{{ t('opencode_ver_list_hint', { n: RECENT_VERSION_LIMIT }) }}</p>
+          <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mb-4 leading-relaxed">{{ t('opencode_ver_dialog_desc') }}</p>
+          <p class="text-xs text-ink-faint dark:text-[#8A9BB2] -mt-2 mb-4 leading-relaxed">{{ t('opencode_ver_list_hint', { n: RECENT_VERSION_LIMIT }) }}</p>
 
           <!-- 左：隐藏 alpha（标签在前、圆形勾选在后；纯浏览器偏好，默认显示）；右：刷新入口。
                版本列表来源那句已去掉 —— 镜像源在设置页可见。 -->
           <div class="flex items-center justify-between gap-3 mb-3">
             <label
-              class="flex items-center gap-1.5 cursor-pointer select-none text-xs text-ink-faint dark:text-[#8A8A92]"
+              class="flex items-center gap-1.5 cursor-pointer select-none text-xs text-ink-faint dark:text-[#8A9BB2]"
               :title="t('opencode_ver_hide_alpha_hint')"
             >
               <input v-model="hideAlphaModel" type="checkbox" class="sr-only peer">
               <span>{{ t('opencode_ver_hide_alpha') }}</span>
               <span
-                class="w-4 h-4 shrink-0 rounded-full border border-line dark:border-[#3A3A44] flex items-center justify-center text-transparent peer-checked:bg-brand peer-checked:border-brand peer-checked:text-white transition-colors"
+                class="w-4 h-4 shrink-0 rounded-full border border-line dark:border-[#2E3A4E] flex items-center justify-center text-transparent peer-checked:bg-brand peer-checked:border-brand peer-checked:text-brand-fg transition-colors"
                 aria-hidden="true"
               >
                 <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
@@ -230,14 +230,14 @@ const {
             class="mb-3 rounded-lg px-3 py-2 text-xs break-words select-text bg-[#F59E0B]/10 dark:bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-warning-ink dark:text-[#FBBF24]"
           >{{ status.error }}</div>
 
-          <div v-if="loading && rows.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
+          <div v-if="loading && rows.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A9BB2]">
             {{ t('opencode_ver_loading') }}
           </div>
-          <div v-else-if="rows.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A8A92]">
+          <div v-else-if="rows.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A9BB2]">
             {{ allRows.length > 0 ? t('opencode_ver_hide_alpha_empty') : t('opencode_ver_empty') }}
           </div>
 
-          <div v-else class="border border-[#E8E8EC] dark:border-[#2A2A32] rounded-lg divide-y divide-[#E8E8EC] dark:divide-[#2A2A32] max-h-80 overflow-auto">
+          <div v-else class="border border-[#D9E2DF] dark:border-[#222C3D] rounded-lg divide-y divide-[#D9E2DF] dark:divide-[#222C3D] max-h-80 overflow-auto">
             <div v-for="row in rows" :key="row.version" class="px-3 py-2.5">
               <div class="flex items-center justify-between gap-3">
                 <!-- 版本号 + 标注：dist-tag（latest/alpha/next…）+ 本地状态。
@@ -250,7 +250,7 @@ const {
                        去掉会在连字符处折断成两行（见 AGENTS.md 弹窗换行那条）。 -->
                   <button
                     type="button"
-                    class="font-mono text-sm font-semibold whitespace-nowrap underline underline-offset-4 decoration-ink-soft/50 dark:decoration-[#A6A6AD]/50 text-ink dark:text-white hover:text-brand dark:hover:text-brand hover:decoration-brand transition-colors"
+                    class="font-mono text-sm font-semibold whitespace-nowrap underline underline-offset-4 decoration-ink-soft/50 dark:decoration-[#A8B6C9]/50 text-ink dark:text-white hover:text-brand dark:hover:text-brand hover:decoration-brand transition-colors"
                     :title="t('release_notes_title')"
                     @click="openNotes(row.version)"
                   >{{ row.version }}</button>
@@ -266,7 +266,7 @@ const {
                     >{{ t('opencode_ver_active') }}</span>
                     <span
                       v-else-if="row.installed"
-                      class="g-status bg-black/5 text-ink-soft dark:bg-white/10 dark:text-[#A6A6AD]"
+                      class="g-status bg-black/5 text-ink-soft dark:bg-white/10 dark:text-[#A8B6C9]"
                     >{{ t('opencode_ver_installed') }}</span>
                     <span
                       v-if="row.deprecated"
@@ -320,15 +320,15 @@ const {
                 <div class="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                   <div class="h-full rounded-full bg-brand progress-indeterminate"></div>
                 </div>
-                <div class="mt-1 flex items-start justify-between gap-3 text-xs text-ink-soft dark:text-[#A6A6AD]">
+                <div class="mt-1 flex items-start justify-between gap-3 text-xs text-ink-soft dark:text-[#A8B6C9]">
                   <span>{{ installPhaseText }}</span>
                   <span v-if="fetchedText" class="font-mono flex-shrink-0">{{ fetchedText }}</span>
                 </div>
                 <div
                   v-if="install?.message"
-                  class="mt-0.5 font-mono text-xs text-ink-faint dark:text-[#8A8A92] break-all line-clamp-2 select-text"
+                  class="mt-0.5 font-mono text-xs text-ink-faint dark:text-[#8A9BB2] break-all line-clamp-2 select-text"
                 >{{ uiText(install.message, install.messageRef) }}</div>
-                <div class="mt-0.5 text-xs text-ink-faint dark:text-[#8A8A92]">{{ t('opencode_ver_no_pause') }}</div>
+                <div class="mt-0.5 text-xs text-ink-faint dark:text-[#8A9BB2]">{{ t('opencode_ver_no_pause') }}</div>
               </div>
             </div>
           </div>
@@ -340,7 +340,7 @@ const {
             class="mt-3 rounded-lg px-3 py-2 text-xs break-words select-text"
             :class="install.phase === 'error'
               ? 'bg-danger/10 dark:bg-[#EF4444]/10 border border-danger/30 dark:border-[#EF4444]/30 text-danger-ink'
-              : 'bg-black/5 dark:bg-white/5 border border-line dark:border-[#2A2A32] text-ink-soft dark:text-[#A6A6AD]'"
+              : 'bg-black/5 dark:bg-white/5 border border-line dark:border-[#222C3D] text-ink-soft dark:text-[#A8B6C9]'"
           >
             <template v-if="install.phase === 'error'">{{ uiText(install.error, install.errorRef) }}</template>
             <template v-else>{{ t('opencode_ver_cancelled') }}</template>

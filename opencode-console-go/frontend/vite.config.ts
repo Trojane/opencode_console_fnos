@@ -17,6 +17,18 @@ import { gzipSync } from 'node:zlib'
 // 页面入口（侧边栏 / 旧路径）由 __TERMINAL_ENABLED__ 在编译期一并收起。
 const terminalEnabled = process.env.VITE_TERMINAL !== '0'
 
+// 控制台版本号：直接读包 manifest，避免前端再维护一份常量。
+// 构建脚本会先改 manifest 再 build，所以侧栏显示的就是即将打包的版本。
+function readAppVersion(): string {
+  try {
+    const manifest = readFileSync(new URL('../../opencode-console-fpk/manifest', import.meta.url), 'utf8')
+    const m = manifest.match(/^version=(.+)$/m)
+    return m ? m[1].trim() : 'dev'
+  } catch {
+    return 'dev'
+  }
+}
+
 // 构建期为 assets 生成 .gz 兄弟文件（构建产物是 Go //go:embed 的，运行时不再压缩）。
 // 后端的 spaHandler/serveBytes 在 Accept-Encoding 含 gzip 时直接发这份预压缩字节，
 // 并带上 Vary: Accept-Encoding；未压缩的原始文件仍然保留给不支持 gzip 的客户端。
@@ -49,7 +61,9 @@ function precompressAssets(): Plugin {
 export default defineConfig({
   plugins: [vue(), precompressAssets()],
   define: {
-    __TERMINAL_ENABLED__: JSON.stringify(terminalEnabled)
+    __TERMINAL_ENABLED__: JSON.stringify(terminalEnabled),
+    // 侧栏/移动头的版本号与 package manifest 保持一致；读不到时退回 dev。
+    __APP_VERSION__: JSON.stringify(readAppVersion())
   },
   resolve: {
     // 顺序要紧：Vite/Rollup 的 alias 按声明顺序匹配，'@' 会先把 '@/views/TerminalView.vue'
