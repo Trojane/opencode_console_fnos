@@ -663,7 +663,23 @@ dsc+=" body=字节:"+b.byteLength;return f.call(self,n,init);});}
 else{dsc=String((init&&init.method)||"GET").toUpperCase()+" 原始";pr=f.call(this,i,init);}
 }catch(e){rep("js","fetch 抛出 "+((e&&e.name)||"")+":"+((e&&e.message)||e)+" "+short(src));throw e;}
 return pr.then(function(r){
-if(r&&r.status>=400)rep("http","fetch "+r.status+" "+loc(r.url||p)+" ["+dsc+"]");
+if(r&&r.status>=400){rep("http","fetch "+r.status+" "+loc(r.url||p)+" ["+dsc+"]");
+// 会话已被删除，但浏览器还记着「上次打开的会话」：PWA 的 last-route 与 2.4 的
+// tabs 键只要还在，下次进 opencode 就会继续 GET 这个会话拿 404，文件树还会去列
+// 旧会话的目录（例如 Windows 时代的 D:/... 或把网关前缀 /app/... 当目录）。
+// 这里在 404 现场清掉指向这个 ses_ 的条目，下一次加载不再复现。
+try{var su=new URL(r.url||p,location.href);
+if(/\/api\/session\/ses_[A-Za-z0-9]+$/.test(su.pathname)){
+var bad=su.pathname.split("/").pop(),TK="opencode.window.browser.dat:";
+try{localStorage.removeItem("opencode.pwa.last-route");}catch(e){}
+try{var tabs=JSON.parse(localStorage.getItem(TK+"tabs")||"[]");
+if(tabs&&tabs.length){var kept=tabs.filter(function(t){return !(t&&t.type==="session"&&t.sessionId===bad);});
+if(kept.length!==tabs.length)localStorage.setItem(TK+"tabs",JSON.stringify(kept));}}catch(e){}
+try{var rc=JSON.parse(localStorage.getItem(TK+"tabs.recent")||"null");
+if(rc&&String(rc.key||"").indexOf(bad)>=0)localStorage.removeItem(TK+"tabs.recent");}catch(e){}
+rep("nav","清理失效会话 "+bad);
+}}catch(e){}
+}
 return r;},
 function(e){
 // 一行说清五个问题：什么错、什么请求、body 多大（字节还是流）、打了多久、设备状态。
@@ -1670,6 +1686,118 @@ var proxyTransport = &http.Transport{
 	IdleConnTimeout:     30 * time.Second,
 }
 
+// sensitiveQueryKeys 是日志里必须脱敏的查询参数名。opencode 的 API 把目录、会话等
+// 信息都放在 query 里，整条 URI 记下来排障最有用；但 token / 密码也可能被插件或
+// 网关顺手带在 query 上，这些值不能写进日志文件（日志页对已登录用户可见，归档还会
+// 被下载走）。只替换值，保留参数名，便于确认「确实带了凭据」。
+var sensitiveQueryKeys = map[string]bool{
+	"auth_token": true, "token": true, "access_token": true, "refresh_token": true,
+	"password": true, "passwd": true, "secret": true, "api_key": true,
+	"apikey": true, "key": true,
+}
+
+// proxyURIForLog 返回 path?query 形式的完整 URI，并对敏感参数的值做脱敏。
+// 用 EscapedPath 而不是 Path：日志里保留 %2F 之类的编码，复制出来就能直接 curl。
+func proxyURIForLog(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	s := u.EscapedPath()
+	if s == "" {
+		s = "/"
+	}
+	if u.RawQuery != "" {
+		if vals, err := url.ParseQuery(u.RawQuery); err == nil {
+			redacted := false
+			for k := range vals {
+				if sensitiveQueryKeys[strings.ToLower(k)] {
+					vals[k] = []string{"REDACTED"}
+					redacted = true
+				}
+			}
+			if redacted {
+				s += "?" + vals.Encode()
+			} else {
+				s += "?" + u.RawQuery
+			}
+		} else {
+			// query 本身不合法时仍按原文记录，但把明显的敏感赋值替换掉。
+			s += "?" + redactQueryText(u.RawQuery)
+		}
+	}
+	// 文件树请求的 path 是 URL 编码后的长路径，截断防止单行日志过长。
+	const maxURI = 700
+	if len(s) > maxURI {
+		s = s[:maxURI] + "…"
+	}
+	return s
+}
+
+// redactQueryText 处理 url.ParseQuery 失败的 query（典型是含 ; 的旧式写法）：
+// 按 & 与 ; 逐项切开，只替换敏感参数的值，其它字符原样保留。
+func redactQueryText(q string) string {
+	var b strings.Builder
+	for len(q) > 0 {
+		i := strings.IndexAny(q, "&;")
+		var part, sep string
+		if i < 0 {
+			part, q = q, ""
+		} else {
+			part, sep, q = q[:i], q[i:i+1], q[i+1:]
+		}
+		k := part
+		if j := strings.IndexByte(part, '='); j >= 0 {
+			k = part[:j]
+		}
+		if sensitiveQueryKeys[strings.ToLower(k)] {
+			b.WriteString(k)
+			b.WriteString("=REDACTED")
+		} else {
+			b.WriteString(part)
+		}
+		b.WriteString(sep)
+	}
+	return b.String()
+}
+
+// clipLogText 把日志字段截到 max 字节，避免超长 Referer / UA 把一行撑爆。
+func clipLogText(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	return s[:max] + "…"
+}
+
+// errorBodySnippet 在 4xx/5xx 且响应体很小、是 JSON/纯文本时读出内容，读完再塞回
+// resp.Body，调用方照常转发。opencode 的失败响应通常是
+// {"name":"NotFoundError","data":{"message":"..."}}，把 message 记下来才能一眼分清
+// 是「会话已删除」还是「目录不存在」；流式响应和大响应一律不碰，避免影响 SSE。
+func errorBodySnippet(resp *http.Response, limit int64) string {
+	if resp == nil || resp.Body == nil || resp.StatusCode < 400 {
+		return ""
+	}
+	// HEAD 没有响应体，但 Content-Length 可能报的是 GET 的长度；读会把连接读空。
+	if resp.Request != nil && resp.Request.Method == http.MethodHead {
+		return ""
+	}
+	// Content-Length 未知时可能是流式响应（SSE / 下载），直接跳过。
+	if resp.ContentLength < 0 || resp.ContentLength > limit {
+		return ""
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if !strings.Contains(ct, "json") && !strings.Contains(ct, "text/plain") {
+		return ""
+	}
+	// 最多读到声明的长度 +1：既不会在「声明偏小」时截断响应，也不会被无限流卡住。
+	buf, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength+1))
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(buf))
+	if err != nil || int64(len(buf)) != resp.ContentLength {
+		return ""
+	}
+	return clipLogText(strings.Join(strings.Fields(string(buf)), " "), 300)
+}
+
 func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *BackendChecker) {
 	prefix := p.browserPrefix()
 	// 子路径部署时屏蔽 opencode 的 Service Worker：它的作用域是站点根，会把整个
@@ -1788,6 +1916,24 @@ func (p *reverseProxy) forward(w http.ResponseWriter, r *http.Request, checker *
 		logAt(lv, "[proxy] << %s %s -> %d in=%d sent=%d out=%d %s",
 			r.Method, r.URL.Path, resp.StatusCode, r.ContentLength, outReq.ContentLength,
 			resp.ContentLength, time.Since(traceStart).Round(time.Millisecond))
+	}
+	// 失败日志：所有 /api/* 的 4xx/5xx 都落盘，GET/HEAD 也不例外。
+	// 之前只记写请求，浏览器恢复已删除的会话（GET /api/session/ses_... → 404）、
+	// 文件树请求 NAS 上不存在的目录（GET /api/fs/list → 404）这类问题在日志里
+	// 完全看不到。带完整 URI（query 里有目录/会话，敏感值脱敏）、耗时、来源页与 UA，
+	// 下次再出现就能直接定位是哪个页面、哪个路径触发的。
+	// 非 /api/ 的 GET（/_assets、*.js.map 等）不记：正常浏览和 DevTools 都会产生
+	// 大量此类 404，记进来只会淹没真正的故障。
+	if !traceWrite && strings.HasPrefix(r.URL.Path, "/api/") && resp.StatusCode >= 400 {
+		lv := levelWarn
+		if resp.StatusCode >= 500 {
+			lv = levelError
+		}
+		body := errorBodySnippet(resp, 4096)
+		logAt(lv, "[proxy] %s %s -> %d %s ref=%q ip=%s ua=%q body=%q",
+			r.Method, proxyURIForLog(r.URL), resp.StatusCode,
+			time.Since(traceStart).Round(time.Millisecond),
+			clipLogText(r.Header.Get("Referer"), 200), realIP(r), clipUA(r.UserAgent()), body)
 	}
 	// 非 /api/ 的写请求（插件回环接口等）不走上面的成对记录，单独记一条 4xx/5xx。
 	// 只记方法、路径、状态和实际发出的 content-length，不记 body —— 可能含用户提示词。
