@@ -263,6 +263,8 @@ const RAW_CLASS = 'log-line-opencode'
 const levelOn = ref<Record<LogLevel, boolean>>({ INFO: true, WARN: true, ERROR: true, RAW: true })
 const sourceOn = ref<Record<LogCategory, boolean>>({ console: true, selfcheck: true, opencode: true })
 const allLevelsOn = computed(() => LEVELS.every((lv) => levelOn.value[lv]))
+const allSourcesOn = computed(() => SOURCES.every((src) => sourceOn.value[src]))
+const allFiltersOn = computed(() => allLevelsOn.value && allSourcesOn.value)
 
 function toggleLevel(lv: LogLevel) {
   levelOn.value = { ...levelOn.value, [lv]: !levelOn.value[lv] }
@@ -272,6 +274,41 @@ function enableAllLevels() {
 }
 function toggleSource(src: LogCategory) {
   sourceOn.value = { ...sourceOn.value, [src]: !sourceOn.value[src] }
+}
+function enableAllFilters() {
+  enableAllLevels()
+  sourceOn.value = { console: true, selfcheck: true, opencode: true }
+}
+// 只开了某一项（其余同组全关）——再点它一次就恢复该组全部。
+function onlyLevel(lv: LogLevel): boolean {
+  return LEVELS.every((x) => levelOn.value[x] === (x === lv))
+}
+function onlySource(src: LogCategory): boolean {
+  return SOURCES.every((x) => sourceOn.value[x] === (x === src))
+}
+// 点击级别/分类：默认「只看这一项」，再点恢复全部；Ctrl/⌘/Shift 点击仍可多选。
+// 之前是纯开关，用户点 ERROR 时以为在「只看 ERROR」，实际把它关掉了，看到空列表。
+function soloLevel(lv: LogLevel, ev: MouseEvent) {
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+    toggleLevel(lv)
+    return
+  }
+  if (onlyLevel(lv)) {
+    enableAllLevels()
+    return
+  }
+  levelOn.value = { INFO: lv === 'INFO', WARN: lv === 'WARN', ERROR: lv === 'ERROR', RAW: lv === 'RAW' }
+}
+function soloSource(src: LogCategory, ev: MouseEvent) {
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+    toggleSource(src)
+    return
+  }
+  if (onlySource(src)) {
+    sourceOn.value = { console: true, selfcheck: true, opencode: true }
+    return
+  }
+  sourceOn.value = { console: src === 'console', selfcheck: src === 'selfcheck', opencode: src === 'opencode' }
 }
 
 interface ParsedLine {
@@ -335,13 +372,29 @@ const logLines = computed(() => {
   if (logSource.value === 'ops') {
     return { truncated, lines, counts, sourceCounts }
   }
+  // 数字必须和「点下去会看到什么」一致：级别上的数字叠加当前分类筛选，
+  // 分类上的数字叠加当前级别筛选。否则分类关掉后仍显示「ERROR 1」，
+  // 点开却什么都没有。
+  const visibleCounts: Record<LogLevel, number> = { INFO: 0, WARN: 0, ERROR: 0, RAW: 0 }
+  const visibleSourceCounts: Record<LogCategory, number> = { console: 0, selfcheck: 0, opencode: 0 }
+  for (const l of lines) {
+    if (!l.text) continue
+    if (sourceOn.value[l.source]) visibleCounts[l.level]++
+    if (levelOn.value[l.level]) visibleSourceCounts[l.source]++
+  }
   return {
     truncated,
     lines: lines.filter((l) => !l.text || (levelOn.value[l.level] && sourceOn.value[l.source])),
-    counts,
-    sourceCounts
+    counts: visibleCounts,
+    sourceCounts: visibleSourceCounts
   }
 })
+
+// 有日志，但被当前筛选全部挡住：给一句明确提示 + 一键重置，
+// 不能只留一块空白让用户以为日志丢了。
+const filterEmpty = computed(
+  () => logSource.value === 'runtime' && parsed.value.lines.length > 0 && logLines.value.lines.length === 0
+)
 
 function applySnapshot(snap: { path?: string; source?: LogSource; content?: string; exists?: boolean }) {
   // 切换来源时旧连接的快照可能晚到，不能覆盖新来源的内容。
@@ -557,24 +610,29 @@ onBeforeUnmount(() => {
             :disabled="!selectedArchive"
             @click="downloadArchive"
           >{{ t('log_archive_download') }}</button>
+          <button class="g-btn-ghost text-xs" @click="clearView">{{ t('log_clear_view') }}</button>
+          <!-- 始终占位，只在有被清除内容时显示：避免点击「清除/显示全部」时
+               按钮出现或消失，导致页头换行、其他按钮位移。 -->
           <button
-            v-if="hiddenBefore > 0"
             class="g-btn-ghost text-xs"
+            :class="{ invisible: hiddenBefore === 0 }"
+            :disabled="hiddenBefore === 0"
+            :aria-hidden="hiddenBefore === 0"
             :title="t('log_show_all_hint')"
             @click="showAll"
           >{{ t('log_show_all') }}</button>
-          <button class="g-btn-ghost text-xs" @click="clearView">{{ t('log_clear_view') }}</button>
         </div>
       </div>
-      <!-- 运行日志：级别 × 分类两组独立开关。按钮上的数字是当前内容里的条数，
-           方便直接看出「有没有 ERROR」，不用先切到全量再翻。
+      <!-- 运行日志：级别 × 分类两组筛选。单击只看该项（再点恢复该类全部），
+           Ctrl/⌘ 单击可多选；按钮数字叠加另一组筛选，和点下去看到的内容一致。
            操作日志是 JSONL，不做筛选，给一行说明。 -->
       <div v-if="logSource === 'runtime'" class="flex flex-col gap-2 border-b border-line px-4 py-2.5 shrink-0">
         <div class="flex flex-wrap items-center gap-2">
           <button
             class="rounded-full border px-2.5 h-6 text-[11px] font-mono transition-colors"
-            :class="allLevelsOn ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-faint'"
-            @click="enableAllLevels"
+            :class="allFiltersOn ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-faint'"
+            :title="t('log_filter_reset_hint')"
+            @click="enableAllFilters"
           >{{ t('log_all') }}</button>
           <button
             v-for="lv in LEVELS"
@@ -583,7 +641,9 @@ onBeforeUnmount(() => {
             :class="levelOn[lv]
               ? 'border-brand bg-brand-soft text-brand'
               : 'border-line text-ink-faint line-through'"
-            @click="toggleLevel(lv)"
+            :title="t('log_filter_hint')"
+            :aria-pressed="levelOn[lv]"
+            @click="soloLevel(lv, $event)"
           >{{ lv === 'RAW' ? t('log_level_raw') : lv }} {{ logLines.counts[lv] }}</button>
           <label class="ml-auto inline-flex items-center gap-1.5 text-[11px] text-ink-faint cursor-pointer select-none">
             <span>{{ t('log_auto_scroll') }}</span>
@@ -603,8 +663,20 @@ onBeforeUnmount(() => {
             :class="sourceOn[src]
               ? 'border-brand bg-brand-soft text-brand'
               : 'border-line text-ink-faint line-through'"
-            @click="toggleSource(src)"
+            :title="t('log_filter_hint')"
+            :aria-pressed="sourceOn[src]"
+            @click="soloSource(src, $event)"
           >{{ t(SOURCE_LABEL[src]) }} {{ logLines.sourceCounts[src] }}</button>
+        </div>
+        <div
+          v-if="filterEmpty"
+          class="flex flex-wrap items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[11.5px] text-warning-ink"
+        >
+          <span>{{ t('log_filter_empty') }}</span>
+          <button
+            class="rounded border border-warning/40 px-2 py-0.5 text-[11px] hover:bg-warning/10"
+            @click="enableAllFilters"
+          >{{ t('log_filter_reset') }}</button>
         </div>
       </div>
       <div v-else class="px-4 py-3 border-b border-line shrink-0">
@@ -620,7 +692,7 @@ onBeforeUnmount(() => {
         ref="el"
         @scroll="onScroll"
         class="log-viewer select-text flex-1 min-h-0 overflow-auto p-4 text-xs leading-5 font-mono whitespace-pre-wrap break-all m-0"
-      ><span v-if="!logLines.lines.length">{{ t('log_empty') }}</span><template v-else><span v-if="logLines.truncated" class="block log-line-warn">{{ t('log_truncated') }}</span><span v-for="(l, i) in logLines.lines" :key="i" :class="[l.cls, 'block']">{{ l.text }}</span></template></pre>
+      ><span v-if="!logLines.lines.length && !filterEmpty">{{ t('log_empty') }}</span><template v-else-if="logLines.lines.length"><span v-if="logLines.truncated" class="block log-line-warn">{{ t('log_truncated') }}</span><span v-for="(l, i) in logLines.lines" :key="i" :class="[l.cls, 'block']">{{ l.text }}</span></template></pre>
     </div>
   </div>
 </template>

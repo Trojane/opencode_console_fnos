@@ -612,6 +612,23 @@ function fix(u){if(u&&typeof u==="object"&&typeof u.href==="string")u=u.href;if(
 if(x.origin!==location.origin){rep("nav","跨源未改写 "+loc(u));return u;}var p=x.pathname;
 if(p===P||p.indexOf(P+"/")===0)return u;if(p.indexOf("/app/")===0)return u;
 x.pathname=P+p;return x.href;}catch(e){return u}}
+// DOM 属性直写兜底（opencode 2.4.4）：模板会把 /_assets/... 直接 setAttribute 到
+// <use href> / <img src> 上。这类请求不经过 fetch/XHR，也不经过下面只观察新增
+// <link>/<script> 的 MutationObserver，浏览器按站点根请求就会 404。只改资源类属性，
+// 且只改单个 / 开头的同源路径；fix 会跳过已带前缀、/app/ 与跨源地址。
+var RES_ATTR={src:1,href:1,"xlink:href":1,poster:1};
+function fixAttr(el,n,v){var k=String(n).toLowerCase();if(typeof v!=="string"||v.charAt(0)!=="/"||v.charAt(1)==="/")return v;
+if(v.indexOf("/open-in-app")===0)return v;
+if(k==="srcset"||k==="imagesrcset"){return v.split(",").map(function(x){var b=x.trim().split(/\s+/);if(b[0]&&b[0].charAt(0)==="/"&&b[0].charAt(1)!=="/")b[0]=fix(b[0]);return b.join(" ");}).join(", ");}
+if(RES_ATTR[k]===1){
+// href 也用于 <a> 的站内路由，交给 history/router 处理，不能在这里补前缀；
+// 只改真正加载资源的 <use>/<link>/<image>。
+if(k==="href"||k==="xlink:href"){var tag=el&&el.tagName?String(el.tagName).toUpperCase():"";if(tag!=="USE"&&tag!=="LINK"&&tag!=="IMAGE")return v;}
+return fix(v);}return v;}
+try{var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){return sa.call(this,n,fixAttr(this,n,v));};}catch(e){}
+try{var sans=Element.prototype.setAttributeNS;if(sans)Element.prototype.setAttributeNS=function(ns,n,v){return sans.call(this,ns,n,fixAttr(this,n,v));};}catch(e){}
+try{if(typeof HTMLImageElement!=="undefined"){var isd=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");
+if(isd&&isd.set)Object.defineProperty(HTMLImageElement.prototype,"src",{configurable:true,get:isd.get,set:function(v){isd.set.call(this,fix(v));}});}}catch(e){}
 // bbody 把 Request 上的流式 body 读成字节（2.3.12）。
 // 为什么必须这么做：new Request(url, 原Request) 是「tee 分叉」—— 原对象的 body 流
 // 一分为二，发出去的那一路在旧版 WebView / 内存紧张时会被取消（浏览器报
@@ -662,8 +679,17 @@ try{es.addEventListener("open",function(){opened=true});
 es.addEventListener("error",function(){if(es.readyState===2)rep("net","SSE 断开 "+loc(u)+"（"+(opened?"建立后":"未建立")+" "+(Date.now()-t0)+"ms）");});}catch(e){}
 return es;};E2.prototype=ES.prototype;window.EventSource=E2;}
 var WS=window.WebSocket;if(WS){var W2=function(u,c){return new WS(fix(u),c)};W2.prototype=WS.prototype;window.WebSocket=W2;}
+// opencode 2.4.4 的 markdown 预览用 new Worker(new URL("/_assets/markdown.worker-...js", import.meta.url))
+// 创建 Worker。Worker 不经过 fetch/XHR，URL 也不会继承当前路由前缀；不补前缀时
+// 浏览器请求站点根，网关返回控制台 HTML，Worker 会因 MIME 不对一直 pending/失败。
+try{["Worker","SharedWorker"].forEach(function(k){var C=window[k];if(!C)return;
+var F=function(u,o){return new C(fix(u),o)};F.prototype=C.prototype;window[k]=F;});}catch(e){}
 ["pushState","replaceState"].forEach(function(k){var o=history[k];history[k]=function(s,t,u){
 if(typeof u==="string")u=fix(u);return o.call(this,s,t,u);};});
+// opencode 的「弹出设置」用 window.open("/settings?server=...") 打开新窗口。
+// 新窗口不会继承当前页面的路由前缀，必须在这里补上，否则会落到网关根路径 404。
+// 外链由 fix 原样返回，不影响 openExternal。
+try{var wo=window.open;if(wo)window.open=function(u,n,f){return wo.call(window,fix(u),n,f);};}catch(e){}
 // 老版本（2.0.x）会由 JS 动态插 <link rel=stylesheet>/<script src>，这些绝对路径
 // 不经过 fetch/XHR 包装，看住 DOM 插入再补前缀，否则路由级 CSS 会整片 404。
 try{new MutationObserver(function(ms){ms.forEach(function(m){Array.prototype.forEach.call(m.addedNodes,function(n){

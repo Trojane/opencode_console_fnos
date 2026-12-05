@@ -72,6 +72,26 @@ func TestPrefixShimCarriesPrefix(t *testing.T) {
 	}
 }
 
+// opencode 2.4.4 用 setAttribute / img.src 直写 /_assets/*.svg，绕过 fetch 与
+// link/script 的 MutationObserver。这里锁住兜底钩子，避免以后重构时又只留下
+// fetch/XHR 包装。
+func TestPrefixShimPatchesDOMResourceAttributes(t *testing.T) {
+	shim := prefixShim(testPrefix)
+	for _, want := range []string{
+		"Element.prototype.setAttribute",
+		"Element.prototype.setAttributeNS",
+		"HTMLImageElement.prototype",
+		"RES_ATTR",
+		`tag!=="USE"`,
+		"window.open=function",
+		`"Worker","SharedWorker"`,
+	} {
+		if !strings.Contains(shim, want) {
+			t.Fatalf("DOM 资源属性兜底缺少 %q", want)
+		}
+	}
+}
+
 // --- hashSHA256Base64 / relaxCSPForInjectedScripts ---
 
 func TestHashSHA256Base64Empty(t *testing.T) {
@@ -252,10 +272,10 @@ func TestProxyMountStrip(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{testPrefix, "", true},                    // 挂载点本身但缺尾斜杠
-		{testPrefix + "/", "/", true},             // 挂载根
+		{testPrefix, "", true},        // 挂载点本身但缺尾斜杠
+		{testPrefix + "/", "/", true}, // 挂载根
 		{testPrefix + "/api/event", "/api/event", true},
-		{testPrefix + "x/api", "", false},         // 只是前缀相同的兄弟路径
+		{testPrefix + "x/api", "", false}, // 只是前缀相同的兄弟路径
 		{"/app/other/opencode/api", "", false},
 	}
 	for _, c := range cases {

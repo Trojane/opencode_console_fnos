@@ -59,22 +59,18 @@ async function loadUpdateBadge() {
 }
 
 // 「运行时间」用 startedAt 在本机累计，避免只靠 SSE 快照导致停在同一秒。
+// 顶栏是运行状态的持续指示，精确到秒；超过一天时用「N 天 HH:MM:SS」，
+// 否则直接用 HH:MM:SS。秒数由下面的 1s 定时器推进，不依赖 SSE 推送频率。
 const uptimeLabel = computed(() => {
   if (!status.value?.running || !status.value.startedAt) return '—'
   const started = Date.parse(status.value.startedAt)
   if (!Number.isFinite(started)) return '—'
   const sec = Math.max(0, Math.floor((nowMs.value - started) / 1000))
   const days = Math.floor(sec / 86400)
-  const hours = Math.floor((sec % 86400) / 3600)
-  const mins = Math.floor((sec % 3600) / 60)
-  if (locale.value === 'zh') {
-    if (days) return `${days} 天 ${hours} 小时`
-    if (hours) return `${hours} 小时 ${mins} 分`
-    return `${mins} 分`
-  }
-  if (days) return `${days}d ${hours}h`
-  if (hours) return `${hours}h ${mins}m`
-  return `${mins}m`
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const clock = `${pad(Math.floor((sec % 86400) / 3600))}:${pad(Math.floor((sec % 3600) / 60))}:${pad(sec % 60)}`
+  if (!days) return clock
+  return locale.value === 'zh' ? `${days} 天 ${clock}` : `${days}d ${clock}`
 })
 // 控制台插件：决定侧边栏显示哪些页签（例如供应商插件出现「模型供应商」入口）。
 // 「目录」页签自 2.3.14 起是控制台自带能力，不再由插件门控（见下方 nav）。
@@ -177,7 +173,8 @@ onMounted(() => {
     if (typeof detail?.hasUpdate === 'boolean') hasUpdate.value = detail.hasUpdate
   }
   window.addEventListener('opencode-update-status', onUpdateStatus)
-  telemetryTimer = window.setInterval(() => { nowMs.value = Date.now() }, 30_000)
+  // 顶栏运行时间按秒走表：SSE 只负责 running/startedAt，秒数不能等下一次推送。
+  telemetryTimer = window.setInterval(() => { nowMs.value = Date.now() }, 1_000)
   onBeforeUnmount(() => {
     window.removeEventListener('opencode-update-status', onUpdateStatus)
     if (telemetryTimer !== null) {
