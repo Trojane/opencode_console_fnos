@@ -529,7 +529,6 @@ async function onAuthToggle() {
             <select v-model="themeMode" @change="onThemeChange" class="g-input">
               <option value="light">{{ t('theme_light') }}</option>
               <option value="dark">{{ t('theme_dark') }}</option>
-              <option value="system">{{ t('theme_system') }}</option>
             </select>
           </div>
           <div>

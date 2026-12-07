@@ -137,15 +137,12 @@ function applyDefaultView() {
 // ===== 图标：统一放在 utils/icons.ts（侧边栏与子页面标题栏共用同一套） =====
 
 // 主题图标与提示文案随当前模式变化：light=太阳 / dark=月亮 / system=显示器
-const themeIcon = computed(() =>
-  themeMode.value === 'dark' ? icons.moon : themeMode.value === 'light' ? icons.sun : icons.monitor
-)
+const themeIcon = computed(() => (themeMode.value === 'dark' ? icons.moon : icons.sun))
 // 用一张字面量表把 ThemeMode 映射到 i18n key：`'theme_' + mode` 会被 TS 推成 string，
 // 在 t() 收窄为 I18nKey 之后无法通过类型检查。
 const THEME_TITLE_KEYS = {
   light: 'theme_light',
-  dark: 'theme_dark',
-  system: 'theme_system'
+  dark: 'theme_dark'
 } as const
 const themeTitle = computed(() => t(THEME_TITLE_KEYS[themeMode.value]))
 
@@ -342,10 +339,6 @@ onMounted(() => {
             </div>
           </div>
         </div>
-        <button
-          class="h-8 shrink-0 rounded-md bg-[linear-gradient(135deg,var(--color-brand),var(--color-brand-2))] px-3 text-xs font-semibold text-brand-fg active:scale-95"
-          @click="navigate('overview')"
-        >{{ t('mobile_enter') }}</button>
       </header>
 
       <!-- 全局遥测条：只属于极客仪表盘主题，桌面端常驻在内容区顶部 -->

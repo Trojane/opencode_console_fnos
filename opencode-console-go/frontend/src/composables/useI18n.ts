@@ -53,10 +53,8 @@ const zh = {
   sidebar_about: '关于',
   sidebar_status_running: '服务运行中',
   sidebar_status_stopped: '服务已停止',
-  mobile_enter: '进入',
   theme_light: '浅色',
   theme_dark: '深色',
-  theme_system: '跟随系统',
 
   // 设置页
   settings_title: '控制台设置',
@@ -843,7 +841,7 @@ const zh = {
   prov_tier_value: 'API 参数值',
   prov_tier_value_ph: '如 low',
   prov_tier_add: '添加档位',
-  prov_tier_hint: '档位会以 variants 写入模型：界面选择档位名，右侧填该档位发给 API 的推理参数值（off 常用 none）。',
+  prov_tier_hint: '打开「推理等级」会自动生成全部档位，按需修改或删除即可；档位以 variants 写入模型，右侧填该档位发给 API 的推理参数值（off 常用 none）。',
   // 价格
   prov_price_title: '自定义价格 · 每百万 Token',
   prov_currency_usd: '美元',
@@ -903,10 +901,8 @@ const en: Record<keyof typeof zh, string> = {
   sidebar_about: 'About',
   sidebar_status_running: 'Service running',
   sidebar_status_stopped: 'Service stopped',
-  mobile_enter: 'Enter',
   theme_light: 'Light',
   theme_dark: 'Dark',
-  theme_system: 'System',
 
   settings_title: 'Console settings',
   settings_save: 'Save',
@@ -1676,7 +1672,7 @@ const en: Record<keyof typeof zh, string> = {
   prov_tier_value: 'API parameter value',
   prov_tier_value_ph: 'e.g. low',
   prov_tier_add: 'Add level',
-  prov_tier_hint: 'Tiers are written to the model as variants: pick a level name and fill in the reasoning parameter value sent to the API for that level (off usually maps to none).',
+  prov_tier_hint: 'Enabling reasoning fills all levels automatically; edit or remove them as needed. Tiers are written to the model as variants with the reasoning parameter value sent to the API (off usually maps to none).',
   prov_price_title: 'Custom pricing · per million tokens',
   prov_currency_usd: 'US dollar',
   prov_currency_cny: 'Chinese yuan (RMB)',

@@ -7,8 +7,9 @@ Rules (AGENTS.md):
   * a is chosen by the maintainer and never changed automatically
 
 This helper only implements the "merge to main" step: a.b.c -> a.(b+1).0.
-It also prepends the supplied summary to the manifest changelog so the
-package metadata stays in sync with the version.
+It prepends one summary for the new minor series to the manifest
+changelog, so patch releases do not accumulate changelog entries while
+older minor-series summaries remain available.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--message",
         required=True,
-        help="one-line changelog summary for the new version",
+        help="summary of changes since the previous minor version",
     )
     parser.add_argument(
         "--manifest",
@@ -80,8 +81,8 @@ def main() -> int:
 
     text = text[: match.start()] + f"version={new_version}" + text[match.end() :]
     text = re.sub(
-        r"(?m)^changelog=",
-        lambda _m: f"changelog={new_version}：{message}；",
+        r"(?m)^changelog=(.*)$",
+        lambda m: f"changelog={major}.{minor + 1}：{message}；{m.group(1)}",
         text,
         count=1,
     )

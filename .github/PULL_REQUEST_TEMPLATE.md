@@ -17,5 +17,5 @@
 ## 发布相关
 
 - [ ] 用户可见的改动已在 `docs/修改记录.md` 增加条目
-- [ ] 需要发版时，`opencode-console-fpk/manifest` 的 `version` 与 `changelog` 已更新
+- [ ] 需要发版时，`opencode-console-fpk/manifest` 的 `version` 已更新；仅 `b` 变化时在 `changelog` 前加一条汇总
 - [ ] 没有提交构建产物（`dist/`、`backend/embed/` 下的前端文件、`app/bin/opencode-console`、`*.fpk`）

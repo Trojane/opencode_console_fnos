@@ -139,7 +139,7 @@
 
 ### 发版（每次用户可见改动）
 
-1. `opencode-console-fpk/manifest`：`version` + `changelog` 首条；
+1. `opencode-console-fpk/manifest`：每个 patch 只改 `version`；`changelog` 只在 `b` 变化时最前面加一条汇总（总结上一个 `b` 到当前 `b` 之间的变化，保留之前的 `b` 汇总），`1.2.x` 的 patch 不再追加条目；
 2. `docs/修改记录.md`：新版本小节 + 底部对照表行；
 3. 构建：在飞牛设备上跑 `bash tools/build_on_device.sh`（见「构建与验证」）；
 4. 归档到 `\\fnos-vm\workspace`（即测试机的 `/vol1/1000/workspace`），文件名 `opencodeconsole_x86_<version>.fpk`；脚本已自动放到那里；
@@ -149,18 +149,16 @@
 
 ## 4. 版本号规则
 
-版本格式 `a.b.c-x`：`-x` 只用于本地打包，推送到远程时去掉。
+版本格式 `a.b.c`。
 
 | 场景 | 变化 |
 | --- | --- |
-| 本地打包（测试/验证） | 只把构建序号 `x + 1`，例如 `1.1.5-1 → 1.1.5-2`；`manifest` 的 `version` 保持 `a.b.c` |
-| 推送到远程非 `main` 分支 | 去掉 `-x`，版本改为 `a.b.c`，且 `c + 1`，例如 `1.1.5 → 1.1.6` |
-| 推送到 `main` 分支 | 不再按 `c + 1`，改为 `b + 1`、`c = 0`，例如 `1.1.6 → 1.2.0` |
+| 本地打包（测试/验证） | `c + 1`，例如 `1.1.5 → 1.1.6` |
+| 推送到远程非 `main` 分支 | 不改变版本号 |
+| 推送到 `main` 分支 | `b + 1`、`c = 0`，例如 `1.1.6 → 1.2.0` |
 | 大版本 | `a + 1`，只由维护者决定，代理不得自行升 |
 
-本地打包不因为修 bug 而抬 `c`；`c` 只在推送远程非 main 分支时增加。合入 `main` 前先运行 `python tools/bump_version.py --message "..."`：脚本按 `a.(b+1).0` 改 `opencode-console-fpk/manifest` 的 `version` 与 `changelog`，并拒绝已存在的 `v<version>` tag。提交后先推 Gitea `origin/dev`，再推 GitHub `github/dev`，最后 fast-forward `main` 并推送；`release.yml` 会校验这次 main 推送确实抬了 `b` 且 `c=0`。
-
----
+用户指定版本号时，以上规则不适用，以用户指定为准。合入 `main` 前先运行 `python tools/bump_version.py --message "..."`：脚本按 `a.(b+1).0` 改 `opencode-console-fpk/manifest` 的 `version`，并在 `changelog` 最前面加一条 `a.(b+1)：...` 汇总（总结上一个 `b` 到当前 `b` 的变化，保留之前的 `b` 汇总），同时拒绝已存在的 `v<version>` tag。提交后先推 Gitea `origin/dev`，再推 GitHub `github/dev`，最后 fast-forward `main` 并推送；`release.yml` 会校验这次 main 推送确实抬了 `b` 且 `c=0`。
 
 ## 5. 构建与验证
 
@@ -277,6 +275,6 @@ npm run check       # 三个一起
 - [ ] 前端 `npm test` 通过；后端在设备上 `cd opencode-console-go/backend && go test ./...` 通过
 - [ ] 新增文案中英成对
 - [ ] 删掉的接口 / 字段没有残留引用（`grep` 一遍旧名字）
-- [ ] `manifest` 的 `version` 与 `changelog` 已更新，`docs/修改记录.md` 有对应小节与对照表行
+- [ ] `manifest` 的 `version` 已更新；仅当 `b` 变化时在 `changelog` 前加一条汇总；`docs/修改记录.md` 有对应小节与对照表行
 - [ ] 包已用 `bash tools/build_on_device.sh` 构建、SHA-256 已记录、已归档到 `\\fnos-vm\workspace`
 - [ ] 提交信息用 `git commit -F`，已推 `dev`（GitHub 需带 `-c http.proxy=http://192.168.6.180:7890`）

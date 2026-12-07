@@ -19,9 +19,7 @@
         try {
           var root = document.documentElement
           var mode = localStorage.getItem('theme-mode') || 'dark'
-          var dark =
-            mode === 'dark' ||
-            (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          var dark = mode !== 'light'
           root.classList.toggle('dark', dark)
           root.style.colorScheme = dark ? 'dark' : 'light'
           var meta = document.querySelector('meta[name="theme-color"]')

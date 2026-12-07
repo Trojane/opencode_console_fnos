@@ -58,12 +58,27 @@ function emptyProvider(): ProviderEntry {
   }
 }
 
+// 后端旧版本会给没有推理档位的模型返回 "tiers": null；统一收成空数组，
+// 避免打开「推理等级」时对 null 调用 .some/.map 导致整页报错。
+function normalizePayload(res: ProvidersPayload): ProvidersPayload {
+  return {
+    ...res,
+    providers: (res.providers ?? []).map((p) => ({
+      ...p,
+      models: (p.models ?? []).map((m) => ({
+        ...m,
+        inputs: m.inputs ?? ['text'],
+        tiers: m.tiers ?? []
+      }))
+    }))
+  }
+}
 async function load() {
   if (loading.value) return
   loading.value = true
   loadError.value = ''
   try {
-    const res = await api.providers()
+    const res = normalizePayload(await api.providers())
     payload.value = res
     emit('changed', res)
   } catch (e) {
@@ -128,9 +143,9 @@ function normalizeDraft(p: ProviderEntry): ProviderEntry {
         name: (m.name || '').trim() || id,
         context: toInt(m.context),
         maxOutput: toInt(m.maxOutput),
-        inputs: m.inputs.filter((v) => v === 'text' || v === 'image'),
+        inputs: (m.inputs ?? []).filter((v) => v === 'text' || v === 'image'),
         tiers: m.reasoning
-          ? m.tiers
+          ? (m.tiers ?? [])
               .map((tier) => ({
                 level: (tier.level || '').trim(),
                 value: (tier.value || '').trim()
@@ -176,7 +191,7 @@ async function submit() {
   }
   saving.value = true
   try {
-    const res = await api.saveProvider(normalized, previousId.value)
+    const res = normalizePayload(await api.saveProvider(normalized, previousId.value))
     payload.value = res
     emit('changed', res)
     mode.value = 'list'
@@ -199,7 +214,7 @@ async function removeProvider() {
   const target = removeTarget.value
   if (!target) return
   try {
-    const res = await api.deleteProvider(target.id)
+    const res = normalizePayload(await api.deleteProvider(target.id))
     payload.value = res
     emit('changed', res)
     toast.show(t('prov_deleted'), 'success')

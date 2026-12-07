@@ -661,7 +661,7 @@ func removeTrailingCommas(raw []byte) []byte {
 
 // parseProviderEntry 把一个供应商的原始对象解析成界面条目。
 func parseProviderEntry(id string, obj *orderedObject, isV2 bool) *providerEntry {
-	entry := &providerEntry{ID: id, raw: obj, Protocol: "custom"}
+	entry := &providerEntry{ID: id, raw: obj, Protocol: "custom", Models: []providerModel{}}
 	if name := rawString(obj, "name"); name != "" {
 		entry.Name = name
 	} else {
@@ -695,7 +695,7 @@ func parseProviderEntry(id string, obj *orderedObject, isV2 bool) *providerEntry
 
 // parseProviderModel 解析一个模型条目（两代字段差异都在这里抹平）。
 func parseProviderModel(id string, obj *orderedObject, isV2 bool) providerModel {
-	model := providerModel{ID: id, raw: obj, exists: true, Inputs: []string{"text"}}
+	model := providerModel{ID: id, raw: obj, exists: true, Inputs: []string{"text"}, Tiers: []providerReasoningTier{}}
 	model.Name = rawString(obj, "name")
 	if model.Name == "" {
 		model.Name = id

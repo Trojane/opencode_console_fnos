@@ -1,7 +1,7 @@
 // src/composables/useTheme.ts
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 
-type ThemeMode = 'light' | 'dark' | 'system'
+type ThemeMode = 'light' | 'dark'
 
 // 主题色的两套值：与 index.html 首屏内联脚本、style.css 的页面底色保持一致。
 // 深色是 App.vue 根节点的 #090B10，浅色是 body 的 #F4F6F8。
@@ -9,11 +9,12 @@ const THEME_COLOR_DARK = '#090B10'
 const THEME_COLOR_LIGHT = '#F4F6F8'
 
 function isThemeMode(v: unknown): v is ThemeMode {
-  return v === 'light' || v === 'dark' || v === 'system'
+  return v === 'light' || v === 'dark'
 }
 
 // localStorage 在隐私模式/被禁用时会抛错：主题回退到 dark，而不是让整个应用起不来。
-// 极客仪表盘以深色为主视觉；没有显式选择过的用户首次打开直接进深色，仍可切浅色/跟随系统。
+// 极客仪表盘以深色为主视觉；没有显式选择过的用户首次打开直接进深色。
+// 旧版本存过 'system'：现在只保留深/浅两档，按默认深色处理。
 function readStoredTheme(): ThemeMode {
   try {
     const v = localStorage.getItem('theme-mode')
@@ -25,17 +26,14 @@ function readStoredTheme(): ThemeMode {
 
 // 从 localStorage 读取，若无效则默认为 'dark'
 const themeMode = ref<ThemeMode>(readStoredTheme())
-const systemPrefersDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
 
 // 控制台是否处于深色模式（供各视图 —— 尤其终端 xterm 配色 —— 跟随切换）
-const isDark = computed(
-  () => themeMode.value === 'dark' || (themeMode.value === 'system' && systemPrefersDark.value)
-)
+const isDark = computed(() => themeMode.value === 'dark')
 
 function applyTheme(mode: ThemeMode) {
-  const isDark = mode === 'dark' || (mode === 'system' && systemPrefersDark.value)
+  const dark = mode === 'dark'
   const root = document.documentElement
-  if (isDark) {
+  if (dark) {
     root.classList.add('dark')
     root.style.colorScheme = 'dark'
   } else {
@@ -44,7 +42,7 @@ function applyTheme(mode: ThemeMode) {
   }
   // 移动端地址栏/状态栏颜色跟随主题；首屏那次由 index.html 的内联脚本先做。
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', isDark ? THEME_COLOR_DARK : THEME_COLOR_LIGHT)
+  if (meta) meta.setAttribute('content', dark ? THEME_COLOR_DARK : THEME_COLOR_LIGHT)
 }
 
 function setTheme(mode: ThemeMode) {
@@ -57,36 +55,15 @@ function setTheme(mode: ThemeMode) {
   applyTheme(mode)
 }
 
-// mediaQuery 放在 useTheme 内部：App / 终端页 / 设置页都会调用它，模块级变量会让
-// 后挂载的那个覆盖前一个 —— 先挂载的组件卸载时删掉的是别人的监听器。
 export function useTheme() {
-  let mediaQuery: MediaQueryList | null = null
-
   const cycleTheme = () => {
-    const modes: ThemeMode[] = ['light', 'dark', 'system']
-    const idx = modes.indexOf(themeMode.value)
-    const next = modes[(idx + 1) % modes.length]
-    setTheme(next)
+    setTheme(themeMode.value === 'dark' ? 'light' : 'dark')
   }
 
   onMounted(() => {
     // 只应用模块级已读到的主题，**不要**在这里重读 localStorage：存储被禁用时
-    // readStoredTheme() 会回退 system，把用户本次会话里刚选的主题顶掉（与 setTheme 的注释矛盾）。
+    // readStoredTheme() 会回退 dark，把用户本次会话里刚选的主题顶掉（与 setTheme 的注释矛盾）。
     applyTheme(themeMode.value)
-
-    // 监听系统主题变化
-    mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-    const query = mediaQuery
-    const handler = (e: MediaQueryListEvent) => {
-      systemPrefersDark.value = e.matches
-      if (themeMode.value === 'system') {
-        applyTheme('system')
-      }
-    }
-    query.addEventListener('change', handler)
-    onBeforeUnmount(() => {
-      query.removeEventListener('change', handler)
-    })
   })
 
   return {

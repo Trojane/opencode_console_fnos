@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { api, type ProviderEntry, type ProviderModel, type ProviderPricing } from '@/serverapi'
 import { uiErrText, useI18n, type I18nKey } from '@/composables/useI18n'
 import { useToastStore } from '@/stores/toast'
@@ -34,6 +34,7 @@ const fetched = ref<Array<{ id: string; name: string }>>([])
 const fetching = ref(false)
 // 展开的模型用下标标识：编辑中的模型 id 可能为空/重复，拿 id 当 key 会串。
 const expanded = ref<number[]>([])
+const editorRoot = ref<HTMLElement | null>(null)
 
 // 协议选项：常规四种 + 手写配置里的「其它适配器」（只在读取到 custom 时出现，只读）。
 const protocolOptions = computed(() => {
@@ -86,7 +87,7 @@ function newModel(id = ''): ProviderModel {
 
 function addModel() {
   draft.value.models.push(newModel())
-  expanded.value.push(draft.value.models.length - 1)
+  expandModel(draft.value.models.length - 1)
 }
 
 function removeModel(index: number) {
@@ -104,6 +105,15 @@ function toggleExpand(index: number) {
 
 function isExpanded(index: number): boolean {
   return expanded.value.includes(index)
+}
+
+// Expand the new model and scroll it into view; otherwise the settings open below the fold.
+function expandModel(index: number) {
+  if (!expanded.value.includes(index)) expanded.value.push(index)
+  void nextTick(() => {
+    const card = editorRoot.value?.querySelectorAll<HTMLElement>('[data-model-card]')[index]
+    card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  })
 }
 
 // ===== 输入类型 =====
@@ -127,7 +137,7 @@ function toggleInput(m: ProviderModel, kind: 'text' | 'image') {
 const tierPresets = ['off', 'low', 'medium', 'high', 'max']
 
 function tierUsed(m: ProviderModel, level: string): boolean {
-  return m.tiers.some((x) => x.level.toLowerCase() === level.toLowerCase())
+  return (m.tiers ?? []).some((x) => x.level.toLowerCase() === level.toLowerCase())
 }
 
 function canAddTier(m: ProviderModel): boolean {
@@ -138,11 +148,23 @@ function addTier(m: ProviderModel) {
   const next = tierPresets.find((p) => !tierUsed(m, p))
   if (!next) return
   // off 的默认参数值用 none（多数 OpenAI 兼容网关的写法），其余档位与档位名一致。
-  m.tiers.push({ level: next, value: next === 'off' ? 'none' : next })
+  (m.tiers ??= []).push({ level: next, value: next === 'off' ? 'none' : next })
+}
+
+// Enable reasoning: fill every preset tier once; the user can edit or delete tiers.
+function toggleReasoning(m: ProviderModel, event: Event) {
+  const checkbox = event.target as HTMLInputElement | null
+  if (!(checkbox?.checked ?? m.reasoning)) return
+  m.tiers ??= []
+  for (const preset of tierPresets) {
+    if (!tierUsed(m, preset)) {
+      m.tiers.push({ level: preset, value: preset === 'off' ? 'none' : preset })
+    }
+  }
 }
 
 function removeTier(m: ProviderModel, index: number) {
-  m.tiers.splice(index, 1)
+  (m.tiers ?? []).splice(index, 1)
 }
 
 function tierOptions(m: ProviderModel, level: string): string[] {
@@ -261,7 +283,7 @@ function onPicked(ids: string[]) {
     const model = newModel(id)
     model.name = found?.name || id
     draft.value.models.push(model)
-    expanded.value.push(draft.value.models.length - 1)
+    expandModel(draft.value.models.length - 1)
   }
 }
 
@@ -272,7 +294,7 @@ function submit() {
 </script>
 
 <template>
-  <div class="flex flex-col min-h-0">
+  <div ref="editorRoot" class="flex flex-col min-h-0">
     <div class="flex items-center gap-2">
       <button class="g-btn-secondary h-8 px-2.5 text-xs" @click="emit('cancel')">
         <span class="w-3.5 h-3.5 inline-block align-[-2px]" v-html="icons.chevronLeft"></span>
@@ -352,6 +374,7 @@ function submit() {
           <div
             v-for="(m, i) in draft.models"
             :key="i"
+            data-model-card
             class="rounded-xl border border-line dark:border-[#222C3D] overflow-hidden"
           >
             <!-- 折叠头：模型 id + 摘要 -->
@@ -414,7 +437,7 @@ function submit() {
                 <div class="flex items-center justify-between gap-2">
                   <div class="text-[11px] text-ink-soft dark:text-[#A8B6C9]">{{ t('prov_reasoning') }}</div>
                   <label class="relative inline-flex items-center cursor-pointer select-none">
-                    <input type="checkbox" class="sr-only peer" v-model="m.reasoning" :aria-label="t('prov_reasoning')" />
+                    <input type="checkbox" class="sr-only peer" v-model="m.reasoning" :aria-label="t('prov_reasoning')" @change="toggleReasoning(m, $event)" />
                     <span class="w-9 h-5 bg-[#D9E2DF] dark:bg-[#222C3D] rounded-full peer-checked:bg-brand transition-colors"></span>
                     <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
                   </label>
@@ -426,7 +449,7 @@ function submit() {
                     <span></span>
                   </div>
                   <div
-                    v-for="(tier, ti) in m.tiers"
+                    v-for="(tier, ti) in m.tiers || []"
                     :key="ti"
                     class="grid grid-cols-[6.5rem_minmax(0,1fr)_1.75rem] gap-2 items-center mb-1.5"
                   >

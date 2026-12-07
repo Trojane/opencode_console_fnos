@@ -415,6 +415,8 @@ async function removeVisitor(id: string) {
   deleting.value = id
   try {
     const p = await api.deleteVisitor(id)
+    // Remove locally right away; otherwise the row stays until the page is re-entered.
+    visitors.value = visitors.value.filter((v) => v.id !== id)
     toast.show(uiText(p.msg, { code: p.msgCode }, p.deleted ? t('visitor_kicked_fallback') : ''), p.deleted ? 'success' : 'info')
   } catch (e) {
     toast.show(uiErrText(e, t('common_op_failed')), 'error')

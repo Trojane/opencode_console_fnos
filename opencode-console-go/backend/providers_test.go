@@ -411,3 +411,30 @@ func TestProviderHTTPFlow(t *testing.T) {
 		t.Fatalf("delete failed: %+v", store.entries)
 	}
 }
+
+func TestProviderSlicesNeverNil(t *testing.T) {
+	obj, err := parseOrderedObject([]byte("{\"name\":\"M1\"}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := parseProviderModel("m1", obj, true)
+	raw, err := json.Marshal(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\"tiers\":[]") {
+		t.Fatalf("tiers should marshal as empty array, got %s", raw)
+	}
+	entryObj, err := parseOrderedObject([]byte("{\"name\":\"P1\"}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := parseProviderEntry("p1", entryObj, true)
+	rawEntry, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawEntry), "\"models\":[]") {
+		t.Fatalf("models should marshal as empty array, got %s", rawEntry)
+	}
+}

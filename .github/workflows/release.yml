@@ -154,10 +154,24 @@ jobs:
       - name: Checksums
         run: cd dist-fpk && sha256sum *.fpk > SHA256SUMS.txt && cat SHA256SUMS.txt
 
+      - name: Prepare release notes
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/extract_release_notes.py \
+            --version "${TAG#v}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${TAG}" \
+            --output dist-fpk/release-notes.md
+          echo "--- release notes preview ---"
+          sed -n '1,60p' dist-fpk/release-notes.md
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           target_commitish: ${{ github.sha }}
+          body_path: dist-fpk/release-notes.md
           files: |
             dist-fpk/*.fpk
             dist-fpk/SHA256SUMS.txt
