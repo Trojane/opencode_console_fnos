@@ -9,7 +9,9 @@ export const repoSlugs = {
   // 本仓库（控制台源码；设置页「关于」弹窗用它）
   console: 'Trojane/opencode_console_fnos',
   // opencode 服务：官方仓库（版本来自 npm 的 opencode-ai 包）
-  opencode: 'anomalyco/opencode'
+  opencode: 'anomalyco/opencode',
+  // 设置页「关于」弹窗的鸣谢对象（不是本项目的依赖，只做致谢链接）
+  dsh: 'shuangji66/dsh'
 } as const
 
 // 仓库的 HTTPS 地址（GithubIconLink 的 href）

@@ -32,7 +32,12 @@ export GOTOOLCHAIN=local
 # Go 的缓存与 module 缓存都放共享盘，别落到 /home/zhouhai（该用户没有家目录）
 export GOMODCACHE=$WORKSPACE/.tools/gomodcache
 export GOCACHE=$WORKSPACE/.tools/gocache
+# fnpack 1.3.3 把开发者证书放在 $HOME/.config/fnpack，设备上 zhouhai 没有家目录，统一指到共享盘
+export HOME=${HOME:-$WORKSPACE/.tools/home}
+mkdir -p "$HOME"
 export GOFLAGS=-buildvcs=false
+# 模块下载同样走国内代理：设备直连 proxy.golang.org 会卡在 IPv6 超时
+export GOPROXY=${GOPROXY:-https://goproxy.cn,direct}
 export npm_config_cache=$WORKSPACE/.tools/npm-cache
 
 SKIP_FRONTEND=0

@@ -54,6 +54,8 @@ const modelCount = computed(() => draft.value.models.length)
 const modelCountText = computed(() =>
   modelCount.value === 1 ? t('prov_models_count_one') : t('prov_models_count', { n: modelCount.value })
 )
+// 运行期补进来的模型（还没写进配置）：在模型目录里单独说明，免得用户以为它们已落盘。
+const runtimeModelCount = computed(() => draft.value.models.filter((m) => m.fromRuntime).length)
 
 function newModel(id = ''): ProviderModel {
   return {
@@ -305,6 +307,15 @@ function submit() {
       </span>
     </div>
 
+    <!-- 内容来自运行中的 opencode（runtime-only 条目 / 运行期补进的模型）：
+         保存等于把别处添加的供应商和模型吸收进配置文件，先把这件事说清楚。 -->
+    <div
+      v-if="!isNew && draft.source === 'runtime-only'"
+      class="mt-3 rounded-lg border border-brand/30 bg-brand/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-ink-soft dark:text-[#A8B6C9]"
+    >
+      {{ t('prov_runtime_edit_hint') }}
+    </div>
+
     <div class="mt-4 flex flex-col gap-5">
       <!-- 基本信息 -->
       <section>
@@ -356,6 +367,9 @@ function submit() {
           <div class="min-w-0">
             <h4 class="text-sm font-semibold text-ink dark:text-white">{{ t('prov_models') }}</h4>
             <p class="text-[11px] text-ink-faint dark:text-[#8A9BB2] mt-0.5">{{ modelCountText }}</p>
+            <p v-if="runtimeModelCount > 0" class="text-[11px] text-brand mt-0.5">
+              {{ t('prov_model_runtime_hint', { n: runtimeModelCount }) }}
+            </p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button class="g-btn-secondary h-8 px-3 text-xs" :disabled="fetching" @click="fetchModels">

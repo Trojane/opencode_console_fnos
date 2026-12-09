@@ -152,6 +152,9 @@ type providerModel struct {
 	raw *orderedObject `json:"-"`
 	// exists 表示这个模型在配置文件里已经存在（决定 raw 是否可用）。
 	exists bool `json:"-"`
+	// FromRuntime 表示这个模型是运行中的 opencode 有、但配置文件没写（别处添加或内置），
+	// 只在界面展示；下次保存该供应商时会按提交内容写进配置（等于「吸收」）。
+	FromRuntime bool `json:"fromRuntime,omitempty"`
 }
 
 // providerEntry 是界面用的供应商条目（也是保存请求里的供应商条目）。
@@ -167,6 +170,14 @@ type providerEntry struct {
 	// Legacy 表示这条来自老 `provider` 块（2.4 起不再被 opencode 读取）。
 	Legacy bool           `json:"legacy,omitempty"`
 	raw    *orderedObject `json:"-"`
+	// Source 是这条供应商的实际来源（读接口才填）：
+	//   config       配置文件 providers 块
+	//   legacy       配置文件老 provider 块
+	//   runtime-only 运行中的 opencode 有它、配置文件里没有（别处添加 / 内置）
+	// 保存时回传它，后端据此拒绝「把内置供应商影子写进配置」。
+	Source string `json:"source,omitempty"`
+	// Builtin 表示 opencode 内置供应商（有它自己的适配器与鉴权，写进配置通常是错的）。
+	Builtin bool `json:"builtin,omitempty"`
 }
 
 // providersPayload 是 GET /api/providers 的响应。
@@ -235,6 +246,10 @@ type providerConfigStore struct {
 	legacyDirty bool
 	entries     []*providerEntry
 	pricing     providerPricingFile
+	// fileIDs 是配置文件里**真实存在**的供应商 id（providers 块 + 老 provider 块）。
+	// 运行期补进来的条目（source=runtime-only）不在其中：它们是 opencode 从别处带来的，
+	// 不该因为一次无关保存就被「影子写进」配置文件。
+	fileIDs map[string]bool
 	// style 由调用方按「运行中的 opencode / 版本」写入，决定保存时用哪代包名。
 	style string
 }
@@ -282,20 +297,24 @@ func loadProviderConfig(path, pricingPath string) (*providerConfigStore, error) 
 	if err := loadProviderPricing(pricingPath, &store.pricing); err != nil {
 		return nil, err
 	}
+	store.fileIDs = map[string]bool{}
 	seen := map[string]bool{}
 	for _, id := range store.providers.keys {
+		store.fileIDs[id] = true
 		obj, err := parseOrderedObject(store.providers.vals[id])
 		if err != nil {
 			logWarn("[providers] skip unparsable provider %q: %v", id, err)
 			continue
 		}
 		entry := parseProviderEntry(id, obj, true)
+		entry.Source = "config"
 		applyPricing(&entry.Models, store.pricing.Providers[id])
 		store.entries = append(store.entries, entry)
 		seen[id] = true
 	}
 	if store.legacy != nil {
 		for _, id := range store.legacy.keys {
+			store.fileIDs[id] = true
 			if seen[id] {
 				continue
 			}
@@ -306,6 +325,7 @@ func loadProviderConfig(path, pricingPath string) (*providerConfigStore, error) 
 			}
 			entry := parseProviderEntry(id, obj, false)
 			entry.Legacy = true
+			entry.Source = "legacy"
 			applyPricing(&entry.Models, store.pricing.Providers[id])
 			store.entries = append(store.entries, entry)
 		}
@@ -1017,6 +1037,165 @@ func (m *AdminMux) detectStyleFromOpencode() string {
 	return ""
 }
 
+// ---------- 运行期合并（别处添加的供应商 / 模型） ----------
+
+// providerRuntimeEntry 是运行中 opencode `GET /api/provider` 返回的一条供应商，
+// 只保留与界面相关的字段（内置条目字段很多，多余的原样忽略）。
+type providerRuntimeEntry struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	Package string `json:"package"`
+	Env     struct {
+		APIKey string `json:"apiKey"`
+	} `json:"env"`
+	Options struct {
+		BaseURL string `json:"baseURL"`
+	} `json:"options"`
+	Models []struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		Reasoning  bool   `json:"reasoning"`
+		Attachment bool   `json:"attachment"`
+		Cost       struct {
+			Input      float64 `json:"input"`
+			Output     float64 `json:"output"`
+			CacheRead  float64 `json:"cache_read"`
+			CacheWrite float64 `json:"cache_write"`
+		} `json:"cost"`
+	} `json:"models"`
+}
+
+// fetchRuntimeProviders 读运行中 opencode 实际加载的供应商列表。
+// 它包含：配置文件里的供应商、`opencode auth login` 写进凭据文件的供应商、
+// 环境变量注入的供应商（ANTHROPIC_API_KEY 等），以及 opencode 内置的供应商。
+// 未运行 / 未就绪 / 接口不认时返回 nil（界面就只剩配置文件里的那些，与旧行为一致）。
+func (m *AdminMux) fetchRuntimeProviders() []providerRuntimeEntry {
+	if m.opencode == nil || !m.opencode.Running() {
+		return nil
+	}
+	resp, err := m.ocAPICall(http.MethodGet, "/api/provider", nil)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil
+	}
+	var payload struct {
+		Data []providerRuntimeEntry `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		// 有的版本直接返回数组：两种都认，免得整个功能静默失效。
+		var arr []providerRuntimeEntry
+		if err := json.Unmarshal(body, &arr); err != nil {
+			return nil
+		}
+		payload.Data = arr
+	}
+	return payload.Data
+}
+
+// mergeRuntimeProviders 把运行中的供应商并进快照（只读用途：GET /api/providers）。
+//
+//   - 配置文件里没有的供应商：作为 runtime-only 条目补进列表（可看、可查看模型，
+//     但界面上不能编辑/删除 —— 它的出处不在这个配置文件里）；
+//   - 配置文件里有、模型比运行期少的：把运行期多出来的模型补进来（标记 FromRuntime），
+//     只用来展示，不参与保存；
+//   - 配置文件里有、只是暂时被停用/未加载的：不动它。
+func mergeRuntimeProviders(store *providerConfigStore, runtime []providerRuntimeEntry) {
+	if store == nil || len(runtime) == 0 {
+		return
+	}
+	for _, rt := range runtime {
+		rt.ID = strings.TrimSpace(rt.ID)
+		if rt.ID == "" || !providerIDRe.MatchString(rt.ID) {
+			continue
+		}
+		builtin := providerRuntimeIsBuiltin(rt.Source)
+		baseURL := strings.TrimSpace(rt.Options.BaseURL)
+		if existing := store.find(rt.ID); existing != nil {
+			mergeRuntimeModels(existing, rt)
+			if existing.BaseURL == "" && baseURL != "" {
+				existing.BaseURL = baseURL
+			}
+			continue
+		}
+		if len(store.entries) >= providerMaxProviders {
+			continue
+		}
+		entry := &providerEntry{
+			ID:       rt.ID,
+			Name:     firstNonEmpty(strings.TrimSpace(rt.Name), rt.ID),
+			Protocol: protocolFromPackage(rt.Package),
+			Package:  strings.TrimSpace(rt.Package),
+			BaseURL:  baseURL,
+			Models:   []providerModel{},
+			Source:   "runtime-only",
+			Builtin:  builtin,
+		}
+		if entry.Protocol == "" {
+			entry.Protocol = "custom"
+		}
+		entry.APIKeySet = strings.TrimSpace(rt.Env.APIKey) != ""
+		mergeRuntimeModels(entry, rt)
+		store.entries = append(store.entries, entry)
+	}
+}
+
+// providerRuntimeIsBuiltin 判断 /api/provider 的 source 是不是 opencode 内置供应商
+// （实测 2.4 给的是 "built-in" / "builtin"，大小写与连字符都不稳定）。
+func providerRuntimeIsBuiltin(source string) bool {
+	s := strings.ToLower(strings.TrimSpace(source))
+	s = strings.ReplaceAll(s, "-", "")
+	s = strings.ReplaceAll(s, "_", "")
+	return s == "builtin"
+}
+
+// mergeRuntimeModels 把运行期有、界面快照里还没有的模型补进条目（只看不存）。
+func mergeRuntimeModels(entry *providerEntry, rt providerRuntimeEntry) {
+	known := make(map[string]bool, len(entry.Models))
+	for _, m := range entry.Models {
+		known[m.ID] = true
+	}
+	for _, m := range rt.Models {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || known[id] {
+			continue
+		}
+		known[id] = true
+		model := providerModel{
+			ID:        id,
+			Name:      firstNonEmpty(strings.TrimSpace(m.Name), id),
+			Inputs:    []string{"text"},
+			Reasoning: m.Reasoning,
+			Tiers:     []providerReasoningTier{},
+			Pricing: providerPricing{
+				Currency:   "USD",
+				Rate:       providerPricingDefaultRate,
+				Multiplier: 1,
+				Input:      m.Cost.Input,
+				Output:     m.Cost.Output,
+				CacheRead:  m.Cost.CacheRead,
+				CacheWrite: m.Cost.CacheWrite,
+			},
+			FromRuntime: true,
+		}
+		if m.Attachment {
+			model.Inputs = []string{"text", "image"}
+		}
+		if model.Reasoning {
+			model.Tiers = tiersFromEffort([]string{"low", "medium", "high"})
+		}
+		model.Effective = model.Pricing.normalized()
+		entry.Models = append(entry.Models, model)
+	}
+}
+
 // ---------- 校验 ----------
 
 // validateProviderEntry 校验并规整一次保存请求。返回的 error 文案直接给界面显示。
@@ -1282,6 +1461,10 @@ func (m *AdminMux) handleProviders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	store.style = m.providerPackageStyle(store)
+	// 运行中的 opencode 比配置文件知道得更多：`opencode auth login` 加的供应商、
+	// 环境变量注入的供应商、内置供应商，以及别的工具写进配置后还没重启的模型。
+	// 这些一并展示出来，用户才不会以为「别处加的没被读到」。
+	mergeRuntimeProviders(store, m.fetchRuntimeProviders())
 	writeJSON(w, m.providersPayload(store))
 }
 
@@ -1353,9 +1536,41 @@ func (m *AdminMux) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	entry.Package = providerPackageFor(entry.Protocol, store.style, entry.Package)
 
 	previousID := strings.TrimSpace(req.PreviousID)
+	// 改名时不能把一个存在但不在文件里的条目（运行期补进来的）当成「新条目」覆盖掉，
+	// 否则会悄悄生成一份与内置/认证供应商同名的配置。下面统一按 store.fileIDs 判断。
 	if existing := store.find(entry.ID); existing != nil && entry.ID != previousID {
+		if !store.fileIDs[entry.ID] {
+			writeErr(w, fmt.Sprintf("「%s」由 OpenCode 或其它方式提供（不在配置文件里），不能改名；请另建一个新的 Provider ID", entry.ID), http.StatusConflict)
+			return
+		}
 		writeErr(w, fmt.Sprintf("Provider ID 已存在：%s", entry.ID), http.StatusConflict)
 		return
+	}
+	// 内置供应商（source=built-in）：它有 opencode 自带的适配器与鉴权，写一份同 id 的
+	// 配置会让它变成「openai 兼容」的自定义供应商，通常都是误操作。改名也拦。
+	if entry.Builtin && entry.ID != previousID {
+		writeErr(w, fmt.Sprintf("「%s」是 OpenCode 内置供应商，请另建一个新的 Provider ID", entry.ID), http.StatusConflict)
+		return
+	}
+	// 运行期补进来的条目（source=runtime-only）：模型也是运行期看到的，没有配置里的原始字段，
+	// 保存时按提交内容整体写进配置 —— 这等于「把别处添加的供应商/模型吸收到配置文件」，
+	// 之后它就能在界面里正常编辑了。
+	if entry.Source == "runtime-only" {
+		for i := range entry.Models {
+			entry.Models[i].raw = nil
+			entry.Models[i].exists = false
+		}
+	}
+	// 运行期补进来的模型（FromRuntime）如果用户没改过推理开关，就不要把它写进配置：
+	// 运行期只给得出「支持推理」，给不出档位（那些是 opencode 内置默认）。
+	for i := range entry.Models {
+		m := &entry.Models[i]
+		if !m.FromRuntime || !m.Reasoning {
+			continue
+		}
+		if len(m.Tiers) == 3 && m.Tiers[0].Level == "low" && m.Tiers[1].Level == "medium" && m.Tiers[2].Level == "high" {
+			m.Reasoning = false
+		}
 	}
 	// 密钥沿用已下沉到 store.saveProvider：留空 / 回传掩码即保持原密钥。
 	// 沿用原模型的未知字段（family / release_date / options 等）：按 id 从旧条目里接上。
@@ -1413,6 +1628,12 @@ func (m *AdminMux) handleProviderDelete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	store.style = m.providerPackageStyle(store)
+	if !store.fileIDs[id] {
+		// 只出现在运行期（内置 / auth login / 环境变量）的供应商删不掉也不该删：
+		// 它不在这个配置文件里，改的是 opencode 自己的来源。
+		writeErr(w, fmt.Sprintf("「%s」由 OpenCode 或其它方式提供，不在配置文件里，无法在这里删除", id), http.StatusNotFound)
+		return
+	}
 	if err := store.deleteProvider(id); err != nil {
 		writeErr(w, err.Error(), http.StatusNotFound)
 		return

@@ -15,6 +15,7 @@ opencode-console-go/backend/embed/*
 # FPK 打包工具与编译出来的二进制
 opencode-console-fpk/.tools/
 opencode-console-fpk/app/bin/opencode-console
+opencode-console-go/backend/backend
 opencode-console-fpk/app/builtin-plugins/
 
 # 编辑器 / 系统

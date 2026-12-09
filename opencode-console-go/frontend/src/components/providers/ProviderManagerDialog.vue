@@ -254,9 +254,36 @@ function protocolLabel(protocol: string): string {
 function modelSummary(p: ProviderEntry): string {
   if (p.models.length === 0) return t('prov_models_empty_short')
   // 英文的「1 models」很扎眼：单数单独一条文案，中文两者同形。
-  return p.models.length === 1
+  const base = p.models.length === 1
     ? t('prov_models_count_one')
     : t('prov_models_count', { n: p.models.length })
+  // 运行中的 opencode 比配置文件多出来的模型单独标一下：它们还没写进配置。
+  const fromRuntime = p.models.filter((m) => m.fromRuntime).length
+  if (fromRuntime > 0) return `${base} · ${t('prov_model_runtime_hint', { n: fromRuntime })}`
+  return base
+}
+
+// sourceBadge 只给「不是直接写在配置文件里」的条目出徽标：
+// runtime-only（auth login / 环境变量 / 内置）与旧版 provider 块。
+function sourceBadge(p: ProviderEntry): { key: 'prov_source_builtin' | 'prov_source_runtime' | 'prov_source_legacy'; title: string } | null {
+  if (p.builtin) return { key: 'prov_source_builtin', title: t('prov_source_builtin_title') }
+  if (p.source === 'runtime-only') return { key: 'prov_source_runtime', title: t('prov_source_runtime_title') }
+  if (p.legacy) return { key: 'prov_source_legacy', title: t('prov_source_runtime_title') }
+  return null
+}
+
+// 内置供应商不允许在控制台里改写（会顶掉它自带的适配器）：只能「复制为新供应商」。
+function canEdit(p: ProviderEntry): boolean {
+  return !p.builtin
+}
+
+function startCopy(p: ProviderEntry) {
+  const copy = JSON.parse(JSON.stringify(p)) as ProviderEntry
+  copy.id = `${p.id}-copy`
+  copy.models = copy.models.map((m) => ({ ...m, fromRuntime: false }))
+  draft.value = copy
+  previousId.value = ''
+  mode.value = 'edit'
 }
 
 useBodyScrollLock(() => props.visible || removeVisible.value)
@@ -305,7 +332,10 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
             <!-- 列表 -->
             <template v-if="mode === 'list'">
               <div class="flex items-center justify-between gap-2 mt-1">
-                <p class="text-xs text-ink-faint dark:text-[#8A9BB2]">{{ t('prov_dialog_desc') }}</p>
+                <div class="min-w-0">
+                  <p class="text-xs text-ink-faint dark:text-[#8A9BB2]">{{ t('prov_dialog_desc') }}</p>
+                  <p class="mt-0.5 text-[11px] text-ink-faint dark:text-[#8A9BB2]">{{ t('prov_dialog_desc_runtime') }}</p>
+                </div>
                 <button class="g-btn-secondary h-8 px-3 text-xs shrink-0" @click="startNew">＋ {{ t('prov_new') }}</button>
               </div>
 
@@ -334,6 +364,11 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
                         <span class="text-sm font-medium text-ink dark:text-[#F8FAFC] truncate max-w-full">{{ p.name || p.id }}</span>
                         <span class="g-chip !px-2 !py-0.5 !text-[10px]">{{ protocolLabel(p.protocol) }}</span>
                         <span v-if="p.apiKeySet" class="g-chip !px-2 !py-0.5 !text-[10px]">KEY</span>
+                        <span
+                          v-if="sourceBadge(p)"
+                          class="g-chip !px-2 !py-0.5 !text-[10px] !bg-brand/10 !text-brand"
+                          :title="sourceBadge(p)?.title"
+                        >{{ t(sourceBadge(p)!.key) }}</span>
                       </div>
                       <div class="mt-0.5 text-[11px] font-mono text-ink-faint dark:text-[#8A9BB2] truncate" :title="p.baseURL">
                         {{ p.id }} · {{ p.baseURL || '—' }}
@@ -341,8 +376,15 @@ useDialogA11y(() => props.visible, panel, { onClose: close })
                       <div class="mt-0.5 text-[11px] text-ink-faint dark:text-[#8A9BB2]">{{ modelSummary(p) }}</div>
                     </div>
                     <div class="shrink-0 flex items-center gap-1.5">
-                      <button class="g-btn-secondary h-7 px-2.5 text-[11px]" @click="startEdit(p)">{{ t('prov_edit') }}</button>
-                      <button class="g-btn-secondary h-7 px-2.5 text-[11px] !text-danger-ink" @click="askRemove(p)">{{ t('prov_delete') }}</button>
+                      <button v-if="canEdit(p)" class="g-btn-secondary h-7 px-2.5 text-[11px]" @click="startEdit(p)">{{ t('prov_edit') }}</button>
+                      <button v-else class="g-btn-secondary h-7 px-2.5 text-[11px]" @click="startCopy(p)">{{ t('prov_edit_as_custom') }}</button>
+                      <!-- 只存在于运行期（内置 / auth login / 环境变量）的条目不在配置文件里，
+                           这里删不掉，只给复制入口，避免点了删除却什么都没发生。 -->
+                      <button
+                        v-if="!p.builtin && p.source !== 'runtime-only'"
+                        class="g-btn-secondary h-7 px-2.5 text-[11px] !text-danger-ink"
+                        @click="askRemove(p)"
+                      >{{ t('prov_delete') }}</button>
                     </div>
                   </div>
                 </div>

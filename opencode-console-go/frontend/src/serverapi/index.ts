@@ -93,6 +93,9 @@ export interface ProviderModel {
   tiers: ProviderReasoningTier[]
   pricing: ProviderPricing
   effective: ProviderPricing
+  // 运行中的 opencode 有这个模型、但配置文件里没写（`opencode auth login`、环境变量、
+  // 内置供应商带来的）。只在界面展示；保存该供应商时按提交内容写进配置（等于吸收）。
+  fromRuntime?: boolean
 }
 
 export interface ProviderEntry {
@@ -108,6 +111,12 @@ export interface ProviderEntry {
   models: ProviderModel[]
   // 来自老版 `provider` 配置块（opencode 2.4 起不再读取，只用于展示/迁移）
   legacy?: boolean
+  // 实际来源：config（配置文件 providers 块）/ legacy（老 provider 块）/
+  // runtime-only（运行中的 opencode 有它、配置文件里没有：别处添加或内置）。
+  // 保存时原样回传，后端据此拒绝把内置供应商影子写进配置。
+  source?: 'config' | 'legacy' | 'runtime-only'
+  // opencode 内置供应商（有自己的适配器与鉴权，不能在这里改成自定义供应商）
+  builtin?: boolean
 }
 
 export interface ProvidersPayload {

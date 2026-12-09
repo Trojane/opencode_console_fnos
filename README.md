@@ -348,6 +348,14 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
    Release：工作流会校验 tag 与 manifest 的 `version` 一致，自动构建 x86 包并挂到该
    Release 上（含 `SHA256SUMS.txt`）。
 
+## 鸣谢
+
+- [OpenCode](https://opencode.ai)：本控制台托管与代理的服务本体。
+- 飞牛开发者群的群友：问题定位、实机验证与建议。
+- [shuangji66/dsh](https://github.com/shuangji66/dsh)：DeepSeek Harness 控制台（dsh）。
+  本控制台的不少交互与实现（如网关身份头与登录鉴权、子路径反代、日志分级、快捷指令加密、
+  多版本服务管理等）参考了该项目，特此致谢。
+
 ## 许可
 
 本项目以 [GPL-3.0](./LICENSE) 发布。你可以自由使用、修改和再分发；分发基于本项目的衍生
