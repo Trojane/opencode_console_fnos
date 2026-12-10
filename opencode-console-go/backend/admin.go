@@ -669,17 +669,17 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// 中间那几秒（写配置带 fsync，慢盘上见过 2.4s）里平台若重启应用，启动进程读到的
 	// 还是旧端口，用户看到的就是「保存无效、切个页面又恢复」。反过来，先写盘再换监听，
 	// 即使中途被打断，重启后读到的也是新端口。
-	oldProxyPort := GetConfig().ProxyPort
+	prevConfig := GetConfig()
+	oldProxyPort := prevConfig.ProxyPort
 	if err := SaveConfig(m.renv, req.Config, locked); err != nil {
 		writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 		return
 	}
 	if err := m.rebindProxyPort(oldProxyPort, req.Config.ProxyPort); err != nil {
-		// 监听换不过去：把配置回滚到旧端口，别让「配置说 A、实际监听 B」留在磁盘上。
-		rollback := GetConfig()
-		rollback.ProxyPort = oldProxyPort
-		if rbErr := SaveConfig(m.renv, &rollback, true); rbErr != nil {
-			logError("[config] rollback proxyPort %d failed: %v", oldProxyPort, rbErr)
+		// 监听换不过去：整份配置回滚到保存前（不只是端口），保持「绑定失败 = 整次拒绝」
+		// 的语义，别留下半套已保存的设置或「配置说 A、实际监听 B」的状态。
+		if rbErr := SaveConfig(m.renv, &prevConfig, true); rbErr != nil {
+			logError("[config] rollback after rebind failure (proxyPort %d) failed: %v", oldProxyPort, rbErr)
 		}
 		writeErr(w, err.Error(), http.StatusBadRequest)
 		return
