@@ -247,6 +247,26 @@ func dataPath(elem ...string) string {
 	return filepath.Join(append([]string{dataDirFromEnv()}, elem...)...)
 }
 
+// uiInstanceFileName 是「安装实例 ID」文件名（DataDir/ui-instance）。
+//
+// 它由 cmd/install_callback 在文件不存在时生成，卸载「删除全部」会随数据目录一起删掉。
+// 前端拿它给 localStorage 里的界面偏好（侧栏折叠）分代：重装后 ID 变了，旧偏好不会被
+// 继承；升级 / 保留数据重装则 ID 不变，偏好保留。
+const uiInstanceFileName = "ui-instance"
+
+// uiInstanceID 读取安装实例 ID；文件不存在（旧版本升级、安装脚本没跑到）时返回空串，
+// 前端按「默认展开」处理。
+func uiInstanceID(renv *RuntimeEnv) string {
+	if renv == nil || strings.TrimSpace(renv.DataDir) == "" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(renv.DataDir, uiInstanceFileName))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
 func loadRuntimeEnv() RuntimeEnv {
 	appDest := os.Getenv("TRIM_APPDEST")
 	appName := os.Getenv("TRIM_APPNAME")

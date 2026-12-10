@@ -6,6 +6,17 @@ APP_NAME="${TRIM_APPNAME:-fun.baozai.oc}"
 VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
 mkdir -p "$VARDIR" "$APPDIR/versions"
 
+# 安装实例 ID：只在不存在时生成。前端用它给 localStorage 里的界面偏好（侧栏折叠）
+# 分代 —— 卸载「删除全部」会删掉整个数据目录，重装后自然是新 ID，旧偏好不会复活；
+# 升级 / 保留数据重装则沿用同一个 ID，用户偏好继续有效。
+UI_INSTANCE_FILE="$VARDIR/ui-instance"
+if [ ! -s "$UI_INSTANCE_FILE" ]; then
+  ui_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '\r\n')
+  [ -n "$ui_id" ] || ui_id="$(date +%s)-$$"
+  printf '%s\n' "$ui_id" > "$UI_INSTANCE_FILE" 2>/dev/null || true
+  chmod 600 "$UI_INSTANCE_FILE" 2>/dev/null || true
+fi
+
 # 2.2.5 数据布局迁移：旧 ${VARDIR}/server、旧共享目录 HOME 统一搬到
 # ${VARDIR}/opencode_client/{server,opencode}。失败只记日志，不影响安装。
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

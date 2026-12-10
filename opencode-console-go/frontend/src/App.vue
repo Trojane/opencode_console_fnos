@@ -4,7 +4,7 @@ import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useTheme } from '@/composables/useTheme'
 import { useI18n } from '@/composables/useI18n'
 import { useKeyboardInset } from '@/composables/useKeyboardInset'
-import { useSidebarCollapsed, setSidebarCollapsed } from '@/composables/useSidebarCollapsed'
+import { applySidebarInstance, useSidebarCollapsed, setSidebarCollapsed } from '@/composables/useSidebarCollapsed'
 import Toast from '@/components/Toast.vue'
 import AboutDialog from '@/components/AboutDialog.vue'
 import WorkspaceSetupGate from '@/components/WorkspaceSetupGate.vue'
@@ -168,6 +168,10 @@ onMounted(() => {
   if (!status.value) {
     api.opencodeStatus().then((s) => { status.value = s }).catch(() => {})
   }
+  // 侧栏折叠偏好的存储键要带安装实例 ID：卸载「删除全部」后重装 = 新实例 = 默认展开。
+  api.settings()
+    .then((p) => applySidebarInstance(p.uiInstance || ''))
+    .catch(() => {})
   // 顶栏「有新版本」：首次拉一次，之后由 UpdateSection 检查/加载后广播事件更新。
   void loadUpdateBadge()
   const onUpdateStatus = (ev: Event) => {

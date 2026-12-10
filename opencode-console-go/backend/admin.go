@@ -506,6 +506,8 @@ func (m *AdminMux) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{
 		"config": cfg,
 		"locked": locked,
+		// 安装实例 ID：前端给 localStorage 偏好分代，卸载「删除全部」后重装即换新 ID。
+		"uiInstance": uiInstanceID(m.renv),
 		"runtime": map[string]interface{}{
 			"configFile":   m.renv.ConfigFile,
 			"adminSock":    m.renv.AdminSock,
