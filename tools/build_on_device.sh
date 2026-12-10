@@ -100,15 +100,12 @@ chmod +x "$FPK/app/bin/"* "$FPK/cmd/"* "$FPK/build.sh"
 rm -rf "$FPK/.tools"   # 旧版 Linux fnpack 二进制，传上来会导致 .tools/fnpack 权限错误
 APPNAME=$(sed -n 's/^appname[[:space:]]*=[[:space:]]*//p' "$FPK/manifest" | head -1)
 [ -n "$APPNAME" ] || APPNAME=opencodeconsole
-BUILD_NUM=${BUILD_NUM:-}
-if [ -z "$BUILD_NUM" ]; then
-  n=1
-  while [ -e "$WORKSPACE/opencodeconsole_x86_${version}-${n}.fpk" ]; do n=$((n + 1)); done
-  BUILD_NUM=$n
-fi
 ( cd "$FPK" && rm -f "$APPNAME.fpk" && fnpack build )
 
-OUT=${OUT:-$WORKSPACE/opencodeconsole_x86_${version}-${BUILD_NUM}.fpk}
+# 产物名只带 manifest 版本（a.b.c），不再追加 -1/-2 归档序号：同一版本重新打包
+# 直接覆盖旧文件。版本号本身就是唯一标识，文件名不参与升级判断。
+OUT=${OUT:-$WORKSPACE/opencodeconsole_x86_${version}.fpk}
+[ -e "$OUT" ] && echo "-- 覆盖同版本旧包：$OUT"
 cp -f "$FPK/$APPNAME.fpk" "$OUT"
 chmod u+rw "$OUT"
 echo "== 完成：$OUT"
