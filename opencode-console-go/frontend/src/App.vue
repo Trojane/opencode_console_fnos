@@ -4,6 +4,7 @@ import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useTheme } from '@/composables/useTheme'
 import { useI18n } from '@/composables/useI18n'
 import { useKeyboardInset } from '@/composables/useKeyboardInset'
+import { useSidebarCollapsed, setSidebarCollapsed } from '@/composables/useSidebarCollapsed'
 import Toast from '@/components/Toast.vue'
 import AboutDialog from '@/components/AboutDialog.vue'
 import WorkspaceSetupGate from '@/components/WorkspaceSetupGate.vue'
@@ -24,6 +25,11 @@ const running = computed(() => status.value?.running !== false)
 const proxyPort = computed(() => status.value?.proxyPort ?? '—')
 const appVersion = __APP_VERSION__
 const aboutVisible = ref(false)
+// 桌面侧边栏折叠为仅图标（md 及以上；移动端一直是底部导航）。
+const sidebarCollapsed = useSidebarCollapsed()
+function toggleSidebar() {
+  setSidebarCollapsed(!sidebarCollapsed.value)
+}
 // 首次安装必须先选工作目录；之后配置锁定，不再提供修改/删除入口。
 const workspaceChecked = ref(false)
 const workspaceReady = ref(false)
@@ -216,60 +222,88 @@ onMounted(() => {
       @done="onWorkspaceReady"
     />
     <!-- ===== 桌面端：左侧边栏 (md 及以上) =====
-         完全照预览主题 2：244px 固定宽度、贴顶贴底、右侧 1px 分隔线，不做折叠。 -->
-    <aside class="hidden md:flex fixed inset-y-0 left-0 w-[244px] bg-sidebar border-r border-line flex-col z-10 overflow-hidden px-3 pt-4 pb-3.5">
-      <!-- 品牌：36px 渐变方块 + 标题 + 版本副标题 -->
-      <div class="flex items-center gap-2.5 px-0.5 pt-1.5 pb-4 shrink-0">
+         展开 244px / 折叠 88px（仅图标）。宽度变化与 main 的左侧留白保持同一个值；
+         折叠偏好存 localStorage，见 useSidebarCollapsed。 -->
+    <aside
+      class="hidden md:flex fixed inset-y-0 left-0 bg-sidebar border-r border-line flex-col z-10 overflow-hidden pt-4 pb-3.5 transition-[width] duration-200"
+      :class="sidebarCollapsed ? 'w-[88px] px-2' : 'w-[244px] px-3'"
+    >
+      <!-- 品牌：36px 渐变方块 + 标题 + 版本副标题；折叠时只留方块，并把展开按钮放在它下面 -->
+      <div class="flex items-center gap-2.5 px-0.5 pt-1.5 pb-4 shrink-0" :class="sidebarCollapsed ? 'flex-col' : ''">
         <span class="w-9 h-9 rounded-md bg-[linear-gradient(135deg,var(--color-brand),var(--color-brand-2))] text-brand-fg flex items-center justify-center shrink-0">
           <span class="w-5 h-5 inline-block" v-html="icons.terminal"></span>
         </span>
-        <span class="min-w-0 flex flex-col items-start whitespace-nowrap">
+        <span v-if="!sidebarCollapsed" class="min-w-0 flex flex-col items-start whitespace-nowrap">
           <span class="font-display text-[15px] font-bold leading-tight text-ink">OpenCode 控制台</span>
           <span class="text-[11.5px] leading-tight text-ink-faint mt-0.5">v{{ appVersion }} · fnOS</span>
         </span>
+        <!-- 折叠 / 展开：展开时在品牌行右侧，折叠时在 logo 下方居中 -->
+        <button
+          class="w-7 h-7 shrink-0 flex items-center justify-center rounded-md border border-line bg-surface text-ink-faint transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+          :class="sidebarCollapsed ? 'mx-auto mt-1' : 'ml-auto'"
+          :title="sidebarCollapsed ? t('sidebar_expand') : t('sidebar_collapse')"
+          :aria-label="sidebarCollapsed ? t('sidebar_expand') : t('sidebar_collapse')"
+          @click="toggleSidebar"
+        >
+          <span class="w-4 h-4 inline-block" v-html="sidebarCollapsed ? icons.chevronRight : icons.chevronLeft"></span>
+        </button>
       </div>
 
       <!-- 导航：激活项淡绿底 + 左侧 3px 竖条，顺序照预览 -->
       <nav class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1">
         <button v-for="item in nav" :key="item.name" @click="navigate(item.name)"
-          class="relative w-full min-h-[42px] flex items-center gap-[11px] rounded-md px-3 py-2.5 text-[13.5px] font-medium transition-colors"
-          :class="current === item.name
+          class="relative w-full min-h-[42px] flex items-center rounded-md py-2.5 text-[13.5px] font-medium transition-colors"
+          :class="[current === item.name
             ? 'bg-brand-soft text-brand font-semibold'
-            : 'text-ink-soft hover:bg-surface-hover hover:text-ink'"
+            : 'text-ink-soft hover:bg-surface-hover hover:text-ink', sidebarCollapsed ? 'justify-center px-0' : 'gap-[11px] px-3']"
           :title="t(item.labelKey)" :aria-label="t(item.labelKey)">
           <span v-if="current === item.name" class="absolute left-0 top-2 bottom-2 w-[3px] rounded-[2px] bg-brand"></span>
           <span class="w-5 h-5 flex-shrink-0 inline-block" v-html="icons[item.icon]"></span>
-          <span class="whitespace-nowrap">{{ t(item.labelKey) }}</span>
+          <span v-if="!sidebarCollapsed" class="whitespace-nowrap">{{ t(item.labelKey) }}</span>
         </button>
       </nav>
 
       <!-- 底部：服务状态卡 + 外观 / 语言 / 关于 -->
       <div class="mt-3 pt-3 border-t border-line flex flex-col gap-2 shrink-0">
-        <div class="flex items-center justify-between gap-2 rounded-md border border-line bg-surface-2 px-[11px] py-[9px] text-xs">
+        <div
+          v-if="!sidebarCollapsed"
+          class="flex items-center justify-between gap-2 rounded-md border border-line bg-surface-2 px-[11px] py-[9px] text-xs"
+        >
           <span class="inline-flex items-center gap-1.5 text-ink-soft min-w-0">
             <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="running ? 'bg-success' : 'bg-danger'"></span>
             <span class="truncate">{{ running ? t('sidebar_status_running') : t('sidebar_status_stopped') }}</span>
           </span>
           <span class="font-mono text-[10px] text-ink-faint shrink-0">:{{ proxyPort }}</span>
         </div>
-        <div class="flex gap-1.5">
+        <!-- 折叠态只留状态点；完整状态与端口在 title 里 -->
+        <div
+          v-else
+          class="flex items-center justify-center rounded-md border border-line bg-surface-2 py-2"
+          :title="(running ? t('sidebar_status_running') : t('sidebar_status_stopped')) + ' :' + proxyPort"
+        >
+          <span class="w-1.5 h-1.5 rounded-full" :class="running ? 'bg-success' : 'bg-danger'"></span>
+        </div>
+        <div class="flex gap-1.5" :class="sidebarCollapsed ? 'flex-col' : ''">
           <button
-            class="flex-1 h-8 flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            class="h-8 flex items-center justify-center rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            :class="sidebarCollapsed ? 'w-full' : 'flex-1 gap-1.5'"
             :title="themeTitle" @click="cycleTheme">
             <span class="w-4 h-4 flex-shrink-0 inline-block" v-html="themeIcon"></span>
-            <span>{{ t('sidebar_theme') }}</span>
+            <span v-if="!sidebarCollapsed">{{ t('sidebar_theme') }}</span>
           </button>
           <button
-            class="flex-1 h-8 flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            class="h-8 flex items-center justify-center rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            :class="sidebarCollapsed ? 'w-full' : 'flex-1 gap-1.5'"
             :title="languageTitle" @click="cycleLanguage">
             <span class="w-4 h-4 flex-shrink-0 inline-block" v-html="icons.globe"></span>
-            <span>{{ t('sidebar_language') }}</span>
+            <span v-if="!sidebarCollapsed">{{ t('sidebar_language') }}</span>
           </button>
           <button
-            class="flex-1 h-8 flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            class="h-8 flex items-center justify-center rounded-md border border-line bg-surface text-ink-soft text-xs font-medium transition-colors hover:text-ink hover:border-line-strong hover:bg-surface-hover active:scale-95"
+            :class="sidebarCollapsed ? 'w-full' : 'flex-1 gap-1.5'"
             :title="t('about_title')" @click="aboutVisible = true">
             <span class="w-4 h-4 flex-shrink-0 inline-block" v-html="icons.info"></span>
-            <span>{{ t('sidebar_about') }}</span>
+            <span v-if="!sidebarCollapsed">{{ t('sidebar_about') }}</span>
           </button>
         </div>
       </div>
@@ -317,11 +351,12 @@ onMounted(() => {
            · [data-scroll-lock] 是给 useBodyScrollLock 的锚点：弹窗打开时要连它一起冻住
              （锁文档对元素级滚动容器无效）；桌面端 main 是 overflow: visible，会被跳过；
            · 桌面端（md 起）恢复文档滚动：h-auto + overflow-visible。
-         左侧留白 = 侧边栏左边距(0.75rem) + 侧边栏宽度 + 间隙(0.75rem)：展开 16.5rem、
-         折叠 5.5rem，与 aside 的 w-60 / w-16 严格对应，两侧必须同步改。 -->
+         左侧留白 = 侧边栏宽度：展开 244px、折叠 88px，与 aside 的宽度严格对应，
+         两侧必须同步改。 -->
     <main
       data-scroll-lock
-      class="pl-0 h-[calc(100dvh_-_var(--bottom-nav-h))] overflow-y-auto pb-[var(--kb-inset,0px)] md:h-auto md:overflow-visible md:pb-0 md:pl-[244px]"
+      class="pl-0 h-[calc(100dvh_-_var(--bottom-nav-h))] overflow-y-auto pb-[var(--kb-inset,0px)] md:h-auto md:overflow-visible md:pb-0 transition-[padding] duration-200"
+      :class="sidebarCollapsed ? 'md:pl-[88px]' : 'md:pl-[244px]'"
     >
       <!-- 移动端品牌头：与预览主题 2 的 .mobile-header 对应 -->
       <header class="md:hidden sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line bg-sidebar/95 px-4 py-2.5 backdrop-blur-md">
