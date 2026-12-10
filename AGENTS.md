@@ -157,6 +157,8 @@
 | 推送到 `main` 分支 | `b + 1`、`c = 0`，例如 `1.1.6 → 1.2.0` |
 | 大版本 | `a + 1`，只由维护者决定，代理不得自行升 |
 
+**正式版 changelog 写法**：面向用户，按「新增 / 修复 / 移除与变更」三段归纳，写清行为变化和影响，不按版本逐条罗列实现细节；写入 `docs/修改记录.md` 对应版本小节（GitHub Release 正文由 `tools/extract_release_notes.py` 从该小节提取），manifest 的 `b` 级汇总用同一口径的一句话概括。
+
 用户指定版本号时，以上规则不适用，以用户指定为准。合入 `main` 前先运行 `python tools/bump_version.py --message "..."`：脚本按 `a.(b+1).0` 改 `opencode-console-fpk/manifest` 的 `version`，并在 `changelog` 最前面加一条 `a.(b+1)：...` 汇总（总结上一个 `b` 到当前 `b` 的变化，保留之前的 `b` 汇总），同时拒绝已存在的 `v<version>` tag。提交后先推 Gitea `origin/dev`，再推 GitHub `github/dev`，最后 fast-forward `main` 并推送；`release.yml` 会校验这次 main 推送确实抬了 `b` 且 `c=0`。
 
 ## 5. 构建与验证

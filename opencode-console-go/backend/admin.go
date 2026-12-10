@@ -1068,6 +1068,37 @@ func (m *AdminMux) restartOpencode() error {
 	return nil
 }
 
+// waitRuntimeCatalog 等 opencode 的供应商/模型目录真正可读（最多 timeout）。
+//
+// 为什么要等：opencode 的 `Start` 只保证进程拉起，插件/供应商目录还要再加载一两秒。
+// 「供应商」弹窗重启后立刻重新拉 /api/providers，如果这时目录还没就绪，运行期模型会
+// 显示 0，用户以为重启把模型弄丢了。这里在重启接口返回前把目录等出来。
+//
+// 判定：/api/provider 与 /api/model 都返回 2xx（老版本没有 /api/model，404 也算就绪）。
+// 401 通常是启动日志里的 token 还没捕获到，继续等；连接失败/5xx 也继续等。
+func (m *AdminMux) waitRuntimeCatalog(timeout time.Duration) {
+	if m.opencode == nil {
+		return
+	}
+	deadline := time.Now().Add(timeout)
+	ready := func(path string) bool {
+		resp, err := m.ocAPICall(http.MethodGet, path, nil)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound
+	}
+	for time.Now().Before(deadline) {
+		if ready("/api/provider") && ready("/api/model") {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	logWarn("[opencode] runtime catalog not ready after %s; provider list may be incomplete", timeout)
+}
+
 // handleOpencodeRestart 重启 opencode 服务（先停止再启动）。
 func (m *AdminMux) handleOpencodeRestart(w http.ResponseWriter, r *http.Request) {
 	auditDescribe(r, "opencode.restart", "")
@@ -1083,6 +1114,8 @@ func (m *AdminMux) handleOpencodeRestart(w http.ResponseWriter, r *http.Request)
 			"重启失败: %s", "detail", err.Error())
 		return
 	}
+	// 等供应商/模型目录就绪再返回：前端重启后会立刻重拉 /api/providers。
+	m.waitRuntimeCatalog(10 * time.Second)
 	writeJSON(w, m.opencode.Status())
 }
 
