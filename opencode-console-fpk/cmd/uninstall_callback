@@ -19,7 +19,7 @@ ACTION="${wizard_remove_data:-}"
 [ -n "$ACTION" ] || ACTION="${wizard_data_action:-}"
 [ -n "$ACTION" ] || ACTION="${remove_data:-}"
 
-log "start action='$ACTION' TRIM_PKGVAR='${TRIM_PKGVAR:-}' TRIM_PKGETC='${TRIM_PKGETC:-}' TRIM_APPDEST='${TRIM_APPDEST:-}' TRIM_APPNAME='${TRIM_APPNAME:-}'"
+log "start uid=$(id -u) user=$(id -un) action='$ACTION' TRIM_PKGVAR='${TRIM_PKGVAR:-}' TRIM_PKGETC='${TRIM_PKGETC:-}' TRIM_APPDEST='${TRIM_APPDEST:-}' TRIM_APPNAME='${TRIM_APPNAME:-}'"
 
 # backup = 只保留备份目录里的备份包，其余应用数据照常删除。
 KEEP_BACKUP=0
