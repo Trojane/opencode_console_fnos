@@ -11,12 +11,6 @@ import { gzipSync } from 'node:zlib'
 // runtime from the environment (HARNESS_ADMIN_BASEURL). So we build with a
 // RELATIVE base (./assets/...), and the backend prepends the runtime baseurl
 // to asset URLs when it serves index.html.
-// 终端功能可在编译期整体剔除：构建时置 TERMINAL=0（make / build.sh 会同时给 Go 传
-// -tags noterminal，并把 VITE_TERMINAL 置 0）。这里负责前端那一半 —— 关闭时用占位页
-// 顶替 TerminalView，xterm 等终端依赖因此**不会进入产物**（不是隐藏入口，是真不打包）。
-// 页面入口（侧边栏 / 旧路径）由 __TERMINAL_ENABLED__ 在编译期一并收起。
-const terminalEnabled = process.env.VITE_TERMINAL !== '0'
-
 // 控制台版本号：直接读包 manifest，避免前端再维护一份常量。
 // 构建脚本会先改 manifest 再 build，所以侧栏显示的就是即将打包的版本。
 function readAppVersion(): string {
@@ -61,22 +55,11 @@ function precompressAssets(): Plugin {
 export default defineConfig({
   plugins: [vue(), precompressAssets()],
   define: {
-    __TERMINAL_ENABLED__: JSON.stringify(terminalEnabled),
     // 侧栏/移动头的版本号与 package manifest 保持一致；读不到时退回 dev。
     __APP_VERSION__: JSON.stringify(readAppVersion())
   },
   resolve: {
-    // 顺序要紧：Vite/Rollup 的 alias 按声明顺序匹配，'@' 会先把 '@/views/TerminalView.vue'
-    // 改写成绝对路径，更具体的这条就再也匹配不上了 —— 所以终端那条必须放在前面。
     alias: {
-      // 只在无终端构建里生效：ViewSwitcher 里那条静态 import 被指向占位页。
-      ...(terminalEnabled
-        ? {}
-        : {
-            '@/views/TerminalView.vue': fileURLToPath(
-              new URL('./src/views/TerminalViewDisabled.vue', import.meta.url)
-            )
-          }),
       '@': fileURLToPath(new URL('./src', import.meta.url))
     }
   },

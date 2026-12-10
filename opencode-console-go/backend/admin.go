@@ -24,23 +24,22 @@ import (
 	"time"
 )
 
-// AdminMux serves the admin SPA, settings API, fnOS proxy, and terminal on the
-// unix admin socket, under the configured baseurl.
+// AdminMux serves the admin SPA, settings API and fnOS proxy on the unix admin
+// socket, under the configured baseurl.
 type AdminMux struct {
 	renv     *RuntimeEnv
 	opencode *OpencodeManager
 	fnos     *FnosClient
 	auth     *Auth
 	update   *UpdateManager
-	sessions *SessionManager
 	spa      http.Handler
 	// boot 是启动阶段状态机：反代用它决定等待页/放行，设置页切换反代端口时
 	// 重建监听也要复用它（见 rebindProxyPort）。
 	boot *bootState
-	// crypt 是快捷指令命令内容、自定义环境变量（opencode-env.json）与账号库的落盘加密器
+	// crypt 是自定义环境变量（opencode-env.json）与账号库的落盘加密器
 	// （AES-256-GCM，见 secret.go）。
 	// **可能为 nil**：主密钥读不到/解不出时进程照常启动（控制台是这个 NAS 的带外访问
-	// 入口，不该为一条快捷指令把整个控制台停掉），但写路径一律拒绝，绝不退化成写明文。
+	// 入口，不该为一条密钥把整个控制台停掉），但写路径一律拒绝，绝不退化成写明文。
 	crypt *cryptor
 	// opencodeUI 是挂在控制台自己的 admin socket 下的 opencode 反代（baseurl 之下的一层
 	// `/opencode`）。它存在的唯一目的：让 opencode 落在**控制台同一个网关入口**
@@ -73,7 +72,6 @@ func newAdminMux(renv *RuntimeEnv, opencode *OpencodeManager, auth *Auth, upd *U
 		auth:     auth,
 		fnos:     NewFnosClient(renv),
 		update:   upd,
-		sessions: NewSessionManager(renv),
 		boot:     boot,
 		crypt:    crypt,
 	}
@@ -1730,12 +1728,6 @@ func (m *AdminMux) buildHandler() http.Handler {
 		}
 		r.URL.Path = p
 
-		// 终端相关入口（/terminal WebSocket、会话管理、快捷指令）单独分发：
-		// 它们可以在编译期整体剔除（-tags noterminal），见 terminal_routes.go。
-		if m.terminalRoute(w, r, p) {
-			return
-		}
-
 		switch {
 		case p == "/api/settings" && r.Method == http.MethodGet:
 			m.handleGetSettings(w, r)
@@ -1911,8 +1903,8 @@ const statusBodyCap = 512
 
 // statusRecorder 记录状态码，并在失败时截留一小段响应体。
 //
-// 必须转发 Flush / Hijack：SSE（sse.go 的 sseByteCounter 是同一套路）与 WebSocket
-// 终端（terminal.go）靠类型断言拿这两个接口，包一层不转发就会把它们弄坏。
+// 必须转发 Flush / Hijack：SSE（sse.go 的 sseByteCounter 是同一套路）靠类型断言拿
+// 这两个接口，包一层不转发就会把它们弄坏。
 type statusRecorder struct {
 	http.ResponseWriter
 	status int

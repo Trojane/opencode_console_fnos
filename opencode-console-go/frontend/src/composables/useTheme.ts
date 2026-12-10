@@ -27,7 +27,7 @@ function readStoredTheme(): ThemeMode {
 // 从 localStorage 读取，若无效则默认为 'dark'
 const themeMode = ref<ThemeMode>(readStoredTheme())
 
-// 控制台是否处于深色模式（供各视图 —— 尤其终端 xterm 配色 —— 跟随切换）
+// 控制台是否处于深色模式（供各视图跟随切换）
 const isDark = computed(() => themeMode.value === 'dark')
 
 function applyTheme(mode: ThemeMode) {
@@ -68,7 +68,7 @@ export function useTheme() {
 
   return {
     themeMode, // 只读，使用 setTheme 修改
-    isDark, // 深色模式指示（终端配色等跟随控制台切换）
+    isDark, // 深色模式指示
     setTheme,
     cycleTheme,
     applyTheme,

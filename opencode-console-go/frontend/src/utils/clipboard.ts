@@ -1,4 +1,4 @@
-// src/utils/clipboard.ts —— 剪贴板写入的唯一实现（终端复制、插件名点击复制都用它）。
+// src/utils/clipboard.ts —— 剪贴板写入的唯一实现（复制链接、密钥等都用它）。
 //
 // 优先用异步 Clipboard API；它在**非安全上下文**下不可用 —— 本项目常见：经反代端口以
 // http 访问时 window.isSecureContext === false，navigator.clipboard 直接不存在。
@@ -20,8 +20,6 @@ export async function copyText(text: string): Promise<boolean> {
 
 function legacyCopy(text: string): boolean {
   // 先记住当前焦点。临时 textarea 必须 focus 才能选中，但移除它之后焦点会落到 body：
-  // xterm 只把 keydown 绑在自己的 helper textarea 上，于是 TerminalView 每次框选自动复制
-  // 之后物理键盘就失效，必须再点一下终端。兜底实现因此要把焦点原样还回去。
   const prev = document.activeElement
   const ta = document.createElement('textarea')
   ta.value = text

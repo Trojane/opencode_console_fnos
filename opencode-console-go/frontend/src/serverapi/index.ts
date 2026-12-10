@@ -280,22 +280,6 @@ export interface OpencodeEnvPayload {
   max: number
 }
 
-// 终端页：用户自定义快捷指令（持久化到后端文件）
-export interface QuickCmd {
-  id: string
-  name: string
-  content: string
-  auto: boolean
-}
-
-// 终端活动会话摘要（后端 /api/sessions 返回，前端启动时据此恢复会话）
-export interface SessionInfo {
-  id: string
-  created: string
-  size: number
-  exited: boolean
-}
-
 export interface SettingsPayload {
   config: AppConfig
   locked: boolean
@@ -756,23 +740,6 @@ export const api = {
   // （available=true + 两个正文都是空串）是两回事，界面要说不同的话。
   opencodeVersionNotes: (version: string) =>
     request<ReleaseNotesPayload>(`/api/opencode/versions/notes?version=${encodeURIComponent(version)}`),
-  // 终端页：快捷指令列表 / 整体保存
-  listQuickCmds: () => request<{ ok: boolean; path: string; commands: QuickCmd[] }>('/api/quickcmds'),
-  saveQuickCmds: (commands: QuickCmd[]) =>
-    request<{ ok: boolean; path: string; commands: QuickCmd[] }>('/api/quickcmds', {
-      method: 'POST',
-      body: JSON.stringify({ commands })
-    }),
-  // 终端会话：列表 / 历史 / 关闭 / 清屏（临时镜像保存与恢复）
-  sessions: () => request<{ ok: boolean; sessions: SessionInfo[] }>('/api/sessions'),
-  sessionHistory: (id: string) =>
-    request<{ ok: boolean; id: string; size: number; content: string }>(
-      '/api/session/history?id=' + encodeURIComponent(id)
-    ),
-  closeSession: (id: string) =>
-    request<{ ok: boolean; id: string }>('/api/session?id=' + encodeURIComponent(id), { method: 'DELETE' }),
-  clearSessionHistory: (id: string) =>
-    request<{ ok: boolean; id: string }>('/api/session/clear?id=' + encodeURIComponent(id), { method: 'POST' }),
   // DeepSeek 官方账号：状态 / 发起登录 / 轮询 / 用回调地址完成 / 取消 / 退出登录
   account: () => request<AccountStatusPayload>('/api/account'),
   accountLoginStart: (payload: { callbackOrigin: string } & AccountClientMeta) =>

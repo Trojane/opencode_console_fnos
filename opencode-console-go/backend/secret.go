@@ -13,9 +13,8 @@ import (
 	"strings"
 )
 
-// secret.go —— 落盘加密（AES-256-GCM）与主密钥管理。当前三处用到它：
+// secret.go —— 落盘加密（AES-256-GCM）与主密钥管理。当前两处用到它：
 //
-//   - 快捷指令的「命令内容」（quickcmds.go，逐条一个信封，名称/开关仍是明文）；
 //   - 设置页的**自定义环境变量**（opencode_env.go，变量名明文、变量值逐条一个信封）；
 //   - 控制台的 **DeepSeek 账号库**（accountvault.go，整份文档一个信封）。
 //
@@ -28,37 +27,19 @@ import (
 // 也**不防** opencode 侧那份 `.credentials.yaml`：那个文件必须明文（opencode 逐字读 payload 里的 token
 // 当 Bearer 用，塞密文进去等于把密文发给平台），见 accountvault.go 的说明。
 //
-// AAD 绑定 `opencode:v1:quickcmd:<指令 id>:<作用域>`：把某条指令的密文剪到另一条指令上
-// 会直接解密失败（GCM 的认证标签覆盖 AAD），而不是悄悄把甲的命令接到乙的按钮上（按钮上
-// 写的是乙的名字，点下去跑的是甲的内容）。账号库用 `opencode:v1:accountvault:<作用域>`，
-// 于是两份文件之间剪贴密文同样解不开（见 accountVaultAADField）。自定义环境变量用
-// `opencode:v1:opencode-env:<变量名>:<作用域>`（见 opencode_env.go 的 opencodeEnvAADField）：同一张表里
-// 两条变量的密文互换位置会解密失败。
+// AAD 绑定作用域与字段：账号库用 `opencode:v1:accountvault:<作用域>`（见
+// accountVaultAADField），自定义环境变量用 `opencode:v1:opencode-env:<变量名>:<作用域>`
+// （见 opencode_env.go 的 opencodeEnvAADField）：同一张表里两条变量的密文互换位置会解密失败。
 
 const (
 	// masterKeyLen 是 AES-256 的密钥长度。
 	masterKeyLen = 32
-	// masterKeyFileName 是主密钥文件名（统一数据目录下，与 config.json / quickcmds.json 同级）。
+	// masterKeyFileName 是主密钥文件名（统一数据目录下，与 config.json 同级）。
 	masterKeyFileName = "master.key"
 	// secretVersion 是密文信封的版本号。**改动 aad 的组成会让已存的密文全部解不开**，
 	// 所以要动就跟着这个版本号一起动。
 	secretVersion = 1
-	// quickCmdScopeGlobal 是快捷指令表的作用域。本项目只有一张全局表（不随终端会话分表）；
-	// AAD 里留出这一格是为了让「某天多出一张按会话分的表」时两张表互不相通 —— 把专属表
-	// 改名成全局表也解不开（与 terminal 项目同一取舍）。
-	quickCmdScopeGlobal = "global"
 )
-
-// quickCmdAADField 是命令内容密文的 AAD 字段名：把**指令 id** 绑进去。
-//
-// AAD 形态是 `opencode:v1:<field>:<scope>`：field 这一格放指令 id，scope 那一格放表的
-// 作用域（本项目只有全局表 = quickCmdScopeGlobal）。于是「同一张表里两条指令的密文互换
-// 位置」会在解密时直接失败，而不是悄悄把 A 的命令接到 B 的按钮上（按钮上写的是 B 的名字，
-// 点下去跑的是 A 的内容）。
-//
-// 它放在 secret.go（而不是 quickcmds.go）是因为无终端构建会把快捷指令整体剔除，而账号库
-// 加密测试仍要用同一形态的 AAD。
-func quickCmdAADField(id string) string { return "quickcmd:" + id }
 
 // secretEnvelope 是密文在磁盘上的形态：`{"v":1,"ct":"<base64(nonce||ciphertext)>"}`。
 type secretEnvelope struct {
@@ -89,9 +70,8 @@ func masterKeyPath(renv *RuntimeEnv) string {
 // 环境变量给了但**解不出来必须直接失败**，绝不「回退到本地文件」：那种静默回退的表现是
 // 用户换了密钥后旧命令全部解密失败，而进程却「一切正常」地启动。
 //
-// 失败由调用方决定怎么处理：本项目**不因此退出进程**（见 main.go）——终端本身是这个 NAS
-// 的带外访问入口，为一条快捷指令的密钥把整个控制台停掉不划算；但失败时**写路径必须拒绝
-// 把明文落盘**（见 quickcmds.go 的 saveQuickCmds）。
+// 失败由调用方决定怎么处理：本项目**不因此退出进程**（见 main.go）——控制台是这个 NAS
+// 的带外访问入口，为一条密钥把整个控制台停掉不划算；但失败时**写路径必须拒绝**把明文落盘。
 func loadCryptor(keyPath, envKey string) (*cryptor, error) {
 	var key []byte
 	if strings.TrimSpace(envKey) != "" {

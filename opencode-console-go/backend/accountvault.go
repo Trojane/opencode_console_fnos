@@ -11,7 +11,7 @@ package main
 // 刻意不往 opencode 的凭据文件里塞额外记录 —— 那个文件里装着用户其它密钥、格式也属于 opencode，
 // 我们只写它认识的那两条（default / device）。
 //
-// **整份库是密文落盘**（AES-256-GCM，主密钥与快捷指令同一把，见 secret.go 的威胁模型）：
+// **整份库是密文落盘**（AES-256-GCM，主密钥与自定义环境变量同一把，见 secret.go 的威胁模型）：
 // opencode 只认一条凭据记录，所以「多账号」意味着库里同时躺着若干个**没在生效**的 token ——
 // 拿到磁盘快照/备份的人不该因此一次拿走全部账号。这与 opencode 那份 `.credentials.yaml` 是两回事：
 // 那个文件**必须**明文（opencode 逐字读 payload 里的 token 当 Bearer 用，塞密文进去等于把密文发给
@@ -47,7 +47,7 @@ const accountVaultDocVersion = 2
 
 // accountVaultAADField / accountVaultAADScope 是库密文的 AAD 组成（形态见 secret.go 的 aad）。
 //
-// 整份文档只用一个信封，所以 field 只标「这是账号库」：把快捷指令那条密文剪到这里（或反过来）
+// 整份文档只用一个信封，所以 field 只标「这是账号库」：把自定义环境变量那条密文剪到这里（或反过来）
 // 会直接解密失败，而不是把一段无关密文当成账号 token 用。
 const (
 	accountVaultAADField = "accountvault"
@@ -90,7 +90,7 @@ type accountVaultView struct {
 }
 
 // accountVaultPath 解析账号库路径：已解析的运行时路径优先，否则退回统一数据目录下的
-// opencode-accounts.json（与 quickCmdsPath / masterKeyPath 同一套兜底写法，单测会构造空的
+// opencode-accounts.json（与 masterKeyPath 同一套兜底写法，单测会构造空的
 // RuntimeEnv）。控制台自产文件一律跟着 DataDir 走（AGENTS.md 规则 2）。
 func accountVaultPath(renv *RuntimeEnv) string {
 	if renv != nil && renv.DataDir != "" {
@@ -105,8 +105,8 @@ func accountVaultPath(renv *RuntimeEnv) string {
 // （切换账号要等 opencode 认账最多 5 秒、移除要先请平台作废 token），这期间别的入口
 // （另一个标签页的「添加账号」、状态查询的自愈导入）完全可能已经改过库；最后那次
 // save 把**几秒前的快照**整份写回去，就是静默的数据丢失 —— 被移除的账号复活、
-// 新加的账号消失，双方都不报错（快捷指令那边踩过同一个坑，见 quickcmds.go 的
-// quickCmdsMu；回归测试见 accountvault_crypt_test.go 的 TestAccountVaultMutateNoLostUpdate）。
+// 新加的账号消失，双方都不报错（账号库读改写那边踩过同一个坑，见
+// accountVaultMu；回归测试见 accountvault_crypt_test.go 的 TestAccountVaultMutateNoLostUpdate）。
 //
 // 纪律：**不许重入** —— 锁内只允许做纯内存操作（含读文件），不许再调 accountVaultMutate，
 // 也不许做平台请求 / 等 opencode 认账这类慢操作（那些必须在取锁之前做完）。

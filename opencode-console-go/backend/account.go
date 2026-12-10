@@ -132,14 +132,14 @@ type accountMessage struct {
 
 // accountStatus 是账号总览（控制台上要显示的东西全部来自 opencode 自己）。
 type accountStatus struct {
-	Available bool            `json:"available"`
-	SignedIn  bool            `json:"signedIn"`
+	Available      bool            `json:"available"`
+	SignedIn       bool            `json:"signedIn"`
 	OpencodeStatus string          `json:"opencodeStatus,omitempty"`
-	Contact   string          `json:"contact,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	AvatarURL string          `json:"avatarUrl,omitempty"`
-	Balance   []accountWallet `json:"balance,omitempty"`
-	Bonus     []accountWallet `json:"bonus,omitempty"`
+	Contact        string          `json:"contact,omitempty"`
+	Name           string          `json:"name,omitempty"`
+	AvatarURL      string          `json:"avatarUrl,omitempty"`
+	Balance        []accountWallet `json:"balance,omitempty"`
+	Bonus          []accountWallet `json:"bonus,omitempty"`
 	// Accounts 是控制台账号库里的账号（多账号：切换 = 把它那份 token 重新写进 opencode 的
 	// 凭据记录，见 accountvault.go）。Active 标出正在生效的那条。
 	Accounts   []accountVaultView `json:"accounts,omitempty"`

@@ -75,7 +75,7 @@ const uptimeLabel = computed(() => {
 // 控制台插件：决定侧边栏显示哪些页签（例如供应商插件出现「模型供应商」入口）。
 // 「目录」页签自 2.3.14 起是控制台自带能力，不再由插件门控（见下方 nav）。
 
-// 软键盘遮挡量（--kb-inset）：底部导航栏与终端页据此抬到键盘之上，
+// 软键盘遮挡量（--kb-inset）：底部导航栏据此抬到键盘之上，
 // 否则固定底栏会停在键盘背后（见 composable 内的说明）。
 useKeyboardInset()
 
@@ -92,9 +92,8 @@ const allNav = [
   { name: 'settings', labelKey: 'nav_settings', icon: 'sliders' }
 ] as const
 
-// 极客仪表盘先隐藏终端入口；页面与编译期开关都保留，后续要恢复只需把 terminal
-// 加回 allNav。目录页是控制台自带能力（授权共享目录、备份/恢复、添加目录、
-// 设为 opencode 工作目录），恒常显示。
+// 目录页是控制台自带能力（授权共享目录、备份/恢复、添加目录、设为 opencode 工作目录），
+// 恒常显示。终端功能已整体移除，不再有 terminal 导航项。
 const nav = allNav
 
 // 当前子页面：优先 URL 查询参数，否则固定为概览页。
@@ -281,7 +280,7 @@ onMounted(() => {
     <!-- ===== 移动端：底部导航栏 (小于 md) =====
          每项是「图标 + 下方标签」的竖排：标签固定 12px（text-xs），24px 图标 + 2px 间隙
          + 16px 行高 = 42px，48px 按钮内仍有余量 —— 加标签**不需要**抬高底栏，也就不会
-         牵动 main / 终端页那条 `100dvh - var(--bottom-nav-h)` 算式。
+         牵动 main 那条 `100dvh - var(--bottom-nav-h)` 算式。
          box-sizing: border-box 下 padding-bottom 由安全区吃掉，内容仍居中在安全区之上；
          左右安全区（横屏刘海）一并留出，避免图标贴边或被遮挡。
          **宽度用 flex-auto**（不再固定 w-12）：按钮先按内容占位、余量再均分，12px 的
@@ -293,7 +292,7 @@ onMounted(() => {
          间距 gap-1（sm 以上 18px）：再压到 2px 以内六个标签会连成一串，反而更难读。
          bottom 恒为 0：底栏必须稳稳贴底 —— 拖动页面时地址栏伸缩会让视口高度变化，
          一旦拿视口量当偏移量，底栏就会上下乱窜。键盘弹起时整条底栏由 style.css 的
-         html[data-kb] 规则隐去，终端页改为贴合键盘（功能键栏落在键盘顶边）。 -->
+         html[data-kb] 规则隐去，主内容区贴合键盘。 -->
     <nav
       class="mobile-bottom-nav flex md:hidden fixed bottom-0 left-0 right-0 bg-sidebar/95 backdrop-blur-md border-t border-line items-stretch justify-around z-10 gap-1"
       style="height: var(--bottom-nav-h); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));">
@@ -306,12 +305,12 @@ onMounted(() => {
       </button>
     </nav>
 
-    <!-- ===== 主内容区域（使用 KeepAlive 缓存终端组件） =====
+    <!-- ===== 主内容区域 =====
          移动端（<md）这里是**页面唯一的滚动容器**：高度 = 可视视口高 − 底栏占用高度、
          `overflow-y: auto`。原因是滚动条归属滚动容器 —— 若仍让文档滚动，滚动条贯穿整个
          视口，滑到底时（overlay 滚动条同样）会压在 fixed 底栏上；把滚动收进底栏上沿后，
          滚动条自然止于底栏上方。配套约束：
-           · `100dvh` 与 LogView / TerminalView 自算高度的式子保持一致（键盘弹起时
+           · `100dvh` 与 LogView 自算高度的式子保持一致（键盘弹起时
              --bottom-nav-h 归零，main 随之变成整屏）；
            · 底部预留只剩键盘遮挡高度（--kb-inset）—— 移动端内容不再压在底栏下面，
              不需要再为底栏留白；

@@ -112,7 +112,7 @@ export function useDialogA11y(
     await nextTick()
     // 期间可能已经关闭，或被另一个弹窗盖住：只看最上层，避免抢焦点。
     if (!active || stack[stack.length - 1] !== token) return
-    // 表单类弹窗用 data-autofocus 指定初始焦点（如快捷指令的「名称」输入框）；
+    // 表单类弹窗用 data-autofocus 指定初始焦点（如登录密码输入框）；
     // 其余弹窗聚焦面板本身，由读屏器报出 aria-label，Tab 再进入具体控件。
     const target =
       panel.value?.querySelector<HTMLElement>('[data-autofocus]') ?? panel.value ?? null

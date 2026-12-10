@@ -20,7 +20,7 @@
 | 目录 | 授权飞牛共享目录、在文件管理器中打开、设为 opencode 工作目录、修改备份目录（改目录时自动迁移已有备份包） |
 | 模型供应商 | 在控制台内增删改 opencode 的模型渠道（供应商 / 中转站 / 自建网关）与价格，保存后重启 opencode 生效 |
 | 可观测 | CPU / 内存 / 运行时间（SSE 推送）、分级分类的实时日志、访客列表、`/_diag` 网络自检页 |
-| 运维 | 内置 Web 终端、登录鉴权、账号（DeepSeek 官方 OAuth）、npm 镜像源、HTTP 代理、opencode 数据备份与恢复 |
+| 运维 | 登录鉴权、账号（DeepSeek 官方 OAuth）、npm 镜像源、HTTP 代理、opencode 数据备份与恢复 |
 
 ## 架构
 
@@ -38,7 +38,6 @@
 │                                                    │
 │  ├─ /                控制台 SPA（go:embed + .gz）   │
 │  ├─ /api/*           管理接口 + SSE 推送            │
-│  ├─ /terminal        WebSocket（bash + xterm）      │
 │  ├─ /health          FPK 端口探测                   │
 │  └─ /opencode/*  ──── 反向代理 ──▶ 127.0.0.1:14567  │
 └────────────────────────────────────────────────────┘
@@ -164,7 +163,6 @@ opencode 的前端假定自己挂在站点根，塞进 `/app/opencodeconsole/ope
 │   │   ├── server.go       版本安装 / 切换 / npm 镜像
 │   │   ├── update.go       版本检查、备份与恢复
 │   │   ├── auth.go         登录鉴权与网关身份
-│   │   ├── terminal.go     Web 终端（-tags noterminal 可整体剔除）
 │   │   └── embed/          前端构建产物（仓库只保留 .gitkeep）
 │   └── frontend/           Vue 3 + Vite + TypeScript + Pinia + Tailwind
 ├── opencode-console-fpk/   FPK 外壳
@@ -308,7 +306,7 @@ go test ./...     # 只能在 Linux 上跑，见下
 
 # 前端
 cd opencode-console-go/frontend
-npm run dev        # 仅 Vite 开发服务器，/api 与 /terminal 需自行代理到本机后端
+npm run dev        # 仅 Vite 开发服务器，/api 需自行代理到本机后端
 npm run typecheck
 npm run lint
 npm test
@@ -332,8 +330,6 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
   但没设密码 —— 此时登录校验整体关闭。
 - 开启「远程访问」会把 opencode 通过加密隧道暴露到公网（随机子域名），不需要时请关闭。
 - opencode 的 server password 由控制台生成并保存在数据目录，仅用于内部反代，不需要用户记忆。
-- 内置终端直接执行 `/bin/bash`，等同于该应用用户的 shell 权限；不需要时可用
-  `-tags noterminal` 编译不含终端的版本。
 - 供应商 API Key 以明文写入 opencode 的配置（opencode 必须能读），接口只回掩码。
 
 ## 版本与发布
@@ -353,7 +349,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
 - [OpenCode](https://opencode.ai)：本控制台托管与代理的服务本体。
 - 飞牛开发者群的群友：问题定位、实机验证与建议。
 - [shuangji66/dsh](https://github.com/shuangji66/dsh)：DeepSeek Harness 控制台（dsh）。
-  本控制台的不少交互与实现（如网关身份头与登录鉴权、子路径反代、日志分级、快捷指令加密、
+  本控制台的不少交互与实现（如网关身份头与登录鉴权、子路径反代、日志分级、账号库加密、
   多版本服务管理等）参考了该项目，特此致谢。
 
 ## 许可

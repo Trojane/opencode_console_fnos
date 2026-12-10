@@ -56,9 +56,7 @@
   /* ===== 字体：全站统一用系统字体 =====
      不加载任何外链 Web 字体：设备在代理后面或离线时不会卡在字体请求上，
      也不会因为缺字形在同一页里混用几套字体。正文/标题共用系统 UI 字体，
-     代码、路径、日志、遥测标签与终端用系统等宽字体。
-     注意：终端里 xterm 的 fontFamily（TerminalView.vue）是 JS 字符串、
-     取不到 CSS 变量，那边手写的是同一套等宽栈 —— 改这里时请一并改那边。 */
+     代码、路径、日志、遥测标签用系统等宽字体。 */
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
     'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   --font-display: var(--font-sans);
@@ -123,7 +121,7 @@ html.dark {
 
 /* 移动端底部导航的占用高度 = 内容高度 3.5rem + iOS 底部安全区（Home Indicator）。
    App.vue 的导航条按同一式子增高、main 的高度按它扣减（移动端 main 就是「底栏上沿以上
-   的那块滚动区」，滚动条因此止于底栏上方、不会压到 fixed 底栏上），终端页高度也按它扣减，
+   的那块滚动区」，滚动条因此止于底栏上方、不会压到 fixed 底栏上），页面高度也按它扣减，
    几处必须保持一致。
    注意 env(safe-area-inset-*) 需要 index.html 里 viewport-fit=cover 才返回非零值。
    --kb-inset / --vv-h 由 useKeyboardInset 在键盘弹起时写入（分别是键盘遮挡高度与可视
@@ -136,8 +134,7 @@ html.dark {
 }
 
 /* 软键盘弹起（html[data-kb] 由 useKeyboardInset 写入）：键盘已经占掉屏幕下半部分，
-   这时把移动端底栏整体隐去、底部预留归零，并把终端页高度直接切成可视视口高度
-   （--vv-h）—— 功能键栏因此紧贴键盘顶边，终端区域也随之缩到键盘上方。
+   这时把移动端底栏整体隐去、底部预留归零，主内容区随键盘收放。
    不写「100dvh - 键盘量」是因为 dvh 与布局视口的换算关系各浏览器不一致（iOS 的工具栏
    高度会被多减/少减一截）。键盘收起后属性被移除，底栏与预留自动恢复。 */
 html[data-kb] {
@@ -145,30 +142,6 @@ html[data-kb] {
 }
 html[data-kb] .mobile-bottom-nav {
   display: none;
-}
-html[data-kb] .terminal-page {
-  height: var(--vv-h);
-}
-/* 键盘弹起 + 终端页在场时，连滚动一起锁死。
-   终端页自身高度已经是可视视口高度（--vv-h），但 App 根节点的 min-h-screen 与 main 给
-   键盘预留的 padding-bottom（--kb-inset）仍可能让外层比可视视口高出一截 —— 手指在终端上
-   拖拽时浏览器会顺着祖先链滚到外层容器上，整个终端页（含底部辅助键栏）被拖着上移，键栏
-   就不再贴着键盘顶边。html/body 一起设 overflow:hidden，超出的那截直接裁掉、不参与滚动。
-   用 :has(.terminal-page) 限定范围：终端页被 KeepAlive 切走后其 DOM 不在文档里，选择器
-   自然不匹配；其它页面键盘弹起时仍需正常滚动（要能滚到被键盘挡住的输入框）。
-   overscroll-behavior 阻断「滚到边界继续传给上层容器」的链式滚动。
-
-   另外把 main（移动端唯一的滚动容器，见 App.vue）退回内容高度：文档锁死之后，能滚的
-   就只剩它了。刻意用 height: auto 而不是 overflow: hidden —— 某些机型上「--vv-h 比
-   main 的内容盒（100dvh − --kb-inset）略大」，裁剪会把底部辅助键栏切掉，而 h-auto 下
-   main 的 scrollHeight 恒等于 clientHeight，本来就没有可滚动区域。 */
-html[data-kb]:has(.terminal-page),
-html[data-kb]:has(.terminal-page) body {
-  overflow: hidden;
-  overscroll-behavior: none;
-}
-html[data-kb]:has(.terminal-page) main {
-  height: auto;
 }
 
 html, body, #app {
@@ -206,7 +179,7 @@ h1, h2, h3, h4 {
    < 16px 的输入框时会自动放大整页（聚焦后页面被放大、可视区跑偏），而本项目 body 是
    15px、.g-input 用的是 text-sm（14px），都落在触发区间内。桌面端（pointer: fine）
    不受影响，观感不变；用 !important 是因为 Tailwind 的 text-sm 等工具类优先级更高，
-   这里必须压过它们。选择器覆盖 textarea 是刻意的：终端里 xterm 的隐藏 textarea 与
+   这里必须压过它们。选择器覆盖 textarea 是刻意的：隐藏的输入辅助 textarea 与
    粘贴用的临时 textarea 同样会触发缩放。
    这里只按 pointer 判定、不叠加宽度条件：Tailwind v4 会把 max-width 这类连续特性改写成
    `width<=1024px` 区间语法（Safari 16.4+ 才支持），老机型（如 iOS 15/16.0 的 iPad）会
@@ -241,38 +214,6 @@ h1, h2, h3, h4 {
   border-radius: 4px;
 }
 
-/* 终端容器（xterm 挂载点）：只负责铺满外框，尺寸全部交给 xterm 自己管理。
-   touch-action: none —— 触摸滚动由 TerminalView 自己实现（xterm 不处理触摸，那个
-   可滚动的 .xterm-viewport 又是屏幕层的兄弟节点，浏览器会把拖拽升级成「滚文档」）。
-   这里在触摸起始就把浏览器的平移/缩放手势关掉，滚动本身交给 scrollLines()；
-   配合 onTouchMove 里的 preventDefault 双保险，避免手指一拖整页跟着上滚。 */
-.term-container {
-  height: 100%;
-  width: 100%;
-  touch-action: none;
-}
-/* 终端复制/粘贴反馈气泡 */
-.term-copy-toast {
-  position: absolute;
-  bottom: 8px;
-  right: 8px;
-  z-index: 30;
-  padding: 4px 12px;
-  border-radius: 6px;
-  background: rgba(10, 10, 10, 0.78);
-  color: #ffffff;
-  font-size: 12px;
-  font-family: var(--font-sans);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
-  transition: opacity 200ms ease;
-  pointer-events: none;
-}
-/* 注意：不要给 .term-container（xterm 挂载点）设置 border / padding / margin。
-   FitAddon 是按挂载点父元素 computedStyle 的 height / width 估算行列数的，而
-   Tailwind 全局 box-sizing:border-box 下 Chrome 系浏览器返回的是 border-box 尺寸
-   （含边框与内边距），这部分空间会被误当成可绘制区，网格随之超高/超宽，最后一行
-   被排到内缩区并由 overflow:hidden 裁掉（表现为终端底部消息被页面底框遮挡）。
-   需要“内缩留白”时，请像 TerminalView 那样在外层包一个只带 padding 的容器。 */
 
 .icon-svg {
   display: inline-block;
@@ -619,7 +560,7 @@ html, body {
      为什么要凑这三个数：绝对定位的 top 以弹窗的**内边距盒**为基准，而标题（第一个在流内
      的子元素）从**内容盒**起算，两者差着一个 padding —— 原来写 top-3 时 X 的中心比标题
      中心高 10px（视觉上 X 明显偏上，与标题不在同一行）。
-     例外：标题栏式弹窗（标题自带 px-5 py-3 头部条、没有 p-6 内边距，如 QuickCmdsDialog）
+     例外：标题栏式弹窗（标题自带 px-5 py-3 头部条、没有 p-6 内边距）
      要自己传 class="top-3" 把 X 对到那条 32px 头部条上 —— 见该组件的注释。 */
   .g-dialog-title {
     @apply font-display text-lg font-semibold text-ink dark:text-white pr-11;
@@ -792,15 +733,13 @@ html, body {
 
 /* ===== 全局文本选择策略 =====
    控制台是「应用式」UI：默认全局禁止文本选择 —— 拖动/长按不会误选中一片文字（触屏上还会
-   弹出系统选择菜单，与终端的长按粘贴、键条的长按连发互相干扰）。只有明确需要复制的地方
-   用 Tailwind 的 select-text 放开，共两处：
+   弹出系统选择菜单）。只有明确需要复制的地方用 Tailwind 的 select-text 放开：
      - 日志内容（LogView 的日志 pre；日志路径与「自动滚动」状态**不放**，那里不需要拖选）
-     - 终端区域（TerminalView 整页：xterm 的「选中即复制」依赖原生选择）
    插件名/版本号也不走选择 —— 插件名是「点击即复制」，
    版本号刻意不可复制。
    输入框 / 文本域 / contenteditable 始终可选中：否则没法用鼠标在框内框选或替换文字。
    user-select 的「子元素取父元素 used value」语义决定了：给容器设 text 即整棵子树可选中，
-   容器内显式写了 select-none 的元素（如辅助键条）仍然保持不可选中。
+   容器内显式写了 select-none 的元素仍然保持不可选中。
    -webkit-user-select 是给老 Safari / iOS 的（它们只认前缀版）。 */
 html {
   -webkit-user-select: none;

@@ -5,7 +5,7 @@ package main
 // 磁盘形态是统一数据目录下的 opencode-env.json：**变量名明文、变量值逐条一个
 // AES-256-GCM 信封**（见 secret.go）。环境变量里常放 API key / token，拿到磁盘快照
 // 或备份的人不该顺手读到值；但名字是给人排查用的标签，加密它只会让文件没法看。
-// 接口收发的始终是明文（与 quickcmds 一致），加密只发生在落盘这一层。
+// 接口收发的始终是明文（与账号库一致），加密只发生在落盘这一层。
 //
 // 生效路径：AppConfig.OpencodeEnvEnabled 打开时，OpencodeManager.buildEnv 在 opencode 启动时
 // 读这个文件并注入；保存配置后仍需重启 opencode 才生效。变量名有一份保留名单
@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	// opencodeEnvFileName 是数据目录下的文件名（与 config.json / quickcmds.json 同级）。
+	// opencodeEnvFileName 是数据目录下的文件名（与 config.json 同级）。
 	opencodeEnvFileName = "opencode-env.json"
 	// opencodeEnvFileVersion 是磁盘格式版本。信封本身另有 secretVersion。
 	// 变量名明文、变量值逐条加密。
@@ -61,7 +61,7 @@ type opencodeEnvStored struct {
 
 // opencodeEnvFile 是磁盘上的整表：变量名明文，变量值逐条一个信封。
 type opencodeEnvFile struct {
-	Version   int            `json:"version"`
+	Version   int                 `json:"version"`
 	Variables []opencodeEnvStored `json:"variables,omitempty"`
 }
 
@@ -111,7 +111,7 @@ var opencodeEnvReservedPrefixes = []string{
 }
 
 // opencodeEnvPath resolves the persistence file path: 已解析的运行时路径优先，
-// 否则退回统一数据目录下的 opencode-env.json（与 quickCmdsPath 同一套兜底写法）。
+// 否则退回统一数据目录下的 opencode-env.json（与 masterKeyPath 同一套兜底写法）。
 func opencodeEnvPath(renv *RuntimeEnv) string {
 	if renv != nil && renv.OpencodeEnvFile != "" {
 		return renv.OpencodeEnvFile
@@ -148,7 +148,7 @@ func opencodeEnvReservedSnapshot() (names []string, prefixes []string) {
 // normalizeOpencodeEnvVars 校验并规整整张表：trim 变量名、拒绝非法/保留/重复名与超长值。
 //
 // 变量值**原样保留**（不 trim）：前导/行尾空格可能就是值的一部分（token、带空格的
-// 路径），与 quickcmds「内容原样提交」同一口径。
+// 路径），与账号库「值原样提交」同一口径。
 func normalizeOpencodeEnvVars(in []OpencodeEnvVar) ([]OpencodeEnvVar, error) {
 	if len(in) > maxOpencodeEnvVars {
 		return nil, uiErr("err_opencode_env_too_many", "自定义环境变量最多 %s 个", "max", strconv.Itoa(maxOpencodeEnvVars))

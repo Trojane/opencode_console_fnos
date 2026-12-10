@@ -187,13 +187,6 @@ func main() {
 	cfg := LoadConfig(&renv)
 	initConfig(&cfg)
 
-	// 校准终端里的 opencode 稳定入口（${数据目录}/server/.bin/opencode → 当前选中版本）。
-	// 启动时对账一次，覆盖「版本目录被外部删掉 / 配置里选中的版本已不存在」；
-	// 之后每次切换版本由 ServerManager.Switch 更新同一个链接。
-	if err := syncOpencodeShim(&renv); err != nil {
-		logWarn("[opencode] failed to sync terminal opencode shim: %v", err)
-	}
-
 	auth := NewAuth()
 	if cfg.AuthEnabled {
 		if cfg.Password == "" {
@@ -218,42 +211,25 @@ func main() {
 	// 再失败，见 cleanStaleProfileLocks。
 	opencode.startStaleLockWatch()
 
-	// 快捷指令命令内容与**账号库 token** 的落盘加密（主密钥缺失时自动生成 0600 的
+	// **账号库 token** 与自定义环境变量的落盘加密（主密钥缺失时自动生成 0600 的
 	// master.key，见 secret.go）。失败**不退出**：控制台是这个 NAS 的带外访问入口，为一把
-	// 主密钥把整个控制台停掉不划算——照常启动，但快捷指令的保存与账号库的读写（含自愈导入）
-	// 都会明确报错，绝不退化成写明文（见 quickcmds.go / accountvault.go）。
+	// 主密钥把整个控制台停掉不划算——照常启动，但环境变量的保存与账号库的读写（含自愈导入）
+	// 都会明确报错，绝不退化成写明文（见 opencode_env.go / accountvault.go）。
 	crypt, cryptErr := loadCryptor(masterKeyPath(&renv), renv.MasterKey)
 	if cryptErr != nil {
 		logError("[secrets] master key unavailable: %v - saving quick commands, custom opencode environment variables, and the account vault will fail", cryptErr)
 	}
-	// 自定义环境变量（opencode-env.json）与快捷指令/账号库共用同一把主密钥；crypt 可能为 nil，
+	// 自定义环境变量（opencode-env.json）与账号库共用同一把主密钥；crypt 可能为 nil，
 	// buildEnv 会跳过注入并记 WARN（见 opencode_env.go / opencode.go）。
 	opencode.crypt = crypt
 	// 清掉上次「写一半」留下的 opencode-env.json.*.tmp（进程被杀/掉电才会有，见 sweepOpencodeEnvTemps）。
 	// 放在任何保存之前：运行期不能扫，否则可能删掉并发保存正在写的临时文件。
 	sweepOpencodeEnvTemps(opencodeEnvPath(&renv))
-	// 一次性迁移：把旧版本留在磁盘上的**明文**命令内容加密（见 migrateQuickCmdsAtStartup）。
-	// 放在这里而不是等用户打开弹窗：前端只在弹窗打开时才加载列表，用户几个月不点它，
-	// 明文就会一直躺在磁盘上。失败只记日志、不拦住启动。
-	if merr := migrateQuickCmdsAtStartup(&renv, crypt); merr != nil {
-		logWarn("[quickcmds] migrating plaintext command contents failed (will retry when the dialog is opened or on the next start): %v", merr)
-	}
-
 	// 启动阶段状态机在此创建：反代（TCP 根挂载 + admin socket 上的 /opencode 挂载）与设置页的
 	// 端口切换都要用它。
 	boot := newBootState()
 	admin := newAdminMux(&renv, opencode, auth, upd, boot, crypt)
 	admin.SetSPA(embeddedFrontend())
-
-	// 准备终端会话临时镜像目录（进程停止时整目录清除）
-	createdSessionDir := false
-	if renv.SessionDir != "" && renv.SessionDir != "/" && renv.SessionDir != "." {
-		if err := os.MkdirAll(renv.SessionDir, 0o700); err != nil {
-			logError("failed to create session dir %s: %v", renv.SessionDir, err)
-		} else {
-			createdSessionDir = true
-		}
-	}
 
 	// 启动 admin socket（非阻塞）
 	go func() {
@@ -352,11 +328,6 @@ func main() {
 	}
 
 	opencode.Stop()
-	// 停止控制台：终止全部终端会话（进程 + 历史文件），并删除临时会话目录
-	admin.sessions.CloseAll()
-	if createdSessionDir {
-		os.RemoveAll(renv.SessionDir)
-	}
 	os.Remove(renv.AdminSock)
 	// 退出前补出被抑制重复的汇总行，否则计数丢失。
 	flushLog()

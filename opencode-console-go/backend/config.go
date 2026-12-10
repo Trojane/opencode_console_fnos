@@ -198,15 +198,13 @@ type RuntimeEnv struct {
 	// 凭据必须写在 opencode 真正读的那个文件上，否则登录会「成功但 opencode 说没登录」。
 	// 其余 `<home>/.opencode/...`（profiles、备份包）仍按 Home 拼：备份包的条目名就是 `.opencode`，
 	// 改它等于改备份格式，目前没有理由动。为空时调用方回退 `<Home>/.opencode`。
-	OpencodeHome  string
-	PnpmHome      string
-	Lang          string
-	QuickCmdsFile string // 终端快捷指令持久化文件路径（DataDir/quickcmds.json）
-	SessionDir    string // 终端会话临时镜像目录（DataDir/terminal-sessions，停止时整目录清除）
+	OpencodeHome string
+	PnpmHome     string
+	Lang         string
 	// OpencodeEnvFile 是设置页「自定义环境变量」的持久化文件（DataDir/opencode-env.json：
 	// 变量名明文，变量值逐条 AES-256-GCM 密文，见 opencode_env.go）。
 	OpencodeEnvFile string
-	// MasterKey / MasterKeyFile：快捷指令「命令内容」加密用的主密钥（见 secret.go）。
+	// MasterKey / MasterKeyFile：账号库与自定义环境变量加密用的主密钥（见 secret.go）。
 	// MasterKey 来自 OPENCODE_MASTER_KEY（外部注入，优先），它不是路径而是密钥本身——
 	// 「不让密钥与密文同放」靠它；MasterKeyFile 恒为 DataDir/master.key（缺失时自动生成 0600），
 	// 与其它后端自产文件一样只跟着 DataDir 走（AGENTS.md 规则 2）。
@@ -260,11 +258,6 @@ func loadRuntimeEnv() RuntimeEnv {
 	if opencodeHome == "" && home != "" {
 		opencodeHome = filepath.Join(home, ".opencode")
 	}
-	// 快捷指令与终端会话目录都属于终端功能：无终端构建（-tags noterminal）里两者都是
-	// 空串，启动/退出流程因此不会创建或删除会话目录（见 terminal_enabled.go /
-	// terminal_disabled.go）。
-	quickCmdsFile := quickCmdsFileFor(dataDir)
-	sessionDir := sessionDirFor(dataDir)
 	return RuntimeEnv{
 		DataDir:           dataDir,
 		ConfigFile:        filepath.Join(dataDir, "config.json"),
@@ -287,8 +280,6 @@ func loadRuntimeEnv() RuntimeEnv {
 		OpencodeHome:      opencodeHome,
 		PnpmHome:          os.Getenv("PNPM_HOME"),
 		Lang:              os.Getenv("TRIM_SYS_LANGUAGE"),
-		QuickCmdsFile:     quickCmdsFile,
-		SessionDir:        sessionDir,
 		OpencodeEnvFile:   filepath.Join(dataDir, opencodeEnvFileName),
 		// 主密钥：优先 OPENCODE_MASTER_KEY（外部注入的 32 字节 base64/hex），
 		// 否则用数据目录里的 master.key（缺失时自动生成 0600）。

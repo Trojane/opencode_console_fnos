@@ -229,8 +229,6 @@ func deriveAuditAction(method, p string) string {
 		return "account.login.cancel"
 	case method == http.MethodPost && p == "/api/account/logout":
 		return "account.logout"
-	case strings.HasPrefix(p, "/api/terminal/"):
-		return "terminal." + strings.Trim(strings.TrimPrefix(p, "/api/terminal/"), "/")
 	}
 	return strings.ToLower(method) + " " + strings.TrimPrefix(p, "/api/")
 }

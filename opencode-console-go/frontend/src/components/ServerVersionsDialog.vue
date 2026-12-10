@@ -4,9 +4,7 @@ import { api, type OpencodeVersionEntry, type ServerVersions } from '@/serverapi
 import { uiErrText, uiText, useI18n } from '@/composables/useI18n'
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock'
 import { useDialogA11y } from '@/composables/useDialogA11y'
-import { useHideAlphaVersions, setHideAlpha } from '@/composables/useHideAlphaVersions'
 import { useReleaseNotes } from '@/composables/useReleaseNotes'
-import { visibleVersions } from '@/utils/versionFilter'
 import DialogCloseButton from '@/components/DialogCloseButton.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import GithubIconLink from '@/components/GithubIconLink.vue'
@@ -80,20 +78,8 @@ function isInstalling(version: string): boolean {
   return installing.value && install.value?.version === version
 }
 
-// 「隐藏alpha」是纯浏览器偏好（localStorage，默认显示）。只藏**本地用不着**的 alpha：
-// 已装 / 使用中 / 正在下载的照旧留在列表里，否则用户看不到自己在跑的那一版、
-// 也没法切走或删掉它；列表里版本号最高的那一版（红点判定基准，见后端 refreshOpencodeStatus）
-// 同样保留，否则「有更新」的红点会指向一个被藏起来的行、连下载入口都没有
-// （规则见 utils/versionFilter.ts，有回归测试）。放在 installing 之后：这里要复用它们。
-const hideAlpha = useHideAlphaVersions()
-const hideAlphaModel = computed({
-  get: () => hideAlpha.value,
-  set: (v: boolean) => setHideAlpha(v),
-})
-
-const rows = computed<OpencodeVersionEntry[]>(() =>
-  visibleVersions(allRows.value, hideAlpha.value, [installing.value ? install.value?.version ?? '' : '', latestVersion.value]),
-)
+// 版本列表全部展示（包含 alpha）；不再提供「隐藏 alpha」开关。
+const rows = computed<OpencodeVersionEntry[]>(() => allRows.value)
 
 // 阶段文案：把后端阶段翻成用户看得懂的一句话。
 const installPhaseText = computed(() => {
@@ -201,22 +187,8 @@ const {
           <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mb-4 leading-relaxed">{{ t('opencode_ver_dialog_desc') }}</p>
           <p class="text-xs text-ink-faint dark:text-[#8A9BB2] -mt-2 mb-4 leading-relaxed">{{ t('opencode_ver_list_hint', { n: RECENT_VERSION_LIMIT }) }}</p>
 
-          <!-- 左：隐藏 alpha（标签在前、圆形勾选在后；纯浏览器偏好，默认显示）；右：刷新入口。
-               版本列表来源那句已去掉 —— 镜像源在设置页可见。 -->
-          <div class="flex items-center justify-between gap-3 mb-3">
-            <label
-              class="flex items-center gap-1.5 cursor-pointer select-none text-xs text-ink-faint dark:text-[#8A9BB2]"
-              :title="t('opencode_ver_hide_alpha_hint')"
-            >
-              <input v-model="hideAlphaModel" type="checkbox" class="sr-only peer">
-              <span>{{ t('opencode_ver_hide_alpha') }}</span>
-              <span
-                class="w-4 h-4 shrink-0 rounded-full border border-line dark:border-[#2E3A4E] flex items-center justify-center text-transparent peer-checked:bg-brand peer-checked:border-brand peer-checked:text-brand-fg transition-colors"
-                aria-hidden="true"
-              >
-                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-              </span>
-            </label>
+          <!-- 刷新入口。版本列表来源那句已去掉 —— 镜像源在设置页可见。 -->
+          <div class="flex items-center justify-end gap-3 mb-3">
             <button
               class="g-btn-secondary h-7 px-2.5 text-xs"
               :disabled="loading || installing"
@@ -234,7 +206,7 @@ const {
             {{ t('opencode_ver_loading') }}
           </div>
           <div v-else-if="rows.length === 0" class="py-6 text-center text-sm text-ink-faint dark:text-[#8A9BB2]">
-            {{ allRows.length > 0 ? t('opencode_ver_hide_alpha_empty') : t('opencode_ver_empty') }}
+            {{ t('opencode_ver_empty') }}
           </div>
 
           <div v-else class="border border-[#D9E2DF] dark:border-[#222C3D] rounded-lg divide-y divide-[#D9E2DF] dark:divide-[#222C3D] max-h-80 overflow-auto">

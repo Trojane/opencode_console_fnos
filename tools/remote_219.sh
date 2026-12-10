@@ -44,7 +44,11 @@ case ${1:-} in
     # 构建产物不同步：219 上的 app/bin、embed、.tools 由设备自己编译生成。
     # 以前把 Windows 侧留下的旧 app/bin/opencode-console 同步过去，再用
     # --skip-backend 打包，导致 1.3.2 的包里装的是 1.2.1 的二进制。
-    sshpass -e rsync -az --exclude node_modules --exclude dist \
+    # --delete：本地删掉的文件（如被移除的 terminal.go）必须在设备上同步删掉，
+    # 否则残留源码会被编译进包。被 --exclude 的构建产物（app/bin、embed、.tools、
+    # node_modules、dist、*.fpk）不受 --delete 影响。
+    sshpass -e rsync -az --delete --exclude node_modules --exclude dist \
+      --include 'opencode-console-go/backend/embed' \
       --include 'opencode-console-go/backend/embed/.gitkeep' \
       --exclude 'opencode-console-go/backend/embed/*' \
       --exclude 'opencode-console-fpk/app/bin/opencode-console' \

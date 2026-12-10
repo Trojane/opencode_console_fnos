@@ -60,14 +60,13 @@
 | `config.go` | 配置读写与默认值、环境变量覆盖、迁移 |
 | `opencode_env.go` | 自定义环境变量的持久化与保留名校验 |
 | `quickcmds.go` / `secret.go` | 快捷命令（加密存储）与主密钥 |
-| `terminal*.go` | Web 终端（`-tags noterminal` 整体剔除） |
 | `logging.go` | 统一日志出口（文件 + stdout，带 tag 与 ANSI 处理） |
 | `uimsg.go` | 面向用户的错误/提示：`code` + `params`，前端按 code 取文案 |
 | `fnos.go` / `visitors.go` / `install.go` / `recover.go` | 飞牛 API、访客、node-pty 安装、panic 兜底 |
 
 ### 前端结构（`opencode-console-go/frontend/src/`）
 
-- `views/`：页面（`OverviewView` 概览、`OcSettingsView` opencode 设置、`SettingsView` 控制台设置、`DirectoriesView` 目录、`TerminalView` 终端、`LogView` 日志），`ViewSwitcher.vue` 按 `?view=` 切页。
+- `views/`：页面（`OverviewView` 概览、`OcSettingsView` opencode 设置、`SettingsView` 控制台设置、`DirectoriesView` 目录、`LogView` 日志），`ViewSwitcher.vue` 按 `?view=` 切页。
 - `components/`：对话框与卡片，按域分子目录（`account/`、`directories/`、`overview/`、`providers/`）。
 - `serverapi/index.ts`：**唯一的后端接口出口**，所有 `fetch` 都在这里。
 - `composables/`：`useI18n.ts`（中英成对）、`useEventStream.ts`（SSE 重连）、其余小工具。
@@ -105,7 +104,7 @@
 
 - `backend/server.go`：`runNpmInstall`（npm 参数）、`opencodePlatformPkg`（平台包名）、`linkPlatformBinary`（落二进制）、`syncOpencodeShim`（稳定入口）、`Switch`（切版本）；
 - 前端 `components/ServerVersionsDialog.vue` + `UpdateSection.vue`；
-- 运行时路径变了要同步 `opencode_manager.go` 的 `buildEnv` 与 `terminal.go` 的 `terminalEnv`。
+- 运行时路径变了要同步 `opencode_manager.go` 的 `buildEnv`。
 
 ### 改代理 / 子路径相关
 
@@ -260,7 +259,7 @@ npm run check       # 三个一起
 
 ### 运行时
 
-- opencode 的路径只通过两处暴露：`opencode_manager.go` 的 `buildEnv`（当前版本 `node_modules/.bin`）与 `terminal.go` 的 `terminalEnv`（稳定 shim）。**不写系统 PATH**，所以外部进程（如 magpie）默认找不到控制台装的 opencode。
+- opencode 的路径只通过 `opencode_manager.go` 的 `buildEnv` 暴露（当前版本 `node_modules/.bin`）。**不写系统 PATH**，所以外部进程（如 magpie）默认找不到控制台装的 opencode。
 - 回环地址（`localhost` / `127.0.0.0/8` / `::1`）必须直连，见 `httpclient.go` 的 `outboundTransport`；别把本机调用绕到代理上。
 - 工作目录必须显式配置，且绝不回退到应用安装目录（`/volx/@appcenter/...` 是只读代码目录）。
 - 数据目录 `var` 是符号链接，`rm -rf "$TRIM_PKGVAR"` 删不掉真实数据（见 `docs/开发踩坑记录.md` 第 13 条）。

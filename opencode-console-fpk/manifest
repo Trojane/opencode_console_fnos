@@ -1,5 +1,5 @@
 appname=fun.baozai.oc
-version=1.3.3
+version=1.3.4
 display_name=OpenCode 控制台
 desc=在飞牛 NAS 上安装和管理 opencode：版本下载与切换、服务启停、手机扫码配对与公网访问、共享目录授权、实时日志与监控、数据备份与恢复。
 source=thirdparty

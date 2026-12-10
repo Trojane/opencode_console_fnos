@@ -30,7 +30,7 @@ const remotePending = ref(false)
 
 const pair = ref<PairResult | null>(null)
 const pairing = ref(false)
-// 页面切走时 ViewSwitcher 会销毁非终端页；把最近一次配对结果放进 sessionStorage，
+// 页面切走时 ViewSwitcher 会销毁当前页；把最近一次配对结果放进 sessionStorage，
 // 回来时（或同一次会话内刷新后）还能看到同一个二维码，而不是重新生成。
 const PAIR_CACHE_KEY = 'oc-pair-cache'
 function savePairCache(p: PairResult) {

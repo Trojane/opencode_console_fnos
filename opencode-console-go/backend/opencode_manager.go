@@ -23,7 +23,7 @@ import (
 // OpencodeManager owns the opencode process lifecycle. Started opencode keeps the ports that
 // were active at launch-time; changing them requires a full stop first.
 type OpencodeManager struct {
-	mu        sync.Mutex
+	mu sync.Mutex
 	// projectMu 串行化 opencode 项目归档的读改写，避免两次工作目录切换同时
 	// 打开同一个 SQLite 文件时互相覆盖。
 	projectMu sync.Mutex
@@ -36,7 +36,7 @@ type OpencodeManager struct {
 	// 一键配对用它判断「配置已开启远程访问、但进程还是普通模式」——这种状态必须
 	// 重启一次才可能拿到 https 地址，否则配对只能给局域网地址。
 	remoteAtStart bool
-	renv             *RuntimeEnv
+	renv          *RuntimeEnv
 	// crypt 是「自定义环境变量」文件的解密器（见 opencode_env.go），由 main 在
 	// loadCryptor 之后注入。**可能为 nil**：主密钥不可用时进程照常启动，
 	// buildEnv 跳过自定义变量并记一条 WARN，绝不退化成读明文。
@@ -1240,8 +1240,7 @@ func (m *OpencodeManager) buildEnv() []string {
 	// @opencode/cli-subprocess-local 的 terminalEnvironment，再由
 	// opencode-api-terminal-controller 的 resolveShell 取用）；平台以服务账号启动
 	// 控制台时 SHELL 是 nologin，opencode 的终端页会直接跑成 "This account is
-	// currently not available."。控制台自己的终端早已固定 /bin/bash（见
-	// terminal.go 的 terminalEnv），这里让 opencode 与它保持一致。
+	// currently not available."。控制台也统一给 opencode 固定 /bin/bash。
 	// SHELL 不在 opencode 的凭据清洗名单里，所以工具子进程也会正常继承它。
 	set("SHELL=", "/bin/bash")
 	if m.renv.PnpmHome != "" {
@@ -1643,6 +1642,7 @@ func (m *OpencodeManager) Status() map[string]interface{} {
 }
 
 func (m *OpencodeManager) setStarted(t time.Time) { m.startedAt = t }
+
 // --- 陈旧的 opencode 写锁清理 ---
 
 // profileLockCandidates 返回会顺带清理的 opencode 写锁路径。
@@ -1716,6 +1716,7 @@ func (m *OpencodeManager) cleanStaleProfileLocks() int {
 	}
 	return cleaned
 }
+
 // selectedOpencodeVersion 返回当前选中的 opencode 版本（配置里的版本号，且该版本确实装着）；
 // 未安装/未选中任何版本时返回空串。
 func (m *OpencodeManager) selectedOpencodeVersion() string {

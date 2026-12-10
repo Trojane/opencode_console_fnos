@@ -2,7 +2,7 @@
 // 落到三个全局量上：
 //
 //	html[data-kb]（属性）：键盘弹起时存在。style.css 据此隐藏移动端底部导航栏、把底部
-//	  预留（--bottom-nav-h）归零，并把终端页高度切成 --vv-h；
+//	  预留（--bottom-nav-h）归零，并
 //	--kb-inset（CSS 变量，px）：被键盘遮住的高度（只在「布局视口不随键盘收缩」的浏览器里
 //	  非零），主内容区据此预留底部空间；
 //	--vv-h（CSS 变量，px）：键盘弹起时的可视视口高度，即键盘顶边以上的全部可用空间。
@@ -36,8 +36,7 @@ let active = 0
 let baseline = 0
 let lastWidth = 0
 
-// editableFocused 报告当前是否聚焦在会唤起软键盘的控件上（含终端里 xterm 的隐藏
-// textarea 与粘贴用的临时 textarea）。
+// editableFocused 报告当前是否聚焦在会唤起软键盘的控件上。
 function editableFocused(): boolean {
   const el = document.activeElement as HTMLElement | null
   if (!el) return false

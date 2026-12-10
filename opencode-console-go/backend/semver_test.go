@@ -11,9 +11,9 @@ import "testing"
 
 func TestParseSemVersion(t *testing.T) {
 	cases := []struct {
-		in   string
-		ok   bool
-		ver  semVersion
+		in  string
+		ok  bool
+		ver semVersion
 	}{
 		{"1.2.3", true, semVersion{major: 1, minor: 2, patch: 3}},
 		{"v1.2.3", true, semVersion{major: 1, minor: 2, patch: 3}},
@@ -89,7 +89,7 @@ func TestStyleFromVersionBoundaries(t *testing.T) {
 		{"2.0.3", providerStyleAISDK},
 		{"1.9.0", providerStyleAISDK},
 		{"2.2.0-rc.1", providerStyleAISDK}, // 预发布低于同版本稳定版
-		{"", ""},                          // 解析失败返回空串，由调用方兜底
+		{"", ""},                           // 解析失败返回空串，由调用方兜底
 		{"not-a-version", ""},
 	}
 	for _, c := range cases {
