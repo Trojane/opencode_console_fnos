@@ -125,6 +125,15 @@ func adoptLegacyEnv() {
 }
 
 func main() {
+	// `opencode-console --version`：只打印构建时注入的版本号后退出。
+	// 打包脚本用它校验包里的二进制确实来自当前 manifest —— 曾经因为共享目录里
+	// 留着旧的 app/bin/opencode-console 且用 --skip-backend 打包，1.3.2 的包里
+	// 装的是 1.2.1 的二进制（关于页/日志都显示 1.2.1），这个开关就是为了让这类
+	// 版本错配在构建阶段直接报错，而不是等用户装上才发现。
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println(consoleVersion)
+		return
+	}
 	adoptLegacyEnv()
 	renv := loadRuntimeEnv()
 

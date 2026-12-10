@@ -6,7 +6,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 # 诊断日志：卸载后重装前可以用 SSH 看这个文件，确认脚本收到了什么。
 # （/tmp 在重启后清空，仅用于排查当次卸载。）
-LOG_FILE="/tmp/opencodeconsole-uninstall.log"
+#
+# 文件名带 uid：平台用应用用户执行本脚本，而 /tmp 里可能残留别的用户早先建的
+# 644 日志。以前固定用同一个文件名，追加失败时 `2>>"$LOG_FILE"` 会让 bash
+# **跳过整条命令** —— rm -rf 因此从未执行，选择「删除全部」却什么都没删。
+LOG_FILE="/tmp/opencodeconsole-uninstall-$(id -u).log"
 log() { echo "$(date '+%F %T') $*" >> "$LOG_FILE" 2>/dev/null || true; }
 
 # 卸载向导字段：wizard/uninstall 的 field=remove_data，取值 keep|remove|backup。
@@ -85,7 +89,7 @@ do
         log "keep '$entry' (legacy default backup dir)"
         continue
       fi
-      rm -rf -- "$entry" 2>>"$LOG_FILE"
+      rm -rf -- "$entry" 2>/dev/null && log "removed '$entry'" || log "remove failed: '$entry'"
     done
     # 数据目录本身与 var 符号链接都保留（重装后备份仍在原路径可读）。
     log "backup mode done: kept '$BACKUP_PATH'"
@@ -93,13 +97,24 @@ do
   fi
 
   log "remove cand='$cand' real='$real'"
-  rm -rf -- "$real" 2>>"$LOG_FILE"
-  rc=$?
-  # 链接本身也删掉；平台重装时会按需重建。
-  if [ -L "$cand" ]; then
-    rm -f -- "$cand" 2>>"$LOG_FILE"
-  fi
-  log "remove done rc=$rc exists=$([ -e "$real" ] && echo yes || echo no)"
+  # 只删数据目录里的内容：目录本身在 /volx/@appdata 下（父目录 root 所有），
+  # 以应用用户身份删不掉；删它只会让 rc=1，看起来像「删除失败」。
+  # 逐个删子项还有个好处：不依赖 `rm -rf "$real"` 的顶层删除动作，
+  # 任何一项失败都不影响其它项。
+  failed=0
+  for entry in "$real"/* "$real"/.[!.]* "$real"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    if rm -rf -- "$entry" 2>/dev/null; then
+      :
+    else
+      failed=$((failed + 1))
+      log "remove failed: '$entry'"
+    fi
+  done
+  # 链接本身也删掉；平台重装时会按需重建（root 建的链接删不掉也不影响）。
+  [ -L "$cand" ] && rm -f -- "$cand" 2>/dev/null
+  left=$(find "$real" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d '[:space:]')
+  log "remove done failed=$failed left=$left exists=$([ -e "$real" ] && echo yes || echo no)"
 done
 
 # 旧版本（<= 2.2.4）把 opencode 的 HOME 放在数据共享目录里（TRIM_DATA_SHARE_PATHS）。
@@ -133,8 +148,8 @@ for sh in $LEGACY_DIRS; do
         ;;
     esac
     log "remove legacy '$target' -> '$real'"
-    rm -rf -- "$real" 2>>"$LOG_FILE"
-    [ -L "$target" ] && rm -f -- "$target" 2>>"$LOG_FILE"
+    rm -rf -- "$real" 2>/dev/null && log "removed legacy '$real'" || log "remove legacy failed: '$real'"
+    [ -L "$target" ] && rm -f -- "$target" 2>/dev/null
   done
 done
 

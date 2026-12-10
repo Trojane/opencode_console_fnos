@@ -92,6 +92,22 @@ else
   echo "== 跳过后端编译"
 fi
 
+# 版本一致性校验：包里的二进制必须就是 manifest 的版本。共享目录里 app/bin 是构建
+# 产物，可能被 Windows 侧的旧文件覆盖；--skip-backend 时尤其危险（1.3.2 的包里装过
+# 1.2.1 的二进制，就是 rsync 把本地旧产物同步上来后直接打包导致的）。
+BIN="$FPK/app/bin/opencode-console"
+if [ ! -x "$BIN" ]; then
+  echo "!! 缺少 $BIN（去掉 --skip-backend 重新编译）" >&2
+  exit 1
+fi
+binver=$("$BIN" --version 2>/dev/null | head -1 | tr -d '[:space:]')
+if [ "$binver" != "$version" ]; then
+  echo "!! 包内二进制版本 '$binver' 与 manifest '$version' 不一致" >&2
+  echo "   app/bin/opencode-console 可能是旧产物；去掉 --skip-backend 重编，或先删掉该文件。" >&2
+  exit 1
+fi
+echo "-- 二进制版本 $binver"
+
 echo "== 同步 appname 派生配置"
 python3 "$REPO/tools/sync_ui_config.py" --root "$FPK"
 

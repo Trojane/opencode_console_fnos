@@ -41,7 +41,15 @@ npm_config_cache=/vol1/1000/workspace/.tools/npm-cache GOPROXY=https://goproxy.c
 case ${1:-} in
   sync)
     shift
+    # 构建产物不同步：219 上的 app/bin、embed、.tools 由设备自己编译生成。
+    # 以前把 Windows 侧留下的旧 app/bin/opencode-console 同步过去，再用
+    # --skip-backend 打包，导致 1.3.2 的包里装的是 1.2.1 的二进制。
     sshpass -e rsync -az --exclude node_modules --exclude dist \
+      --include 'opencode-console-go/backend/embed/.gitkeep' \
+      --exclude 'opencode-console-go/backend/embed/*' \
+      --exclude 'opencode-console-fpk/app/bin/opencode-console' \
+      --exclude 'opencode-console-fpk/.tools/' \
+      --exclude 'opencode-console-fpk/*.fpk' \
       -e "ssh ${SSH_OPTS[*]}" "$LOCAL/" "$USER@$HOST:$REMOTE/" \
       2>&1 | grep -v 'Could not chdir to home directory' || true
     echo "== 已同步到 $HOST:$REMOTE"

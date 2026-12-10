@@ -241,6 +241,7 @@ npm run check       # 三个一起
 - **共享目录写入的文件权限是 `000`**：Windows 经 SMB 建的文件/目录一律 `----------`（`/vol1` 是 btrfs `trimacl`，`umask` 改不动）。`build_on_device.sh` 开头会 `chmod -R u+rwX`，并且给 `app/bin/*`、`cmd/*`、`build.sh` 补 `chmod +x`。手工跑 fnpack 前必须自己补，否则报 `.tools/fnpack: permission denied`。
 - **不要在共享目录里共用 `node_modules`**：Windows 装的是 win32 原生二进制（esbuild/rollup），Linux 上跑不了，反之亦然。设备上的 `node_modules` 由设备自己 `npm ci` 生成（198MB），Windows 侧不要再往里装。
 - `manifest` 的 `platform` 由打包器按目标架构覆盖，源码里固定 `platform=x86`；**不要**为了出 arm 包去改源码里的这一行。
+- `opencode-console-fpk/app/bin/opencode-console` 是**构建产物**，不要从本地同步到设备：`tools/remote_219.sh sync` 已排除它、`backend/embed/*`、`.tools/` 与 `*.fpk`。用 `--skip-backend` 前，`tools/build_on_device.sh` 会执行 `bin/opencode-console --version` 与 manifest 比对，不一致直接失败（1.3.2 就发生过包里装 1.2.1 二进制的事故）。
 - `maintainer` / `distributor` 在应用中心是**纯文本渲染**，填 URL 会原样显示成链接。只写名字。
 - `fnpack build` 会重写 `manifest`（`key = value` 带空格、`changelog` 包成 `"""…"""`、追加 `checksum = <md5(app.tgz)>`），所以包里的 `manifest` 和仓库里的长得不一样属正常。
 - `wizard/install` 不能是空数组（应用中心报「数据包不完整」），本项目直接不放这个文件。

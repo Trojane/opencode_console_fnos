@@ -217,8 +217,12 @@ start() {
 }
 
 stop() {
-  if command -v curl >/dev/null 2>&1 && is_alive; then
-    curl -fsS -X POST "http://127.0.0.1:${CONSOLE_PORT}${GATEWAY_PREFIX}/api/opencode/stop" >/dev/null 2>&1 || true
+  # 先请控制台自己停 opencode：控制台进程才有 opencode 的 PID/权限，而且能走
+  # graceful stop。必须走 **admin unix socket**，不能走反代 TCP 端口 ——
+  # 那个端口只转发 opencode，/app/.../api/opencode/stop 会被它当成 opencode
+  # 的接口返回 405，等于没停。
+  if command -v curl >/dev/null 2>&1 && [ -S "$ADMIN_SOCK" ]; then
+    curl -fsS --unix-socket "$ADMIN_SOCK" -X POST "http://localhost/api/opencode/stop" >/dev/null 2>&1 || true
   fi
   kill_pid_file
   kill_orphan_opencode
