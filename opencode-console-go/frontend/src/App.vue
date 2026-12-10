@@ -170,7 +170,7 @@ onMounted(() => {
   }
   // 侧栏折叠偏好的存储键要带安装实例 ID：卸载「删除全部」后重装 = 新实例 = 默认展开。
   api.settings()
-    .then((p) => applySidebarInstance(p.uiInstance || ''))
+    .then((p) => applySidebarInstance(p.uiInstance || '', !!p.uiInheritPrefs))
     .catch(() => {})
   // 顶栏「有新版本」：首次拉一次，之后由 UpdateSection 检查/加载后广播事件更新。
   void loadUpdateBadge()

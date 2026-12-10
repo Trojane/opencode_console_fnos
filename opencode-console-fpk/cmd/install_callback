@@ -11,6 +11,12 @@ mkdir -p "$VARDIR" "$APPDIR/versions"
 # 升级 / 保留数据重装则沿用同一个 ID，用户偏好继续有效。
 UI_INSTANCE_FILE="$VARDIR/ui-instance"
 if [ ! -s "$UI_INSTANCE_FILE" ]; then
+  # 生成 ID 前先看数据目录里有没有旧配置：有 = 升级 / 保留数据重装，允许前端把
+  # 1.3.5 及更早版本的无实例键（sidebar-collapsed）迁移过来；没有 = 卸载删光后
+  # 重装，默认展开，不继承旧浏览器偏好。
+  if [ -f "$VARDIR/config.json" ] || [ -d "$VARDIR/opencode_client" ]; then
+    : > "$VARDIR/ui-inherit-prefs" 2>/dev/null || true
+  fi
   ui_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '\r\n')
   [ -n "$ui_id" ] || ui_id="$(date +%s)-$$"
   printf '%s\n' "$ui_id" > "$UI_INSTANCE_FILE" 2>/dev/null || true

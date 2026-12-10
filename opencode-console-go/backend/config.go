@@ -254,6 +254,10 @@ func dataPath(elem ...string) string {
 // 继承；升级 / 保留数据重装则 ID 不变，偏好保留。
 const uiInstanceFileName = "ui-instance"
 
+// uiInheritPrefsFileName 是「允许继承旧版 localStorage 偏好」的标记（DataDir/ui-inherit-prefs）。
+// 只有升级 / 保留数据重装、且在生成 ui-instance 前发现旧配置时才写；卸载删光后重装没有它。
+const uiInheritPrefsFileName = "ui-inherit-prefs"
+
 // uiInstanceID 读取安装实例 ID；文件不存在（旧版本升级、安装脚本没跑到）时返回空串，
 // 前端按「默认展开」处理。
 func uiInstanceID(renv *RuntimeEnv) string {
@@ -265,6 +269,16 @@ func uiInstanceID(renv *RuntimeEnv) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// uiInheritPrefs 报告是否是「保留旧数据」的升级 / 重装：前端据此把旧版无实例的
+// localStorage 偏好迁移到当前 ui-instance，避免升级把用户的侧栏折叠状态重置。
+func uiInheritPrefs(renv *RuntimeEnv) bool {
+	if renv == nil || strings.TrimSpace(renv.DataDir) == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(renv.DataDir, uiInheritPrefsFileName))
+	return err == nil
 }
 
 func loadRuntimeEnv() RuntimeEnv {

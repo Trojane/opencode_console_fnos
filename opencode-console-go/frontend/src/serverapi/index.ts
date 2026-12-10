@@ -288,6 +288,8 @@ export interface SettingsPayload {
   // 安装实例 ID（数据目录里的 ui-instance；卸载「删除全部」会重新生成）。
   // 前端用它给 localStorage 偏好分代，重装后不会继承旧实例的折叠状态。
   uiInstance?: string
+  // 升级 / 保留数据重装：允许把旧版无实例的 localStorage 偏好迁移到当前实例。
+  uiInheritPrefs?: boolean
 }
 
 // 更新检测结果（目前只有 opencode 服务一份）

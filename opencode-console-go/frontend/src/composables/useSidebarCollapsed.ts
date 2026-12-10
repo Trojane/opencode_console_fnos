@@ -58,8 +58,12 @@ function removeOtherInstanceKeys(keep: string) {
 }
 
 // 模块级共享：App 的侧栏与 main 留白必须看到同一份值。
+// 没有「上次实例」时（首次打开 1.3.7、或从 1.3.5 升级）先用旧版固定键兜个底，
+// 后端返回 uiInheritPrefs 后再决定是否正式继承；删光数据重装最终会回到展开。
 const lastInstance = read(LAST_INSTANCE_KEY) || ''
-const collapsed = ref(lastInstance ? read(KEY_PREFIX + lastInstance) === '1' : false)
+const collapsed = ref(
+  lastInstance ? read(KEY_PREFIX + lastInstance) === '1' : read(LEGACY_KEY) === '1'
+)
 let instance = lastInstance
 
 /** 当前加载到的安装实例 ID（仅用于拼存储键；空串表示后端还没返回）。 */
@@ -71,20 +75,20 @@ export function useSidebarCollapsed() {
  * App 启动拿到 /api/settings 的 uiInstance 后调用：
  * 切换到这个安装实例对应的偏好。同一实例重复调用是空操作。
  */
-export function applySidebarInstance(id: string) {
+export function applySidebarInstance(id: string, inheritLegacy = false) {
   const next = (id || '').trim()
-  if (!next || next === instance) return
+  if (!next || next === instance) {
+    if (next) remove(LEGACY_KEY)
+    return
+  }
   instance = next
   write(LAST_INSTANCE_KEY, next)
   removeOtherInstanceKeys(next)
 
-  // 旧版（1.3.5）用的是不带实例的键：只清掉，不继承 —— 无法判断它属于
-  // 「保留数据的升级」还是「删光数据后的重装」，按用户预期以展开为准。
-  remove(LEGACY_KEY)
-
   const stored = read(KEY_PREFIX + next)
   if (stored !== null) {
     collapsed.value = stored === '1'
+    remove(LEGACY_KEY)
     return
   }
   // 设置接口返回前用户已经点过折叠：把那次操作带进新实例。
@@ -93,9 +97,19 @@ export function applySidebarInstance(id: string) {
     collapsed.value = pending === '1'
     write(KEY_PREFIX + next, pending)
     remove(PENDING_KEY)
+    remove(LEGACY_KEY)
     return
   }
-  collapsed.value = false
+  // 升级 / 保留数据重装：把 1.3.5 的无实例键迁移到当前实例，升级不改折叠状态。
+  // 删光数据重装没有这个标记，旧键直接丢弃（默认展开）。
+  const legacy = read(LEGACY_KEY)
+  if (inheritLegacy && (legacy === '1' || legacy === '0')) {
+    collapsed.value = legacy === '1'
+    write(KEY_PREFIX + next, legacy)
+  } else {
+    collapsed.value = false
+  }
+  remove(LEGACY_KEY)
 }
 
 export function setSidebarCollapsed(value: boolean) {
