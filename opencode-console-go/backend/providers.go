@@ -1041,17 +1041,28 @@ func (m *AdminMux) detectStyleFromOpencode() string {
 
 // providerRuntimeEntry 是运行中 opencode `GET /api/provider` 返回的一条供应商，
 // 只保留与界面相关的字段（内置条目字段很多，多余的原样忽略）。
+//
+// 2.4.x 的 /api/provider **只给供应商，不给模型**（模型在 /api/model，见
+// providerRuntimeModel）；Models 字段是更早版本的口径，保留兼容。
 type providerRuntimeEntry struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Source  string `json:"source"`
-	Package string `json:"package"`
-	Env     struct {
+	ID            string `json:"id"`
+	IntegrationID string `json:"integrationID"`
+	Name          string `json:"name"`
+	Source        string `json:"source"`
+	Package       string `json:"package"`
+	Activation    string `json:"activation"`
+	Env           struct {
 		APIKey string `json:"apiKey"`
 	} `json:"env"`
 	Options struct {
+		APIKey  string `json:"apiKey"`
 		BaseURL string `json:"baseURL"`
 	} `json:"options"`
+	// Settings 是 2.4.x 的写法：密钥与地址都在这里（不是 env/options）。
+	Settings struct {
+		APIKey  string `json:"apiKey"`
+		BaseURL string `json:"baseURL"`
+	} `json:"settings"`
 	Models []struct {
 		ID         string `json:"id"`
 		Name       string `json:"name"`
@@ -1064,6 +1075,69 @@ type providerRuntimeEntry struct {
 			CacheWrite float64 `json:"cache_write"`
 		} `json:"cost"`
 	} `json:"models"`
+}
+
+// providerRuntimeModel 是运行中 opencode `GET /api/model` 返回的一条模型。
+//
+// 这个接口才是「别处添加的模型」的真正来源：它汇总了配置文件、`opencode auth login`、
+// 环境变量与内置供应商最终加载出来的全部模型（2.4.x 的 /api/provider 只有供应商）。
+// cost 在该接口里是**数组**（tiered pricing，按 token 量分层），这里只取第一档；
+// 更早版本可能是单个对象，两种都认。
+type providerRuntimeModel struct {
+	ID         string `json:"id"`
+	ModelID    string `json:"modelID"`
+	ProviderID string `json:"providerID"`
+	Name       string `json:"name"`
+	Enabled    *bool  `json:"enabled"`
+	// Compatibility 里的 reasoningField 表示该模型通过哪个字段回推理内容，
+	// 非空即说明是推理模型（2.4.x 的 capabilities 里没有 reasoning 字段）。
+	Compatibility struct {
+		ReasoningField string `json:"reasoningField"`
+	} `json:"compatibility"`
+	Capabilities struct {
+		Input      []string `json:"input"`
+		Reasoning  bool     `json:"reasoning"`
+		Attachment bool     `json:"attachment"`
+	} `json:"capabilities"`
+	// Variants 是推理档位（low / high / ...），settings.reasoningEffort 是发给 API 的值。
+	Variants []struct {
+		ID       string `json:"id"`
+		Settings struct {
+			ReasoningEffort string `json:"reasoningEffort"`
+		} `json:"settings"`
+	} `json:"variants"`
+	Limit struct {
+		Context int64 `json:"context"`
+		Output  int64 `json:"output"`
+	} `json:"limit"`
+	Cost json.RawMessage `json:"cost"`
+}
+
+// providerRuntimeCost 是 /api/model 里 cost 的一档（USD / 每百万 token）。
+type providerRuntimeCost struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+	Cache  struct {
+		Read  float64 `json:"read"`
+		Write float64 `json:"write"`
+	} `json:"cache"`
+}
+
+// parseRuntimeCost 解析 cost：2.4.x 是数组（取第一档），旧版本可能是单个对象。
+func parseRuntimeCost(raw json.RawMessage) providerRuntimeCost {
+	if len(raw) == 0 {
+		return providerRuntimeCost{}
+	}
+	var tiers []providerRuntimeCost
+	if err := json.Unmarshal(raw, &tiers); err == nil {
+		if len(tiers) > 0 {
+			return tiers[0]
+		}
+		return providerRuntimeCost{}
+	}
+	var one providerRuntimeCost
+	_ = json.Unmarshal(raw, &one)
+	return one
 }
 
 // fetchRuntimeProviders 读运行中 opencode 实际加载的供应商列表。
@@ -1100,6 +1174,41 @@ func (m *AdminMux) fetchRuntimeProviders() []providerRuntimeEntry {
 	return payload.Data
 }
 
+// fetchRuntimeModels 读运行中 opencode 实际加载的模型列表（GET /api/model）。
+//
+// 它与 /api/provider 是两条线：/api/provider 只给供应商与包名（2.4.x 起不再带
+// models），模型全靠这个接口。来源包括配置文件、`opencode auth login`、环境变量与
+// 内置供应商 —— 也就是用户说的「通过其他方式添加的模型」。
+// 未运行 / 旧版本没有该接口时返回 nil，合并逻辑自动退回只读供应商。
+func (m *AdminMux) fetchRuntimeModels() []providerRuntimeModel {
+	if m.opencode == nil || !m.opencode.Running() {
+		return nil
+	}
+	resp, err := m.ocAPICall(http.MethodGet, "/api/model", nil)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil
+	}
+	var payload struct {
+		Data []providerRuntimeModel `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		var arr []providerRuntimeModel
+		if err := json.Unmarshal(body, &arr); err != nil {
+			return nil
+		}
+		payload.Data = arr
+	}
+	return payload.Data
+}
+
 // mergeRuntimeProviders 把运行中的供应商并进快照（只读用途：GET /api/providers）。
 //
 //   - 配置文件里没有的供应商：作为 runtime-only 条目补进列表（可看、可查看模型，
@@ -1107,19 +1216,31 @@ func (m *AdminMux) fetchRuntimeProviders() []providerRuntimeEntry {
 //   - 配置文件里有、模型比运行期少的：把运行期多出来的模型补进来（标记 FromRuntime），
 //     只用来展示，不参与保存；
 //   - 配置文件里有、只是暂时被停用/未加载的：不动它。
-func mergeRuntimeProviders(store *providerConfigStore, runtime []providerRuntimeEntry) {
-	if store == nil || len(runtime) == 0 {
+func mergeRuntimeProviders(store *providerConfigStore, runtime []providerRuntimeEntry, models []providerRuntimeModel) {
+	if store == nil {
 		return
+	}
+	// /api/model 按 providerID 分组：先跟着 /api/provider 走，再把「供应商列表里没有、
+	// 但模型指向配置文件里已有供应商」的条目补进去（接口可能截断，别把模型丢了）。
+	byProvider := make(map[string][]providerRuntimeModel, len(runtime))
+	for _, m := range models {
+		pid := strings.TrimSpace(m.ProviderID)
+		if pid == "" {
+			continue
+		}
+		byProvider[pid] = append(byProvider[pid], m)
 	}
 	for _, rt := range runtime {
 		rt.ID = strings.TrimSpace(rt.ID)
 		if rt.ID == "" || !providerIDRe.MatchString(rt.ID) {
 			continue
 		}
-		builtin := providerRuntimeIsBuiltin(rt.Source)
-		baseURL := strings.TrimSpace(rt.Options.BaseURL)
+		builtin := providerRuntimeIsBuiltin(rt)
+		baseURL := firstNonEmpty(strings.TrimSpace(rt.Settings.BaseURL), strings.TrimSpace(rt.Options.BaseURL))
 		if existing := store.find(rt.ID); existing != nil {
-			mergeRuntimeModels(existing, rt)
+			mergeRuntimeEntryModels(existing, rt)
+			mergeRuntimeModelList(existing, byProvider[rt.ID])
+			delete(byProvider, rt.ID)
 			if existing.BaseURL == "" && baseURL != "" {
 				existing.BaseURL = baseURL
 			}
@@ -1141,23 +1262,41 @@ func mergeRuntimeProviders(store *providerConfigStore, runtime []providerRuntime
 		if entry.Protocol == "" {
 			entry.Protocol = "custom"
 		}
-		entry.APIKeySet = strings.TrimSpace(rt.Env.APIKey) != ""
-		mergeRuntimeModels(entry, rt)
+		entry.APIKeySet = runtimeEntryHasKey(rt)
+		mergeRuntimeEntryModels(entry, rt)
+		mergeRuntimeModelList(entry, byProvider[rt.ID])
+		delete(byProvider, rt.ID)
 		store.entries = append(store.entries, entry)
+	}
+	for pid, list := range byProvider {
+		if entry := store.find(pid); entry != nil {
+			mergeRuntimeModelList(entry, list)
+		}
 	}
 }
 
-// providerRuntimeIsBuiltin 判断 /api/provider 的 source 是不是 opencode 内置供应商
-// （实测 2.4 给的是 "built-in" / "builtin"，大小写与连字符都不稳定）。
-func providerRuntimeIsBuiltin(source string) bool {
-	s := strings.ToLower(strings.TrimSpace(source))
+// runtimeEntryHasKey 判断运行期供应商是否带了密钥（2.4.x 在 settings，旧版在 env/options）。
+func runtimeEntryHasKey(rt providerRuntimeEntry) bool {
+	return strings.TrimSpace(rt.Settings.APIKey) != "" ||
+		strings.TrimSpace(rt.Env.APIKey) != "" ||
+		strings.TrimSpace(rt.Options.APIKey) != ""
+}
+
+// providerRuntimeIsBuiltin 判断 /api/provider 的条目是不是 opencode 内置供应商。
+// 2.4.x 没有 source 字段，但有 integrationID（内置渠道才会填）；老版本给的是
+// "built-in" / "builtin"，大小写与连字符都不稳定，统一归一化后比较。
+func providerRuntimeIsBuiltin(rt providerRuntimeEntry) bool {
+	if strings.TrimSpace(rt.IntegrationID) != "" {
+		return true
+	}
+	s := strings.ToLower(strings.TrimSpace(rt.Source))
 	s = strings.ReplaceAll(s, "-", "")
 	s = strings.ReplaceAll(s, "_", "")
 	return s == "builtin"
 }
 
-// mergeRuntimeModels 把运行期有、界面快照里还没有的模型补进条目（只看不存）。
-func mergeRuntimeModels(entry *providerEntry, rt providerRuntimeEntry) {
+// mergeRuntimeEntryModels 合并老版本 /api/provider 自带的 models 字段。
+func mergeRuntimeEntryModels(entry *providerEntry, rt providerRuntimeEntry) {
 	known := make(map[string]bool, len(entry.Models))
 	for _, m := range entry.Models {
 		known[m.ID] = true
@@ -1194,6 +1333,84 @@ func mergeRuntimeModels(entry *providerEntry, rt providerRuntimeEntry) {
 		model.Effective = model.Pricing.normalized()
 		entry.Models = append(entry.Models, model)
 	}
+}
+
+// mergeRuntimeModelList 把 /api/model 返回、界面快照里还没有的模型补进条目（只看不存）。
+// 配置文件里已有的模型 id 一律跳过：配置优先，运行期只负责补缺。
+func mergeRuntimeModelList(entry *providerEntry, models []providerRuntimeModel) {
+	known := make(map[string]bool, len(entry.Models))
+	for _, m := range entry.Models {
+		known[m.ID] = true
+	}
+	for _, m := range models {
+		id := strings.TrimSpace(firstNonEmpty(m.ID, m.ModelID))
+		if id == "" || known[id] {
+			continue
+		}
+		known[id] = true
+		inputs := normalizeRuntimeInputs(m.Capabilities.Input)
+		cost := parseRuntimeCost(m.Cost)
+		reasoning := m.Capabilities.Reasoning ||
+			strings.TrimSpace(m.Compatibility.ReasoningField) != "" ||
+			len(m.Variants) > 0
+		model := providerModel{
+			ID:        id,
+			Name:      firstNonEmpty(strings.TrimSpace(m.Name), id),
+			Context:   m.Limit.Context,
+			MaxOutput: m.Limit.Output,
+			Inputs:    inputs,
+			Reasoning: reasoning,
+			Tiers:     runtimeModelTiers(m.Variants),
+			Pricing: providerPricing{
+				Currency:   "USD",
+				Rate:       providerPricingDefaultRate,
+				Multiplier: 1,
+				Input:      cost.Input,
+				Output:     cost.Output,
+				CacheRead:  cost.Cache.Read,
+				CacheWrite: cost.Cache.Write,
+			},
+			FromRuntime: true,
+		}
+		model.Effective = model.Pricing.normalized()
+		entry.Models = append(entry.Models, model)
+	}
+}
+
+// normalizeRuntimeInputs 把 /api/model 的 capabilities.input 收敛成界面认识的
+// text / image 两类（video / audio / pdf 属于 opencode 的扩展模态，界面先不展示）。
+func normalizeRuntimeInputs(in []string) []string {
+	out := []string{"text"}
+	for _, v := range in {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "image":
+			out = append(out, "image")
+		}
+	}
+	return out
+}
+
+// runtimeModelTiers 把 /api/model 的 variants（low/medium/high…）转成档位表，
+// 值优先取 settings.reasoningEffort，缺省用 variant id。
+func runtimeModelTiers(variants []struct {
+	ID       string `json:"id"`
+	Settings struct {
+		ReasoningEffort string `json:"reasoningEffort"`
+	} `json:"settings"`
+}) []providerReasoningTier {
+	out := make([]providerReasoningTier, 0, len(variants))
+	for _, v := range variants {
+		level := strings.TrimSpace(v.ID)
+		if level == "" {
+			continue
+		}
+		value := strings.TrimSpace(v.Settings.ReasoningEffort)
+		if value == "" {
+			value = level
+		}
+		out = append(out, providerReasoningTier{Level: level, Value: value})
+	}
+	return normalizeTiers(out)
 }
 
 // ---------- 校验 ----------
@@ -1464,7 +1681,7 @@ func (m *AdminMux) handleProviders(w http.ResponseWriter, r *http.Request) {
 	// 运行中的 opencode 比配置文件知道得更多：`opencode auth login` 加的供应商、
 	// 环境变量注入的供应商、内置供应商，以及别的工具写进配置后还没重启的模型。
 	// 这些一并展示出来，用户才不会以为「别处加的没被读到」。
-	mergeRuntimeProviders(store, m.fetchRuntimeProviders())
+	mergeRuntimeProviders(store, m.fetchRuntimeProviders(), m.fetchRuntimeModels())
 	writeJSON(w, m.providersPayload(store))
 }
 

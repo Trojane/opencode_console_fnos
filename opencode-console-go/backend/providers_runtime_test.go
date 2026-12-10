@@ -12,6 +12,8 @@ package main
 // 在 Linux 上跑：go test ./...
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -50,7 +52,8 @@ func TestMergeRuntimeProviders(t *testing.T) {
 			Env: struct {
 				APIKey string `json:"apiKey"`
 			}{APIKey: "sk-ant"},
-			Options: struct {
+			Settings: struct {
+				APIKey  string `json:"apiKey"`
 				BaseURL string `json:"baseURL"`
 			}{BaseURL: "https://api.anthropic.com/v1"},
 		},
@@ -78,7 +81,7 @@ func TestMergeRuntimeProviders(t *testing.T) {
 		{ID: "relay-model-b", Name: "B", Reasoning: true, Attachment: true},
 	}
 
-	mergeRuntimeProviders(store, runtime)
+	mergeRuntimeProviders(store, runtime, nil)
 
 	if len(store.entries) != 3 {
 		t.Fatalf("entries = %d, want 3", len(store.entries))
@@ -194,4 +197,108 @@ func TestProviderRuntimeOnlyGuard(t *testing.T) {
 	if !store.fileIDs["anthropic"] {
 		t.Fatal("吸收后 fileIDs 应包含 anthropic")
 	}
+}
+
+// TestMergeRuntimeModelsFromModelAPI 覆盖 opencode 2.4.x 的真实口径：
+// /api/provider 只有供应商（没有 models），模型全在 /api/model 里（cost 是数组、
+// 推理档位在 variants、上下文/输出上限在 limit、输入模态在 capabilities.input）。
+// 这是「通过其他方式添加的模型」能被控制台读到的关键路径。
+func TestMergeRuntimeModelsFromModelAPI(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
+	cfgPath := writeTemp(t, dir, "opencode.json", `{
+	  "$schema": "https://opencode.ai/config.json",
+	  "providers": {
+	    "magpie": {
+	      "name": "Magpie",
+	      "package": "aisdk:@ai-sdk/openai-compatible",
+	      "settings": {"baseURL": "http://127.0.0.1:3425/v1", "apiKey": "magpie"},
+	      "models": {"cfg-model": {"name": "Configured", "limit": {"context": 100000}}}
+	    }
+	  }
+	}`)
+	store, err := loadProviderConfig(cfgPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	providers := []providerRuntimeEntry{
+		{ID: "magpie", Name: "magpie", IntegrationID: ""},
+		{ID: "opencode", Name: "OpenCode", IntegrationID: "opencode", Package: "@opencode/ai/providers/openai-compatible"},
+	}
+	models := []providerRuntimeModel{
+		// 已有供应商：运行期多出来的模型 → 补进模型目录
+		runtimeModel("magpie", "auto/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", 1000000, 384000, 0.3, 1.2, []string{"text", "image"}, true),
+		// 配置里已有的模型：运行期不得覆盖
+		runtimeModel("magpie", "cfg-model", "Runtime Name", 1, 1, 9, 9, []string{"text"}, false),
+		// 配置文件里没有的供应商（内置）：整条补进来，带模型
+		runtimeModel("opencode", "flint-v1.1-free", "Flint 1.1 Free", 262144, 262144, 0, 0, []string{"text"}, false),
+	}
+	// 给 magpie 的运行期模型挂两个推理档位
+	models[0].Variants = append(models[0].Variants, struct {
+		ID       string `json:"id"`
+		Settings struct {
+			ReasoningEffort string `json:"reasoningEffort"`
+		} `json:"settings"`
+	}{ID: "low"})
+	models[0].Variants[0].Settings.ReasoningEffort = "low"
+
+	mergeRuntimeProviders(store, providers, models)
+
+	magpie := store.find("magpie")
+	if magpie == nil {
+		t.Fatal("magpie 不见了")
+	}
+	if len(magpie.Models) != 2 {
+		t.Fatalf("magpie 模型数 = %d, want 2", len(magpie.Models))
+	}
+	var flash *providerModel
+	for i := range magpie.Models {
+		if magpie.Models[i].ID == "auto/deepseek-v4.1-flash" {
+			flash = &magpie.Models[i]
+		}
+	}
+	if flash == nil || !flash.FromRuntime {
+		t.Fatalf("运行期模型没补进来: %+v", magpie.Models)
+	}
+	if flash.Context != 1000000 || flash.MaxOutput != 384000 {
+		t.Fatalf("上下文/输出上限 = %d/%d", flash.Context, flash.MaxOutput)
+	}
+	if strings.Join(flash.Inputs, ",") != "text,image" {
+		t.Fatalf("输入模态 = %v", flash.Inputs)
+	}
+	if flash.Pricing.Input != 0.3 || flash.Pricing.Output != 1.2 || flash.Pricing.CacheRead != 0.0075 {
+		t.Fatalf("价格 = %+v", flash.Pricing)
+	}
+	if !flash.Reasoning || len(flash.Tiers) != 1 || flash.Tiers[0].Level != "low" {
+		t.Fatalf("推理 / 档位 = %v %+v", flash.Reasoning, flash.Tiers)
+	}
+	// 配置里已有的模型保持原样（名字、上限都不被运行期覆盖）
+	cfgModel := magpie.Models[0]
+	if cfgModel.ID != "cfg-model" || cfgModel.Name != "Configured" || cfgModel.Context != 100000 || cfgModel.FromRuntime {
+		t.Fatalf("配置模型被改坏了: %+v", cfgModel)
+	}
+
+	builtin := store.find("opencode")
+	if builtin == nil || builtin.Source != "runtime-only" || !builtin.Builtin {
+		t.Fatalf("内置供应商 = %+v", builtin)
+	}
+	if len(builtin.Models) != 1 || builtin.Models[0].Context != 262144 {
+		t.Fatalf("内置供应商模型 = %+v", builtin.Models)
+	}
+}
+
+// runtimeModel 造一条 /api/model 口径的模型（cost 数组、cache 嵌套）。
+func runtimeModel(pid, id, name string, ctx, out int64, in, outPrice float64, inputs []string, reasoning bool) providerRuntimeModel {
+	var m providerRuntimeModel
+	m.ProviderID = pid
+	m.ID = id
+	m.ModelID = id
+	m.Name = name
+	m.Limit.Context = ctx
+	m.Limit.Output = out
+	m.Capabilities.Input = inputs
+	m.Capabilities.Reasoning = reasoning
+	m.Cost = json.RawMessage(fmt.Sprintf(`[{"input":%v,"output":%v,"cache":{"read":%v,"write":0}}]`, in, outPrice, in/40))
+	return m
 }

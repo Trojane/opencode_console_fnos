@@ -300,6 +300,7 @@ async function onAuthToggle() {
               :disabled="locked"
               class="g-input font-mono disabled:cursor-not-allowed"
               @change="onPendingChange"
+              @keyup.enter="submit()"
             />
             <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1.5">{{ t('settings_opencode_port_hint') }}</p>
           </div>
@@ -318,6 +319,7 @@ async function onAuthToggle() {
               autocomplete="off"
               class="g-input font-mono"
               @change="onPendingChange"
+              @keyup.enter="submit()"
             />
             <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1.5">{{ t('settings_proxy_port_hint') }}</p>
           </div>

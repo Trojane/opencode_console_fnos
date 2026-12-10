@@ -29,6 +29,19 @@ fi
 VARDIR="${TRIM_PKGVAR:-${APPDIR}/../var}"
 PORT="${TRIM_SERVICE_PORT:-8099}"
 
+# 反代监听端口可以在设置页改（backend/config.go 的 AppConfig.ProxyPort）。启动/停止时
+# 的健康检查与控制台自身 API 都要用**实际配置的端口**，不能只看平台注入的
+# TRIM_SERVICE_PORT —— 否则用户改过端口后，下一次重启会在 8099 上等 60 秒然后报
+# 「控制台启动超时」，表现就像端口自己恢复了。配置读不到时退回平台端口。
+configured_port() {
+  p=$(sed -n 's/.*"proxyPort"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$VARDIR/config.json" 2>/dev/null | head -n1)
+  case "$p" in
+    ''|*[!0-9]*) echo "$PORT" ;;
+    *) echo "$p" ;;
+  esac
+}
+CONSOLE_PORT=$(configured_port)
+
 BIN="$APPDIR/bin/opencode-console"
 PID_FILE="${VARDIR}/console.pid"
 LOG_FILE="${VARDIR}/console.log"
@@ -191,7 +204,7 @@ start() {
   i=0
   while [ "$i" -lt 60 ]; do
     if command -v curl >/dev/null 2>&1; then
-      curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1 && exit 0
+      curl -fsS "http://127.0.0.1:${CONSOLE_PORT}/health" >/dev/null 2>&1 && exit 0
     elif is_alive; then
       exit 0
     fi
@@ -205,7 +218,7 @@ start() {
 
 stop() {
   if command -v curl >/dev/null 2>&1 && is_alive; then
-    curl -fsS -X POST "http://127.0.0.1:${PORT}${GATEWAY_PREFIX}/api/opencode/stop" >/dev/null 2>&1 || true
+    curl -fsS -X POST "http://127.0.0.1:${CONSOLE_PORT}${GATEWAY_PREFIX}/api/opencode/stop" >/dev/null 2>&1 || true
   fi
   kill_pid_file
   kill_orphan_opencode

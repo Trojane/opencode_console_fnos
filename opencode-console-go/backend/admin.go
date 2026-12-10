@@ -662,13 +662,26 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// 反代端口变动需要即时重绑监听（反代是本进程自己的监听，不像 opencode 端口那样必须
-	// 停 opencode 才能改）。绑定失败直接拒绝保存，此时配置与旧监听都保持原样。
-	if err := m.rebindProxyPort(req.Config.ProxyPort); err != nil {
-		writeErr(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	// 停 opencode 才能改）。
+	//
+	// 顺序很关键：**先落盘，再换监听**。反代端口就是平台注入的 service_port
+	// （TRIM_SERVICE_PORT=8099），应用中心会拿它做健康检查 —— 先关旧监听再写配置，
+	// 中间那几秒（写配置带 fsync，慢盘上见过 2.4s）里平台若重启应用，启动进程读到的
+	// 还是旧端口，用户看到的就是「保存无效、切个页面又恢复」。反过来，先写盘再换监听，
+	// 即使中途被打断，重启后读到的也是新端口。
+	oldProxyPort := GetConfig().ProxyPort
 	if err := SaveConfig(m.renv, req.Config, locked); err != nil {
 		writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
+		return
+	}
+	if err := m.rebindProxyPort(oldProxyPort, req.Config.ProxyPort); err != nil {
+		// 监听换不过去：把配置回滚到旧端口，别让「配置说 A、实际监听 B」留在磁盘上。
+		rollback := GetConfig()
+		rollback.ProxyPort = oldProxyPort
+		if rbErr := SaveConfig(m.renv, &rollback, true); rbErr != nil {
+			logError("[config] rollback proxyPort %d failed: %v", oldProxyPort, rbErr)
+		}
+		writeErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	// 切换镜像源后，手上的版本快照都来自**旧源**：异步跑一次完整检测（checkOnce），
@@ -809,6 +822,8 @@ func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) 
 }
 
 // rebindProxyPort 把反代的 TCP 监听（根挂载）切换到 port。
+// old 是切换前配置里的端口：调用方已经先把新端口写进配置（见 handleSaveSettings 的
+// 顺序说明），所以不能再从 GetConfig() 取旧值。
 //
 // 端口未变时不做任何事。改动时**先绑定新端口**再关闭旧监听：占用/无权限等问题会在
 // startProxy 里同步暴露，调用方据此拒绝保存，旧监听仍在服务，端口不会出现“配置改了
@@ -817,8 +832,7 @@ func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) 
 // 注意：本函数只切监听，不写配置 —— 配置由 handleSaveSettings 在重绑成功后统一保存，
 // 保证失败路径（保存出错）不会留下“监听变了但磁盘没变”的顺序歧义：此时内存与实际
 // 监听一致（SaveConfig 先更新内存再落盘），最坏只是下次启动回退到磁盘上的旧端口。
-func (m *AdminMux) rebindProxyPort(port int) error {
-	old := GetConfig().ProxyPort
+func (m *AdminMux) rebindProxyPort(old, port int) error {
 	if port == old {
 		return nil
 	}
