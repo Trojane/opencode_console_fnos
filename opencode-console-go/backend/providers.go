@@ -1699,17 +1699,33 @@ func (m *AdminMux) providersPayload(store *providerConfigStore) providersPayload
 	}
 	if m.opencode != nil {
 		payload.Running = m.opencode.Running()
-		payload.RestartRequired = m.providerRestartRequired(store.path)
+		payload.RestartRequired = m.providerRestartRequired()
 	}
 	return payload
 }
 
-// providerRestartRequired 判断配置文件是否比 opencode 进程更新。
-func (m *AdminMux) providerRestartRequired(configPath string) bool {
-	if m.opencode == nil || !m.opencode.Running() {
+// providerRestartMarkerName 是「控制台刚改过供应商、等待 OpenCode 重启」的标记文件。
+//
+// 不再用 opencode.json 的 mtime 判断：用户用别的工具直接改配置时，OpenCode 往往已经
+// 自己加载/热更新了新模型，控制台再提示「重启后生效」就是误报。只有控制台自己的保存/
+// 删除动作才写这个标记；OpenCode 在标记之后启动过，就说明配置已经被它读到，提示消失。
+const providerRestartMarkerName = "provider-restart-pending"
+
+// markProviderRestartPending 记录一次控制台发起的供应商配置变更。
+func (m *AdminMux) markProviderRestartPending() {
+	if m.renv == nil || strings.TrimSpace(m.renv.DataDir) == "" {
+		return
+	}
+	path := filepath.Join(m.renv.DataDir, providerRestartMarkerName)
+	_ = os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
+}
+
+// providerRestartRequired 判断是否有「控制台改过、OpenCode 还没重启」的变更。
+func (m *AdminMux) providerRestartRequired() bool {
+	if m.opencode == nil || !m.opencode.Running() || m.renv == nil {
 		return false
 	}
-	st, err := os.Stat(configPath)
+	st, err := os.Stat(filepath.Join(m.renv.DataDir, providerRestartMarkerName))
 	if err != nil {
 		return false
 	}
@@ -1811,6 +1827,7 @@ func (m *AdminMux) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logInfo("[providers] saved %s (%d models, style=%s)", entry.ID, len(entry.Models), store.style)
+	m.markProviderRestartPending()
 	// 写完重新读一遍再回快照：响应里的条目就是磁盘上的样子（也顺带验证写出的 JSON 可解析）。
 	if reloaded, rerr := loadProviderConfig(m.providerConfigPath(), m.providerPricingPath()); rerr == nil {
 		reloaded.style = store.style
@@ -1860,6 +1877,7 @@ func (m *AdminMux) handleProviderDelete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	logInfo("[providers] deleted %s", id)
+	m.markProviderRestartPending()
 	if reloaded, rerr := loadProviderConfig(m.providerConfigPath(), m.providerPricingPath()); rerr == nil {
 		reloaded.style = store.style
 		store = reloaded
