@@ -138,7 +138,7 @@
 
 ### 发版（每次用户可见改动）
 
-1. `opencode-console-fpk/manifest`：每个 patch 只改 `version`；`changelog` 只在 `b` 变化时最前面加一条汇总（总结上一个 `b` 到当前 `b` 之间的变化，保留之前的 `b` 汇总），`1.2.x` 的 patch 不再追加条目；
+1. `opencode-console-fpk/manifest`：每个 patch 只改 `version`；**发版前清空旧的 `changelog`，只写当前版本的用户可感知变更**（应用中心只展示当前版本；不要保留历史汇总，也不要在值里加 `#` 等注释符号）；
 2. `docs/修改记录.md`：新版本小节 + 底部对照表行；
 3. 构建：在飞牛设备上跑 `bash tools/build_on_device.sh`（见「构建与验证」）；
 4. 归档到 `\\fnos-vm\workspace`（即测试机的 `/vol1/1000/workspace`），文件名 `opencodeconsole_x86_<version>.fpk`；脚本已自动放到那里；
@@ -154,7 +154,7 @@
 | --- | --- |
 | 本地打包（测试/验证） | `c + 1`，例如 `1.1.5 → 1.1.6` |
 | 推送到远程非 `main` 分支 | 不改变版本号 |
-| 推送到 `main` 分支 | `b + 1`、`c = 0`，例如 `1.1.6 → 1.2.0` |
+| 推送到 `main` 分支 | 默认 `b + 1`、`c = 0`；补丁发版可 `a.b.(c+1)`（例如 `1.4.0 → 1.4.1`，由维护者指定） |
 | 大版本 | `a + 1`，只由维护者决定，代理不得自行升 |
 
 **正式版 changelog 写法**：面向用户，按「新增 / 修复 / 移除与变更」三段归纳，写清行为变化和影响，不按版本逐条罗列实现细节；写入 `docs/修改记录.md` 对应版本小节（GitHub Release 正文由 `tools/extract_release_notes.py` 从该小节提取），manifest 的 `b` 级汇总用同一口径的一句话概括。

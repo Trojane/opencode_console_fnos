@@ -79,10 +79,10 @@ jobs:
             echo "::error::cannot read manifest version (old=${old} new=${new})"
             exit 1
           fi
-          IFS=. read -r oa ob oc <<< "${old}"
-          IFS=. read -r na nb nc <<< "${new}"
-          if [ "${na}" -ne "${oa}" ] || [ "${nb}" -ne $((ob + 1)) ] || [ "${nc}" -ne 0 ]; then
-            echo "::error::push to main must bump version from ${old} to ${oa}.$((ob + 1)).0 (got ${new})"
+          # 默认发版规则是 b+1、c=0，但维护者可以指定补丁版（1.4.0 -> 1.4.1）
+          # 或跨版本补丁（1.3.0 -> 1.4.1）；这里只要求版本号递增，不再强制 c=0。
+          if [ "${old}" = "${new}" ] || [ "$(printf '%s\n%s\n' "${old}" "${new}" | sort -V | tail -1)" != "${new}" ]; then
+            echo "::error::push to main must increase version (old=${old} new=${new})"
             exit 1
           fi
           echo "version bump ok: ${old} -> ${new}"

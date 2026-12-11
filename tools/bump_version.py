@@ -7,9 +7,9 @@ Rules (AGENTS.md):
   * a is chosen by the maintainer and never changed automatically
 
 This helper only implements the "merge to main" step: a.b.c -> a.(b+1).0.
-It prepends one summary for the new minor series to the manifest
-changelog, so patch releases do not accumulate changelog entries while
-older minor-series summaries remain available.
+It replaces the manifest changelog with the current release summary:
+the app center shows only the current version's notes, and historical
+entries must not accumulate in the emitted package.
 """
 
 from __future__ import annotations
@@ -80,12 +80,8 @@ def main() -> int:
         return 1
 
     text = text[: match.start()] + f"version={new_version}" + text[match.end() :]
-    text = re.sub(
-        r"(?m)^changelog=(.*)$",
-        lambda m: f"changelog={major}.{minor + 1}：{message}；{m.group(1)}",
-        text,
-        count=1,
-    )
+    # 发版前清空旧 changelog，只写本次发布的说明（应用中心只展示当前版本）。
+    text = re.sub(r"(?m)^changelog=.*$", "changelog=" + message, text, count=1)
 
     if args.dry_run:
         print(f"dry-run: version={new_version} (tag {tag})")
