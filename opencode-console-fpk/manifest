@@ -1,5 +1,5 @@
 appname=fun.baozai.oc
-version=1.4.1
+version=1.4.2
 display_name=OpenCode 控制台
 desc=在飞牛 NAS 上安装和管理 opencode：版本下载与切换、服务启停、手机扫码配对与公网访问、共享目录授权、实时日志与监控、数据备份与恢复。
 source=thirdparty
@@ -27,4 +27,4 @@ install_type=
 disable_authorization_path=false
 desktop_uidir=ui
 desktop_applaunchname=fun.baozai.oc.gateway
-changelog=新增：模型供应商页读取 OpenCode 实际加载的供应商与模型（auth login、环境变量、项目配置、内置渠道），显示来源并补充上下文、输出上限、输入模态、价格与推理档位，保存时可写入控制台管理的 opencode.json；桌面侧边栏支持折叠为仅图标，移动端不受影响；关于弹窗与 README 增加 dsh 项目鸣谢。修复：其他方式添加的模型不显示；重启 OpenCode 后模型短暂显示 0；反代端口保存无效或切页恢复；卸载删除全部数据后配置、日志与已下载版本残留；升级后侧栏折叠状态被重置；卸载删除全部后重装仍保持折叠；打包混入旧版本二进制导致新功能不生效；供应商运行时模型文案误导及外部修改配置误报重启。移除与变更：移除 Web 终端与快捷指令，旧 /terminal 链接回概览；移除版本列表隐藏 alpha 开关；外部徽标改为运行时；FPK 文件名统一为 opencodeconsole_x86_<version>.fpk。
+changelog=停止控制台时同步停止 opencode；启动时如已安装则确保并等待 opencode 启动；卸载时无论保留还是删除数据都先停止 opencode；收紧孤儿进程匹配，避免误杀其它进程。

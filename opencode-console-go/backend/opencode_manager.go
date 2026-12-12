@@ -1607,7 +1607,10 @@ func (m *OpencodeManager) Status() map[string]interface{} {
 	cfg := GetConfig()
 	cpu, mem := m.Stats()
 	st := map[string]interface{}{
-		"running":      running,
+		"running": running,
+		// installed 表示配置里选中的版本确实装着：cmd/main 启动时据此决定要不要等
+		// opencode 起来（没装版本时控制台照常启动，不应空等）。
+		"installed":    m.selectedOpencodeVersion() != "",
 		"pid":          pid,
 		"startedAt":    startedAt.Format(time.RFC3339),
 		"opencodePort": cfg.OpencodePort,

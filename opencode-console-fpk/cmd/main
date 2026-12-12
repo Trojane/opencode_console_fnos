@@ -94,38 +94,101 @@ kill_pid_file() {
   fi
 }
 
-# 清理上次运行/升级遗留的 opencode 进程。
-# 控制台只按自己的 pid 文件停进程，升级或异常退出时子进程会活下来，继续占着
-# opencode 端口，下一次启动就会报 "Failed to start server. Is port 14567 in use?"。
-# 只匹配 cmdline 里同时带本应用数据目录和 opencode 的进程，不碰其他应用。
-kill_orphan_opencode() {
+# 列出本应用自己的 opencode serve 进程。
+#
+# 不能再用「cmdline 里包含 $VARDIR 和 opencode」的宽匹配：那会误杀任何命令行里
+# 恰好带这两个字符串的进程（SSH 包装脚本、编辑器、测试命令等）。这里按参数精确
+# 匹配：某个参数必须是 $VARDIR 下、以 /opencode 结尾的可执行文件，且另一个参数
+# 必须是 serve；再按数据目录属主过滤 UID（root 执行时也只动应用用户的进程）。
+opencode_pids() {
   [ -d /proc ] || return 0
-  orphans=""
+  app_uid=$(stat -c %u "$VARDIR" 2>/dev/null || true)
+  out=""
   for d in /proc/[0-9]*; do
     pid="${d#/proc/}"
     [ "$pid" = "$$" ] && continue
+    if [ -n "$app_uid" ]; then
+      uid=$(stat -c %u "$d" 2>/dev/null || true)
+      [ "$uid" = "$app_uid" ] || continue
+    fi
     cmdline="$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" || continue
-    case "$cmdline" in
-      *"$VARDIR"*opencode*) orphans="$orphans $pid" ;;
-    esac
+    has_bin=0
+    has_serve=0
+    for arg in $cmdline; do
+      case "$arg" in
+        "$VARDIR"*/opencode) has_bin=1 ;;
+        serve) has_serve=1 ;;
+      esac
+    done
+    [ "$has_bin" = "1" ] && [ "$has_serve" = "1" ] && out="$out $pid"
   done
-  [ -n "$orphans" ] || return 0
-  for pid in $orphans; do
+  echo "$out"
+}
+
+# 停止本应用遗留的 opencode 进程；返回 0 表示已经全部退出。
+kill_orphan_opencode() {
+  pids=$(opencode_pids)
+  [ -n "$pids" ] || return 0
+  for pid in $pids; do
     kill -TERM "$pid" 2>/dev/null || true
   done
   i=0
-  while [ "$i" -lt 20 ]; do
-    alive=0
-    for pid in $orphans; do
-      kill -0 "$pid" 2>/dev/null && alive=1
-    done
-    [ "$alive" = "0" ] && return 0
+  while [ "$i" -lt 25 ]; do
+    [ -z "$(opencode_pids)" ] && return 0
     sleep 0.2
     i=$((i+1))
   done
-  for pid in $orphans; do
+  pids=$(opencode_pids)
+  for pid in $pids; do
     kill -KILL "$pid" 2>/dev/null || true
   done
+  i=0
+  while [ "$i" -lt 10 ]; do
+    [ -z "$(opencode_pids)" ] && return 0
+    sleep 0.2
+    i=$((i+1))
+  done
+  return 1
+}
+
+# 控制台启动后等 opencode 同步起来（未安装版本 / 明确关闭自启时立即返回）。
+# 用 admin socket 的 status：running=true 或 installed=false 就结束；最多 30 秒，
+# 超时只记日志、不阻断控制台启动（控制台本身已经可用，界面会显示失败原因）。
+opencode_status_json() {
+  curl -fsS -m 2 --unix-socket "$ADMIN_SOCK" http://localhost/api/opencode/status 2>/dev/null || true
+}
+
+# 确保已安装的 opencode 处于运行状态：先看 status，没跑就通过控制台 API 启动，
+# 再等它进入 running。未安装 / 显式关闭自启时什么都不做。
+ensure_opencode_running() {
+  [ "${OPENCODE_AUTOSTART:-1}" = "0" ] && return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  [ -S "$ADMIN_SOCK" ] || return 0
+  body=$(opencode_status_json)
+  if [ -n "$body" ]; then
+    case "$body" in *'"installed": false'*) return 0 ;; esac
+    case "$body" in *'"running": true'*) return 0 ;; esac
+    # 已安装但没跑：控制台可能还在异步启动，先请它启动一次（已在启动时会返回错误，忽略）。
+    curl -fsS -m 30 --unix-socket "$ADMIN_SOCK" -X POST http://localhost/api/opencode/start >/dev/null 2>&1 || true
+  fi
+  wait_opencode_started
+}
+
+wait_opencode_started() {
+  [ "${OPENCODE_AUTOSTART:-1}" = "0" ] && return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  [ -S "$ADMIN_SOCK" ] || return 0
+  i=0
+  while [ "$i" -lt 30 ]; do
+    body=$(opencode_status_json)
+    if [ -n "$body" ]; then
+      case "$body" in *'"installed": false'*) return 0 ;; esac
+      case "$body" in *'"running": true'*) return 0 ;; esac
+    fi
+    sleep 1
+    i=$((i+1))
+  done
+  echo "[main] opencode did not start within 30s after console start" >> "$LOG_FILE" 2>/dev/null || true
   return 0
 }
 
@@ -152,11 +215,16 @@ cleanup_console_logs() {
 }
 
 start() {
-  is_alive && exit 0
+  if is_alive; then
+    ensure_opencode_running
+    exit 0
+  fi
   [ -x "$BIN" ] || die "缺少可执行文件 $BIN"
   rotate_console_log
   cleanup_console_logs
-  kill_orphan_opencode
+  if ! kill_orphan_opencode; then
+    die "上次遗留的 opencode 进程无法停止，请检查权限或手动结束进程后重试"
+  fi
   inject_node_path
   # 飞牛的 cmd 环境不保证给一个可写的 HOME。opencode 启动时会往 HOME 下建配置/缓存
   # 目录，HOME 不存在或不可写时 `opencode --version` 会直接 exit 1（安装校验因此
@@ -204,14 +272,21 @@ start() {
   i=0
   while [ "$i" -lt 60 ]; do
     if command -v curl >/dev/null 2>&1; then
-      curl -fsS "http://127.0.0.1:${CONSOLE_PORT}/health" >/dev/null 2>&1 && exit 0
+      if curl -fsS "http://127.0.0.1:${CONSOLE_PORT}/health" >/dev/null 2>&1; then
+        ensure_opencode_running
+        exit 0
+      fi
     elif is_alive; then
+      ensure_opencode_running
       exit 0
     fi
     sleep 1
     i=$((i+1))
   done
-  is_alive && exit 0
+  if is_alive; then
+    ensure_opencode_running
+    exit 0
+  fi
   echo "控制台启动超时，请查看 $LOG_FILE" > "$TEMP_LOG"
   exit 1
 }
@@ -222,10 +297,15 @@ stop() {
   # 那个端口只转发 opencode，/app/.../api/opencode/stop 会被它当成 opencode
   # 的接口返回 405，等于没停。
   if command -v curl >/dev/null 2>&1 && [ -S "$ADMIN_SOCK" ]; then
-    curl -fsS --unix-socket "$ADMIN_SOCK" -X POST "http://localhost/api/opencode/stop" >/dev/null 2>&1 || true
+    curl -fsS -m 20 --unix-socket "$ADMIN_SOCK" -X POST "http://localhost/api/opencode/stop" >/dev/null 2>&1 || true
   fi
   kill_pid_file
-  kill_orphan_opencode
+  kill_orphan_opencode || true
+  # 同步停止：确认没有遗留的 opencode serve 再返回；还有残留就让平台看到失败。
+  if [ -n "$(opencode_pids)" ]; then
+    echo "[main] opencode still running after stop" >> "$LOG_FILE" 2>/dev/null || true
+    exit 1
+  fi
   exit 0
 }
 

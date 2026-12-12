@@ -2,7 +2,9 @@
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-"$SCRIPT_DIR/main" stop >/dev/null 2>&1 || true
+APPDIR="${TRIM_APPDEST:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}"
+APP_NAME="${TRIM_APPNAME:-fun.baozai.oc}"
+VARDIR="${TRIM_PKGVAR:-/var/apps/$APP_NAME/var}"
 
 # 诊断日志：卸载后重装前可以用 SSH 看这个文件，确认脚本收到了什么。
 # （/tmp 在重启后清空，仅用于排查当次卸载。）
@@ -21,6 +23,25 @@ ACTION="${wizard_remove_data:-}"
 
 log "start uid=$(id -u) user=$(id -un) action='$ACTION' TRIM_PKGVAR='${TRIM_PKGVAR:-}' TRIM_PKGETC='${TRIM_PKGETC:-}' TRIM_APPDEST='${TRIM_APPDEST:-}' TRIM_APPNAME='${TRIM_APPNAME:-}'"
 
+# 不管保留还是删除数据，卸载前都必须先停掉控制台与 opencode。显式把路径传给
+# cmd/main：卸载时平台不一定注入全 TRIM_*，脚本自己位置推导的 app 目录在
+# /var/apps/<app>，而 socket/bin 在 TRIM_APPDEST（/volx/@appcenter/<app>）。
+stop_rc=0
+TRIM_APPDEST="$APPDIR" TRIM_PKGVAR="$VARDIR" TRIM_APPNAME="$APP_NAME" \
+  "$SCRIPT_DIR/main" stop >/dev/null 2>&1 || stop_rc=$?
+if [ "$stop_rc" -ne 0 ]; then
+  log "stop failed rc=$stop_rc, retrying once"
+  sleep 1
+  stop_rc=0
+  TRIM_APPDEST="$APPDIR" TRIM_PKGVAR="$VARDIR" TRIM_APPNAME="$APP_NAME" \
+    "$SCRIPT_DIR/main" stop >/dev/null 2>&1 || stop_rc=$?
+fi
+if [ "$stop_rc" -ne 0 ]; then
+  log "ERROR: opencode/console still running (stop rc=$stop_rc); abort uninstall"
+  exit 1
+fi
+log "stop ok"
+
 # backup = 只保留备份目录里的备份包，其余应用数据照常删除。
 KEEP_BACKUP=0
 case "$ACTION" in
@@ -33,7 +54,6 @@ case "$ACTION" in
 esac
 
 APP_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd || echo "")
-APP_NAME="${TRIM_APPNAME:-fun.baozai.oc}"
 
 # 逐个候选路径尝试。卸载时 TRIM_PKGVAR 不一定注入，必须能从脚本自身位置
 # （app>/cmd/..）和标准安装路径推出来。
