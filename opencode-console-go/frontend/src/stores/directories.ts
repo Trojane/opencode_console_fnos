@@ -100,8 +100,9 @@ export const useDirectoriesStore = defineStore('directories', () => {
         params?: Record<string, string>
       }
       if (result?.ok === false) {
-        // 转换失败不影响路径列表本身，保留既有映射（不要清空成「没有语义路径」）
-        toast.show(uiText(result.error, result, result.msg || t('directory_convert_failed')), 'error')
+        // 转换失败不影响路径列表本身，保留既有映射（不要清空成「没有语义路径」）。
+        // 语义路径只是界面辅助，失败时静默降级，不弹错误提示打断用户。
+        console.warn('路径转换失败:', result.error || result.msg || result.code)
         return
       }
       if (result?.result) {

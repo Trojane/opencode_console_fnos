@@ -183,6 +183,10 @@ func main() {
 	// 放在「另一个实例已在运行」检查之后：那种情况下本进程马上就要退出，
 	// 不该先去动用户主目录里的东西。
 	ensureAgentsHome(renv.Home)
+	// opencode 配置文件可能由别的应用以其它用户创建（如 Magpie 控制台以 magpieconsole
+	// 写过 opencode.json，权限 0750）。控制台/opencode 用不了它时，界面供应商页和
+	// OpenCode 的 PATCH /api/experimental/config 都会 500；启动时先检测并尝试接管。
+	ensureProviderConfigWritable(renv.Home)
 
 	cfg := LoadConfig(&renv)
 	initConfig(&cfg)

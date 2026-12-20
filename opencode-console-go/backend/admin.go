@@ -30,9 +30,12 @@ type AdminMux struct {
 	renv     *RuntimeEnv
 	opencode *OpencodeManager
 	fnos     *FnosClient
-	auth     *Auth
-	update   *UpdateManager
-	spa      http.Handler
+	// convertPathWarnOnce 让 fnOS 路径转换失败只在日志里提示一次（路径转换只是给界面
+	// 提供辅助展示，fnOS 200006 之类的错误会每次操练都复现，不该把日志刷满）。
+	convertPathWarnOnce sync.Once
+	auth                *Auth
+	update              *UpdateManager
+	spa                 http.Handler
 	// boot 是启动阶段状态机：反代用它决定等待页/放行，设置页切换反代端口时
 	// 重建监听也要复用它（见 rebindProxyPort）。
 	boot *bootState
@@ -2130,9 +2133,22 @@ func (m *AdminMux) handleConvertPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := m.fnos.ConvertPath(req.Paths, req.Language)
+	// 路径转换只用来把 fnOS 路径与 OpenCode 工作区互相映射做界面辅助展示。
+	// fnOS 的 trim.file.convertPath 对不存在的路径、无 token 的服务进程等会返回
+	// code=200006（Internal Error）；这不是用户操作失败，降级返回空结果即可，
+	// 不要报 500 污染日志，也不要让前端弹错误提示。
+	var result []map[string]string
+	var err error
+	if m.fnos == nil {
+		err = errors.New("fnOS 客户端未初始化")
+	} else {
+		result, err = m.fnos.ConvertPath(req.Paths, req.Language)
+	}
 	if err != nil {
-		writeErrU(w, http.StatusInternalServerError, "err_path_convert_failed", "路径转换失败: %s", "detail", err.Error())
+		m.convertPathWarnOnce.Do(func() {
+			logWarn("[convert-path] 路径转换不可用，已降级为空结果（仅提示一次）: %v", err)
+		})
+		writeJSON(w, map[string]interface{}{"ok": true, "result": []map[string]string{}, "degraded": true})
 		return
 	}
 	writeJSON(w, map[string]interface{}{"ok": true, "result": result})

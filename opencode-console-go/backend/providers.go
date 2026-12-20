@@ -45,16 +45,21 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -204,16 +209,13 @@ type providerPricingFile struct {
 // 优先级：OPENCODE_CONFIG > $XDG_CONFIG_HOME/opencode/{opencode.json,opencode.jsonc} >
 // $HOME/.config/opencode/…。两个文件 opencode 都会读（实测会合并），优先编辑已经存在的
 // `.json`，没有则用 `.jsonc`，都不存在时新建 `.json`。
-func (m *AdminMux) providerConfigPath() string {
+func providerConfigPathForHome(home string) string {
 	if p := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG")); p != "" {
 		return p
 	}
 	base := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
 	if base == "" {
-		home := ""
-		if m.renv != nil {
-			home = m.renv.Home
-		}
+		home = strings.TrimSpace(home)
 		if home == "" {
 			return ""
 		}
@@ -227,6 +229,153 @@ func (m *AdminMux) providerConfigPath() string {
 		}
 	}
 	return filepath.Join(dir, providerConfigJSON)
+}
+
+func (m *AdminMux) providerConfigPath() string {
+	home := ""
+	if m.renv != nil {
+		home = m.renv.Home
+	}
+	return providerConfigPathForHome(home)
+}
+
+// providerConfigAccessError 表示配置文件存在但当前用户读不到（多数是文件由别的
+// 应用用户创建、权限只给了它自己，例如 Magpie 控制台以 magpieconsole 写入）。
+// 单独成类型是为了让接口返回可执行的权限提示，而不是一条裸的 permission denied。
+type providerConfigAccessError struct {
+	Path string
+	Err  error
+}
+
+func (e *providerConfigAccessError) Error() string {
+	return fmt.Sprintf("读取配置文件失败：%v", e.Err)
+}
+
+func (e *providerConfigAccessError) Unwrap() error { return e.Err }
+
+// writeProviderConfigError 把配置读取错误写回接口：权限类错误带 code + 路径，
+// 前端据此显示双语提示；其余保持原来的 500 文本。
+func writeProviderConfigError(w http.ResponseWriter, err error) {
+	var pe *providerConfigAccessError
+	if errors.As(err, &pe) {
+		writeErrU(w, http.StatusInternalServerError, "err_provider_config_permission",
+			"无法读写 OpenCode 配置文件 %s：%v。请确认控制台与 OpenCode 的运行用户对该文件有读写权限",
+			"path", pe.Path, "detail", pe.Err.Error())
+		return
+	}
+	writeErr(w, err.Error(), http.StatusInternalServerError)
+}
+
+// ensureProviderConfigWritable 在控制台启动时检查 opencode 配置文件能否被当前
+// 用户读写。常见故障：配置由其它应用（如 Magpie 控制台，以 magpieconsole 身份）
+// 创建，属主不是控制台用户、组里也没有控制台用户（如 0750 magpieconsole:AppUsers），
+// 于是 OpenCode 自己改配置时 PATCH /api/experimental/config 报 500，控制台的供应商
+// 页也读不到或存不了。
+//
+// 能读到但写不了、且目录允许创建临时文件时：控制台用自己的身份原子重写一份（属主
+// 变成当前用户），并用 setfacl 保留原属主的读写权限，之后控制台与 OpenCode 都能写。
+// 读都读不到（如 0750 且当前用户不在属组）时无法自行修复，只记录一条可执行的错误，
+// 需要管理员给当前用户补 ACL/权限。已经是可读写状态时什么都不做、也不打日志。
+func ensureProviderConfigWritable(home string) {
+	path := providerConfigPathForHome(home)
+	if path == "" {
+		return
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			logWarn("[providers] 检查配置文件 %s 失败：%v", path, err)
+		}
+		return
+	}
+	if !st.Mode().IsRegular() {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err == nil {
+		f.Close()
+		return
+	}
+	if !errors.Is(err, iofs.ErrPermission) {
+		logWarn("[providers] 检查配置文件可写性失败 %s：%v", path, err)
+		return
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok {
+		return
+	}
+	euid := os.Geteuid()
+	if int(sys.Uid) == euid {
+		logWarn("[providers] 配置文件 %s 对当前用户只读（owner uid=%d, mode=%04o）；请给当前用户写权限",
+			path, euid, st.Mode().Perm())
+		return
+	}
+	raw, rerr := os.ReadFile(path)
+	if rerr != nil {
+		logError("[providers] 配置文件 %s 不可读写（owner uid=%d, current uid=%d）：%v；请用 sudo setfacl -m u:%d:rw- %s（并检查所在目录可写）",
+			path, sys.Uid, euid, rerr, euid, path)
+		return
+	}
+	if aerr := adoptProviderConfig(path, raw, st, sys.Uid); aerr != nil {
+		logError("[providers] 接管配置文件 %s 失败（owner uid=%d, current uid=%d）：%v",
+			path, sys.Uid, euid, aerr)
+		return
+	}
+	logInfo("[providers] 已接管配置文件 %s：原属主 uid=%d 保留访问，当前 uid=%d 可读写",
+		path, sys.Uid, euid)
+}
+
+// setfaclPath 找到 ACL 工具：优先 PATH，其次 FnOS 常见绝对路径。服务进程环境里
+// PATH 偶尔被裁剪得很短，不能因此让接管在「已建好临时文件」后才失败。
+func setfaclPath() string {
+	if p, err := exec.LookPath("setfacl"); err == nil {
+		return p
+	}
+	for _, p := range []string{"/usr/bin/setfacl", "/bin/setfacl", "/usr/sbin/setfacl", "/sbin/setfacl"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return "setfacl"
+}
+
+// adoptProviderConfig 以当前用户原子重写配置文件，让当前用户成为属主；同时在
+// 新文件上给原属主加 ACL（rwx，与原 0750 属主权限一致），避免把别的应用挡在外面。
+// 只有 setfacl 成功后才 rename；失败则保留原文件并返回错误。
+func adoptProviderConfig(path string, raw []byte, st os.FileInfo, oldUID uint32) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".opencode-providers-*")
+	if err != nil {
+		return fmt.Errorf("创建临时文件失败：%v", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return fmt.Errorf("写入配置失败：%v", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("写入配置失败：%v", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("写入配置失败：%v", err)
+	}
+	// 新属主至少要有读写权限；其余权限位沿用旧文件，实际生效权限还会受 ACL mask 影响。
+	perm := st.Mode().Perm() | 0o600
+	if err := os.Chmod(tmpName, perm); err != nil {
+		return fmt.Errorf("设置配置权限失败：%v", err)
+	}
+	if out, err := exec.Command(setfaclPath(), "-m", "u:"+strconv.FormatUint(uint64(oldUID), 10)+":rwx", tmpName).CombinedOutput(); err != nil {
+		return fmt.Errorf("保留原属主权限失败（setfacl）：%v %s", err, strings.TrimSpace(string(out)))
+	}
+	if len(raw) > 0 {
+		_ = os.WriteFile(path+".provider-bak", raw, 0o600)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("替换配置失败：%v", err)
+	}
+	return nil
 }
 
 // providerPricingPath 返回控制台侧价格文件的路径。
@@ -286,6 +435,9 @@ func loadProviderConfig(path, pricingPath string) (*providerConfigStore, error) 
 	case os.IsNotExist(err):
 		store.doc.set("$schema", []byte(`"https://opencode.ai/config.json"`))
 	default:
+		if errors.Is(err, iofs.ErrPermission) {
+			return nil, &providerConfigAccessError{Path: path, Err: err}
+		}
 		return nil, fmt.Errorf("读取配置文件失败：%v", err)
 	}
 	if b, ok, _ := store.doc.object(providerWriteBlock); ok && b != nil {
@@ -1674,7 +1826,7 @@ func (m *AdminMux) handleProviders(w http.ResponseWriter, r *http.Request) {
 	defer providerWriteMu.Unlock()
 	store, err := loadProviderConfig(m.providerConfigPath(), m.providerPricingPath())
 	if err != nil {
-		writeErr(w, err.Error(), http.StatusInternalServerError)
+		writeProviderConfigError(w, err)
 		return
 	}
 	store.style = m.providerPackageStyle(store)
@@ -1762,7 +1914,7 @@ func (m *AdminMux) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	defer providerWriteMu.Unlock()
 	store, err := loadProviderConfig(m.providerConfigPath(), m.providerPricingPath())
 	if err != nil {
-		writeErr(w, err.Error(), http.StatusInternalServerError)
+		writeProviderConfigError(w, err)
 		return
 	}
 	store.style = m.providerPackageStyle(store)
@@ -1858,7 +2010,7 @@ func (m *AdminMux) handleProviderDelete(w http.ResponseWriter, r *http.Request) 
 	defer providerWriteMu.Unlock()
 	store, err := loadProviderConfig(m.providerConfigPath(), m.providerPricingPath())
 	if err != nil {
-		writeErr(w, err.Error(), http.StatusInternalServerError)
+		writeProviderConfigError(w, err)
 		return
 	}
 	store.style = m.providerPackageStyle(store)
