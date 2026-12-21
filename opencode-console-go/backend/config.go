@@ -51,6 +51,12 @@ type AppConfig struct {
 	// 「opencode 端口」的对偶（opencode 只监听本机，由反代转发），因此改端口只影响反代自身：
 	// 保存后立即重新绑定（见 rebindProxyPort），不需要重启 opencode 或控制台。
 	ProxyPort int `json:"proxyPort"`
+	// ProxyListenIPv6 决定反代 TCP 监听是否绑定 IPv6 通配地址 [::]（双栈）。
+	// 默认 false：只监听 IPv4 的 0.0.0.0:<ProxyPort>，避免服务在 IPv6 网络上被直接
+	// 暴露（应用商店审核要求默认关闭 IPv6 通配监听）。设为 true 时监听 [::]:<ProxyPort>
+	// （Linux 下双栈同时接受 IPv4/IPv6），存在把控制台/opencode 直接暴露到 IPv6 网络的
+	// 安全风险，只能由用户在设置页主动开启；保存后立即重绑（见 rebindProxyPort）。
+	ProxyListenIPv6 bool `json:"proxyListenIPv6,omitempty"`
 	// ProxyEnabled 是设置页「代理 opencode 与控制台」开关：
 	//   - opencode 进程：注入 http_proxy/https_proxy 等环境变量（见 buildEnv）；
 	//   - 控制台自身：版本列表、插件市场、Release 说明、渠道测速、账号平台等出网请求
@@ -346,11 +352,12 @@ func defaultConfig() AppConfig {
 	authEnabled := envBool(envOr("auth_mode", envOr("PROXY_AUTH", "true")))
 	proxyEnabled := os.Getenv("proxy_mode") == "1"
 	return AppConfig{
-		ConfigVersion: currentConfigVersion,
-		OpencodePort:  opencodePort,
-		ProxyPort:     proxyPort,
-		ProxyEnabled:  proxyEnabled,
-		ProxyAddr:     envOr("proxy_addr", "http://127.0.0.1:7890"),
+		ConfigVersion:   currentConfigVersion,
+		OpencodePort:    opencodePort,
+		ProxyPort:       proxyPort,
+		ProxyListenIPv6: false,
+		ProxyEnabled:    proxyEnabled,
+		ProxyAddr:       envOr("proxy_addr", "http://127.0.0.1:7890"),
 		// npm 镜像源默认阿里云（见 server.go 的 npmMirror / npmRegistryDefault）。
 		NpmRegistry:  npmRegistryDefault,
 		AuthEnabled:  authEnabled,

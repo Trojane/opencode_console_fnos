@@ -253,7 +253,7 @@ func main() {
 	// 后等待页自动跳转。放行门禁见 reverseProxy.state()。
 	// 监听端口取自持久化配置（AppConfig.ProxyPort，默认 3079），绑定失败不致命：
 	// 控制台（admin socket）与 Unix Socket 挂载照常提供，仅这条 TCP 监听缺席。
-	if err := startProxy(cfg.ProxyPort, auth, opencode, boot, admin); err != nil {
+	if err := startProxy(cfg.ProxyPort, cfg.ProxyListenIPv6, auth, opencode, boot, admin); err != nil {
 		logError("reverse proxy listen on :%d failed: %v", cfg.ProxyPort, err)
 	}
 
@@ -440,9 +440,9 @@ var (
 // 错误而不是只在 goroutine 里记日志 —— 设置页切换端口时需要先确认新端口可用，
 // 失败就必须保持旧监听不动（见 admin.go 的 applyProxyPortChange）。
 // 切换成功后旧监听随即关闭，端口改动无需重启控制台（进程退出时由操作系统回收）。
-func startProxy(port int, auth *Auth, opencode *OpencodeManager, boot *bootState, account *AdminMux) error {
-	addr := ":" + strconv.Itoa(port)
-	ln, err := netListen("tcp", addr)
+func startProxy(port int, ipv6 bool, auth *Auth, opencode *OpencodeManager, boot *bootState, account *AdminMux) error {
+	network, addr := proxyListenAddr(port, ipv6)
+	ln, err := netListen(network, addr)
 	if err != nil {
 		return err
 	}
@@ -462,6 +462,18 @@ func startProxy(port int, auth *Auth, opencode *OpencodeManager, boot *bootState
 	}()
 	closeProxyListener(oldSrv, oldLn)
 	return nil
+}
+
+// proxyListenAddr 返回反代监听的网络与地址。
+//
+// 默认只绑定 IPv4 通配地址 0.0.0.0（network=tcp4）：应用商店审核明确要求默认关闭
+// IPv6 通配监听，避免服务直接暴露在 IPv6 网络上。只有用户主动开启 ProxyListenIPv6
+// 时才绑定 [::]（network=tcp，Linux 下为双栈，同时接受 IPv4 与 IPv6 连接）。
+func proxyListenAddr(port int, ipv6 bool) (network, addr string) {
+	if ipv6 {
+		return "tcp", "[::]:" + strconv.Itoa(port)
+	}
+	return "tcp4", "0.0.0.0:" + strconv.Itoa(port)
 }
 
 // closeProxyListener 关闭一条已被替换下来的反代监听（端口切换时由 startProxy

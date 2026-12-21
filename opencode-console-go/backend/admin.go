@@ -676,11 +676,12 @@ func (m *AdminMux) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// 即使中途被打断，重启后读到的也是新端口。
 	prevConfig := GetConfig()
 	oldProxyPort := prevConfig.ProxyPort
+	oldProxyIPv6 := prevConfig.ProxyListenIPv6
 	if err := SaveConfig(m.renv, req.Config, locked); err != nil {
 		writeErrU(w, http.StatusInternalServerError, "err_save_failed", "保存失败: %s", "detail", err.Error())
 		return
 	}
-	if err := m.rebindProxyPort(oldProxyPort, req.Config.ProxyPort); err != nil {
+	if err := m.rebindProxyPort(oldProxyPort, req.Config.ProxyPort, oldProxyIPv6, req.Config.ProxyListenIPv6); err != nil {
 		// 监听换不过去：整份配置回滚到保存前（不只是端口），保持「绑定失败 = 整次拒绝」
 		// 的语义，别留下半套已保存的设置或「配置说 A、实际监听 B」的状态。
 		if rbErr := SaveConfig(m.renv, &prevConfig, true); rbErr != nil {
@@ -826,25 +827,26 @@ func (m *AdminMux) handleClearWorkspace(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, m.opencode.WorkspaceInfo())
 }
 
-// rebindProxyPort 把反代的 TCP 监听（根挂载）切换到 port。
-// old 是切换前配置里的端口：调用方已经先把新端口写进配置（见 handleSaveSettings 的
-// 顺序说明），所以不能再从 GetConfig() 取旧值。
+// rebindProxyPort 把反代的 TCP 监听（根挂载）切换到 port / ipv6。
+// old / oldIPv6 是切换前配置里的值：调用方已经先把新值写进配置（见
+// handleSaveSettings 的顺序说明），所以不能再从 GetConfig() 取旧值。
 //
-// 端口未变时不做任何事。改动时**先绑定新端口**再关闭旧监听：占用/无权限等问题会在
-// startProxy 里同步暴露，调用方据此拒绝保存，旧监听仍在服务，端口不会出现“配置改了
-// 但没人监听”的空窗。成功切换不需要重启控制台，也不需要动 opencode。
+// 端口与 IPv6 开关都未变时不做任何事。改动时**先绑定新地址**再关闭旧监听：占用/
+// 无权限等问题会在 startProxy 里同步暴露，调用方据此拒绝保存，旧监听仍在服务，
+// 端口不会出现“配置改了但没人监听”的空窗。成功切换不需要重启控制台，也不需要动
+// opencode。
 //
 // 注意：本函数只切监听，不写配置 —— 配置由 handleSaveSettings 在重绑成功后统一保存，
 // 保证失败路径（保存出错）不会留下“监听变了但磁盘没变”的顺序歧义：此时内存与实际
 // 监听一致（SaveConfig 先更新内存再落盘），最坏只是下次启动回退到磁盘上的旧端口。
-func (m *AdminMux) rebindProxyPort(old, port int) error {
-	if port == old {
+func (m *AdminMux) rebindProxyPort(old, port int, oldIPv6, ipv6 bool) error {
+	if port == old && ipv6 == oldIPv6 {
 		return nil
 	}
-	if err := startProxy(port, m.auth, m.opencode, m.boot, m); err != nil {
+	if err := startProxy(port, ipv6, m.auth, m.opencode, m.boot, m); err != nil {
 		return fmt.Errorf("反代端口 %d 监听失败: %v", port, err)
 	}
-	logInfo("[proxy] reverse proxy port switched %d -> %d", old, port)
+	logInfo("[proxy] reverse proxy listener switched %d (ipv6=%v) -> %d (ipv6=%v)", old, oldIPv6, port, ipv6)
 	return nil
 }
 

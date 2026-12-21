@@ -14,6 +14,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const config = ref<AppConfig>({
     opencodePort: 14567,
     proxyPort: 3079,
+    // 默认只监听 IPv4（与后端 config.go 的 ProxyListenIPv6 默认值一致）
+    proxyListenIPv6: false,
     proxyEnabled: false,
     proxyAddr: 'http://127.0.0.1:7890',
     // npm 镜像源默认阿里云（与后端 config.go 的 npmRegistryDefault 一致）

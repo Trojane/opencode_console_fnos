@@ -24,7 +24,8 @@ import { api } from '@/serverapi'
 //    · 代理地址（proxyAddr）—— 保存后落盘；opencode 需重启才用上新地址
 //    · npm 镜像源（npmRegistry）—— 保存后落盘；opencode / 插件下一次安装、更新与版本检测即用新源
 //    · opencode 端口（opencodePort）—— 保存后落盘；opencode 运行中时该输入框禁用（后端保存时保留旧值）
-//    · 反代监听端口（proxyPort）—— 保存时**即时重绑**监听（绑定失败则整次拒绝保存）
+//    · 反代监听端口（proxyPort）与 IPv6 通配监听开关（proxyListenIPv6）——
+//      保存时**即时重绑**监听（绑定失败则整次拒绝保存）
 //    · node 堆内存上限（opencodeMemLimit）—— 保存后落盘；重启 opencode 生效
 //    · 自定义环境变量开关（opencodeEnvEnabled）—— 保存后落盘；重启 opencode 生效
 //      （变量表本身由弹窗单独加密落盘，见 OpencodeEnvDialog；开关只决定要不要注入）
@@ -322,6 +323,30 @@ async function onAuthToggle() {
               @keyup.enter="submit()"
             />
             <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-1.5">{{ t('settings_proxy_port_hint') }}</p>
+          </div>
+
+          <!-- IPv6 通配监听开关：默认关闭，只绑定 IPv4 0.0.0.0（应用商店审核要求）。
+               开启后绑定 [::]（双栈），存在把服务暴露到 IPv6 网络的风险，必须由用户主动打开。 -->
+          <div class="pt-1 border-t border-line dark:border-[#222C3D]">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-sm font-medium text-ink dark:text-[#F8FAFC]">{{ t('settings_proxy_ipv6') }}</div>
+                <p class="text-xs text-ink-faint dark:text-[#8A9BB2] mt-0.5">{{ t('settings_proxy_ipv6_hint') }}</p>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                <input
+                  type="checkbox"
+                  v-model="config.proxyListenIPv6"
+                  class="sr-only peer"
+                  @change="onPendingChange"
+                />
+                <span class="w-11 h-6 bg-[#D9E2DF] dark:bg-[#222C3D] rounded-full peer peer-checked:bg-brand transition-colors"></span>
+                <span class="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></span>
+              </label>
+            </div>
+            <p v-if="config.proxyListenIPv6" class="text-xs text-danger-ink mt-1.5">
+              {{ t('settings_proxy_ipv6_warn') }}
+            </p>
           </div>
         </div>
       </section>

@@ -137,6 +137,9 @@ export interface AppConfig {
   // 反向代理监听端口（外部端口访问），默认 3079，随配置持久化。
   // 与 opencodePort 不同：它由 opencode 自己监听，保存后即时重绑生效，无需重启 opencode。
   proxyPort: number
+  // 反代监听是否绑定 IPv6 通配地址 [::]（双栈）。默认 false：只监听 IPv4 0.0.0.0，
+  // 避免服务直接暴露在 IPv6 网络。开启存在安全风险，仅由用户主动选择；保存后即时重绑。
+  proxyListenIPv6?: boolean
   // 「代理opencode」：只影响 opencode 进程自身的出网（下发 http_proxy/https_proxy 等），默认关闭。
   // 控制台自身的版本检测、opencode 版本安装与插件安装都不走这个代理。
   proxyEnabled: boolean
